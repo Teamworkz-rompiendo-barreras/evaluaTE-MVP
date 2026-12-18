@@ -1,0 +1,20 @@
+# Dependencias del backend para despliegues con Root Directory = backend (Render).
+# Mantener alineado con api/requirements.txt (funciones de Vercel) más uvicorn.
+fastapi>=0.110.0
+uvicorn>=0.29.0
+pydantic>=2.6.0
+python-dotenv==1.0.0
+python-multipart>=0.0.9
+requests>=2.31.0
+sqlalchemy>=2.0.25
+pymysql>=1.1.0
+PyJWT>=2.8.0
+cryptography>=42.0.0
+google-genai>=1.0.0
+reportlab>=4.0.0
+json-repair>=0.25.0
+pypdf>=4.0.0
+PyMuPDF>=1.24.0
+pyspellchecker>=0.8.1
+# EV-12: PDF accesible (fallback: ReportLab si faltan librerías del sistema)
+weasyprint
