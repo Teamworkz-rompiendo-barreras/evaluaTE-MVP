@@ -12,14 +12,18 @@ import ProgressBar from '../../components/ProgressBar'
 import logo from '../../assets/Logo_teamworkz.png'
 import { usePageTitle } from '../../hooks/usePageTitle'
 
-// Tipos definidos en skills.ts (Añadido gdprConsent solo para validación local)
+// EV-07: las preguntas sensibles se responden con elección explícita
+// (sí / no / prefiero no decirlo), nunca con casillas premarcadas.
+type SensitiveAnswer = 'si' | 'no' | 'prefiero-no-decirlo' | ''
+
 type PrefData = {
   jobPreferences: string
-  workMode: 'remoto' | 'presencial' | 'híbrido'
-  availability: 'mañana' | 'tarde' | 'completa'
-  startDate: 'inmediata' | '15_días' | '1_mes' | 'más_de_1_mes'
-  willingToRelocate: boolean
-  hasDisabilityCert: boolean
+  workMode: 'remoto' | 'presencial' | 'híbrido' | ''
+  availability: 'mañana' | 'tarde' | 'completa' | ''
+  startDate: 'inmediata' | '15_días' | '1_mes' | 'más_de_1_mes' | ''
+  willingToRelocate: SensitiveAnswer
+  hasDisabilityCert: SensitiveAnswer
+  needsAccommodations: SensitiveAnswer
   specificNeeds: string
   gdprConsent?: boolean // Campo virtual para control legal
 }
@@ -43,23 +47,25 @@ export default function PreferencesStep() {
       jobPreferences: typeof current.jobPreferences === 'object' && current.jobPreferences?.areas?.[0]
         ? current.jobPreferences?.areas?.[0]
         : (typeof current.jobPreferences === 'string' ? current.jobPreferences : ''),
-      workMode: current.workMode || 'remoto',
-      availability: current.availability || 'completa',
-      startDate: current.startDate || 'inmediata',
-      willingToRelocate: Boolean(current.willingToRelocate),
-      hasDisabilityCert: Boolean(current.hasDisabilityCert),
-      specificNeeds: typeof current.jobPreferences === 'object' && current.jobPreferences?.needs?.[0] 
-        ? current.jobPreferences.needs[0] 
-        : '',
-      gdprConsent: Boolean(current.gdprConsent),
+      workMode: current.workMode || '',
+      availability: current.availability || '',
+      startDate: current.startDate || '',
+      // EV-07: nunca premarcado. Las respuestas sensibles y el
+      // consentimiento se piden de nuevo en cada visita al paso 2.
+      willingToRelocate: '',
+      hasDisabilityCert: '',
+      needsAccommodations: '',
+      specificNeeds: '',
+      gdprConsent: false,
     },
   })
 
   // Lógica de Divulgación Progresiva: Observamos si hay datos de salud
   const watchDisability = watch('hasDisabilityCert');
+  const watchNeedsAnswer = watch('needsAccommodations');
   const watchNeeds = watch('specificNeeds');
   // Siempre requerimos consentimiento explícito para categorías especiales (datos de salud)
-  const requiresConsent = (watchDisability || (watchNeeds && watchNeeds.trim().length > 0));
+  const requiresConsent = (watchDisability === 'si' || watchNeedsAnswer === 'si' || Boolean(watchNeeds && watchNeeds.trim().length > 0));
 
   const onSubmit: SubmitHandler<PrefData> = (data) => {
     if (submittedRef.current) return;
@@ -68,17 +74,21 @@ export default function PreferencesStep() {
     if (!data.workMode) return;
     if (!data.availability) return;
     if (!data.startDate) return;
+    if (!data.willingToRelocate || !data.hasDisabilityCert || !data.needsAccommodations) return;
 
     const jobPrefObj = {
       areas: [data.jobPreferences],
       desired_roles: [data.jobPreferences],
       desiredRoles: [data.jobPreferences],
-      needs: data.specificNeeds ? [data.specificNeeds] : [],
+      needs: data.needsAccommodations === 'si' && data.specificNeeds ? [data.specificNeeds] : [],
       workMode: data.workMode,
       work_mode: data.workMode,
       availability: data.availability,
-      willingToRelocate: data.willingToRelocate,
-      hasDisabilityCert: data.hasDisabilityCert,
+      willingToRelocate: data.willingToRelocate === 'si',
+      relocationAnswer: data.willingToRelocate,
+      hasDisabilityCert: data.hasDisabilityCert === 'si',
+      disabilityCertAnswer: data.hasDisabilityCert,
+      needsAccommodations: data.needsAccommodations,
     };
 
     dispatch(savePreferences({
@@ -86,8 +96,8 @@ export default function PreferencesStep() {
       workMode: data.workMode,
       availability: data.availability,
       startDate: data.startDate,
-      willingToRelocate: data.willingToRelocate,
-      hasDisabilityCert: data.hasDisabilityCert,
+      willingToRelocate: data.willingToRelocate === 'si',
+      hasDisabilityCert: data.hasDisabilityCert === 'si',
       gdprConsent: Boolean(data.gdprConsent),
     }));
     
@@ -199,48 +209,115 @@ export default function PreferencesStep() {
           )}
         </div>
 
-        {/* Checkbox: Mudanza */}
-        <div className="flex items-center space-x-2">
-          <input
-            id="relocate"
-            type="checkbox"
-            {...register('willingToRelocate')}
-            className="h-5 w-5 text-blue-600 rounded border-gray-300 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
-          />
-          <label htmlFor="relocate" className="font-medium dark:text-gray-200 cursor-pointer">
-            Estoy dispuesto/a a cambiar de ciudad si es necesario
-          </label>
-        </div>
+        {/* EV-07: movilidad con elección explícita y lenguaje neutro */}
+        <fieldset>
+          <legend className="font-medium mb-2 dark:text-gray-200">
+            ¿Estarías en disposición de cambiar de ciudad si el trabajo lo requiere?
+          </legend>
+          <div className="space-y-2">
+            {[
+              { value: 'si', label: 'Sí' },
+              { value: 'no', label: 'No' },
+              { value: 'prefiero-no-decirlo', label: 'Prefiero no decirlo' },
+            ].map((opt) => (
+              <label key={opt.value} htmlFor={`relocate-${opt.value}`} className="flex items-center gap-3 p-3 border border-gray-300 dark:border-gray-600 rounded cursor-pointer min-h-[44px] hover:bg-gray-50 dark:hover:bg-slate-700">
+                <input
+                  id={`relocate-${opt.value}`}
+                  type="radio"
+                  value={opt.value}
+                  {...register('willingToRelocate', { required: 'Elige una opción. Puedes elegir «Prefiero no decirlo».' })}
+                  className="w-6 h-6 min-w-6 shrink-0 text-blue-700 focus:ring-4 focus:ring-blue-300"
+                />
+                <span className="dark:text-gray-100">{opt.label}</span>
+              </label>
+            ))}
+          </div>
+          {errors.willingToRelocate && (
+            <p className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium" role="alert">{errors.willingToRelocate.message}</p>
+          )}
+        </fieldset>
 
-        {/* Checkbox: Certificado de discapacidad */}
-        <div className="flex items-center space-x-2">
-          <input
-            id="cert"
-            type="checkbox"
-            {...register('hasDisabilityCert')}
-            className="h-5 w-5 text-blue-600 rounded border-gray-300 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
-          />
-          <label htmlFor="cert" className="font-medium dark:text-gray-200 cursor-pointer">
-            Tengo certificado de discapacidad oficial reconocido
-          </label>
-        </div>
-
-        {/* Campo: Necesidades específicas */}
-        <div>
-          <label htmlFor="specificNeeds" className="block font-medium mb-1 dark:text-gray-200">
-            ¿Tienes alguna necesidad específica o adaptación que debamos conocer? <span aria-hidden="true">🤝</span>
-          </label>
-          <textarea
-            id="specificNeeds"
-            placeholder="Ej. Necesito flexibilidad horaria, adaptaciones en el puesto de trabajo, accesibilidad específica, etc. (opcional)"
-            {...register('specificNeeds')}
-            rows={3}
-            className="w-full border rounded px-3 py-2 resize-none dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:ring-blue-500"
-          />
-          <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-            Esta información nos ayudará a encontrar oportunidades laborales más adecuadas para ti.
+        {/* EV-07: certificado con opción de no decirlo y explicación */}
+        <fieldset>
+          <legend className="font-medium mb-2 dark:text-gray-200">
+            ¿Tienes certificado de discapacidad oficial reconocido?
+          </legend>
+          <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">
+            Algunas ofertas reservan plazas para personas con certificado. Puedes no decirlo:
+            no afecta a tu evaluación ni a tu informe.
           </p>
-        </div>
+          <div className="space-y-2">
+            {[
+              { value: 'si', label: 'Sí' },
+              { value: 'no', label: 'No' },
+              { value: 'prefiero-no-decirlo', label: 'Prefiero no decirlo' },
+            ].map((opt) => (
+              <label key={opt.value} htmlFor={`cert-${opt.value}`} className="flex items-center gap-3 p-3 border border-gray-300 dark:border-gray-600 rounded cursor-pointer min-h-[44px] hover:bg-gray-50 dark:hover:bg-slate-700">
+                <input
+                  id={`cert-${opt.value}`}
+                  type="radio"
+                  value={opt.value}
+                  {...register('hasDisabilityCert', { required: 'Elige una opción. Puedes elegir «Prefiero no decirlo».' })}
+                  className="w-6 h-6 min-w-6 shrink-0 text-blue-700 focus:ring-4 focus:ring-blue-300"
+                />
+                <span className="dark:text-gray-100">{opt.label}</span>
+              </label>
+            ))}
+          </div>
+          {errors.hasDisabilityCert && (
+            <p className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium" role="alert">{errors.hasDisabilityCert.message}</p>
+          )}
+        </fieldset>
+
+        {/* EV-07: adaptaciones con opción de no decirlo */}
+        <fieldset>
+          <legend className="font-medium mb-2 dark:text-gray-200">
+            ¿Necesitas alguna adaptación para trabajar cómodamente?
+          </legend>
+          <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">
+            Por ejemplo, flexibilidad horaria o ajustes en el puesto. Puedes no decirlo:
+            no afecta a tu evaluación.
+          </p>
+          <div className="space-y-2">
+            {[
+              { value: 'si', label: 'Sí, quiero contarlo' },
+              { value: 'no', label: 'No' },
+              { value: 'prefiero-no-decirlo', label: 'Prefiero no decirlo' },
+            ].map((opt) => (
+              <label key={opt.value} htmlFor={`needs-${opt.value}`} className="flex items-center gap-3 p-3 border border-gray-300 dark:border-gray-600 rounded cursor-pointer min-h-[44px] hover:bg-gray-50 dark:hover:bg-slate-700">
+                <input
+                  id={`needs-${opt.value}`}
+                  type="radio"
+                  value={opt.value}
+                  {...register('needsAccommodations', { required: 'Elige una opción. Puedes elegir «Prefiero no decirlo».' })}
+                  className="w-6 h-6 min-w-6 shrink-0 text-blue-700 focus:ring-4 focus:ring-blue-300"
+                />
+                <span className="dark:text-gray-100">{opt.label}</span>
+              </label>
+            ))}
+          </div>
+          {errors.needsAccommodations && (
+            <p className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium" role="alert">{errors.needsAccommodations.message}</p>
+          )}
+        </fieldset>
+
+        {watchNeedsAnswer === 'si' && (
+          <div>
+            <label htmlFor="specificNeeds" className="block font-medium mb-1 dark:text-gray-200">
+              Cuéntanos qué adaptación te ayudaría
+            </label>
+            <textarea
+              id="specificNeeds"
+              placeholder="Ej. Necesito flexibilidad horaria, adaptaciones en el puesto de trabajo, accesibilidad específica…"
+              {...register('specificNeeds')}
+              rows={3}
+              className="w-full border rounded px-3 py-2 resize-none dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:ring-blue-500"
+            />
+            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+              Esta información nos ayudará a encontrar oportunidades laborales más adecuadas para ti.
+            </p>
+          </div>
+        )}
 
         {/* CORTAFUEGOS LEGAL: Consentimiento explícito condicional */}
         {requiresConsent && (
@@ -250,16 +327,16 @@ export default function PreferencesStep() {
             aria-live="polite"
           >
              <p className="text-xs text-gray-700 dark:text-slate-300 mb-3">
-               <strong>Transparencia:</strong> Usaremos esta información exclusivamente para que nuestra IA adapte tu informe y te recomiende entornos laborales que respeten tus necesidades. No se compartirá con empresas sin tu permiso.
+               <strong>Transparencia:</strong> Usaremos esta información solo para adaptar tu informe y recomendarte entornos laborales que respeten tus necesidades. Tu informe se genera con reglas fijas a partir de tus respuestas. No se compartirá con empresas sin tu permiso.
              </p>
              <div className="flex items-start space-x-2">
                <input
                  id="gdprConsent"
                  type="checkbox"
-                 {...register('gdprConsent', { 
-                   required: requiresConsent ? 'Debes consentir el tratamiento de datos para aplicar adaptaciones.' : false 
+                 {...register('gdprConsent', {
+                   required: requiresConsent ? 'Marca esta casilla solo si consientes el tratamiento de estos datos para adaptar tu informe.' : false
                  })}
-                 className="h-5 w-5 text-blue-600 mt-0.5 rounded border-gray-300 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+                 className="w-6 h-6 min-w-6 text-blue-600 mt-0.5 rounded border-gray-300 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
                />
                <label htmlFor="gdprConsent" className="text-sm font-medium text-gray-800 dark:text-slate-200 cursor-pointer">
                  Consiento explícitamente el tratamiento de mis datos de salud y adaptación para generar mi informe, según la <a href="/privacidad" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 hover:underline">Política de Privacidad</a>.
