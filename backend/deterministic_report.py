@@ -495,7 +495,7 @@ COMPETENCY_CONTENT: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# Categoría psicométrica de cada competencia (mismo agrupamiento que usan los
+# Categoría de cada competencia (mismo agrupamiento que usan los
 # informes generados con IA: Cognitivas / Interpersonales-Sociales /
 # Intrapersonales-Adaptativas), para que "Perfil de Competencias" se lea como
 # un informe de consultoría real en vez de una lista plana.
@@ -842,7 +842,7 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
             "_acciones": tier_content.get("acciones") or [],
         })
 
-    # Agrupar por categoría psicométrica (Cognitivas / Interpersonales /
+    # Agrupar por categoría (Cognitivas / Interpersonales /
     # Intrapersonales), respetando CATEGORY_ORDER, igual que un informe de
     # consultoría real -- una lista plana de 10 competencias sin agrupar es
     # mucho más difícil de leer y se siente menos "profesional".
@@ -954,7 +954,7 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
             # aquí se confirma el patrón de comportamiento durante la
             # dinámica y se remite al detalle ya explicado más arriba.
             "interpretacion": (
-                f"Mapeo Psicométrico: un resultado de {c['puntuacion']}/100 confirma un patrón de comportamiento "
+                f"Qué significa: un resultado de {c['puntuacion']}/100 confirma un patrón de comportamiento "
                 f"de nivel {c['nivel'].lower()} en esta dimensión durante la dinámica evaluada, coherente con el "
                 "detalle y las implicaciones prácticas descritas en el apartado 'Perfil de Competencias'."
             ),

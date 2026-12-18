@@ -235,7 +235,10 @@ async def analyze_cv(
     except Exception:
         pass
 
-    employability_score = min(100, avg_soft + 10)
+    # EV-09: el índice global es la media de las competencias, sin
+    # bonificaciones arbitrarias (antes sumaba +10 y podía superar a
+    # todas las competencias sin explicación).
+    employability_score = min(100, avg_soft)
     level = "alto" if employability_score >= 80 else "medio"
 
     def _safe_score(skill_obj):

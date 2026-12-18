@@ -62,7 +62,7 @@ class ResultadoJuego(BaseModel):
     juego: str
     que_mide: str = Field(description="Obligatorio iniciar con: 'DIMENSIÓN: [Explicación en mayúsculas de lo que mide]'.")
     resultado: str = Field(description="Puntuación o métrica cruda.")
-    interpretacion: str = Field(description="Obligatorio iniciar con: 'Mapeo Psicométrico: [Análisis conductual profundo]'. Mínimo 4 líneas.")
+    interpretacion: str = Field(description="Obligatorio iniciar con: 'Qué significa: [análisis de las respuestas]'. Mínimo 4 líneas.")
     aplicacion_entrevista: str = Field(description="Obligatorio iniciar con: 'Transferencia a Entrevista: [Ejemplo práctico de defensa]'.")
 
 class RolRecomendado(BaseModel):
