@@ -107,6 +107,11 @@ export const personalSlice = createSlice({
   name: 'personal',
   initialState,
   reducers: {
+    // EV-15: hidrata el estado desde la cuenta (el servidor manda).
+    hydratePersonalState(_state, action: PayloadAction<Partial<PersonalState>>) {
+      return { ...initialState, ...action.payload };
+    },
+
     // EV-01: vincula el estado a la sesión creada en el registro
     startSession(state, action: PayloadAction<{ sessionId: string; contactKey: string }>) {
       state.sessionId = action.payload.sessionId;
@@ -430,6 +435,7 @@ function getRecommendationsFromProfile(params: {
 
 // Exportamos las acciones
 export const {
+  hydratePersonalState,
   startSession,
   saveContact,
   savePreferences,

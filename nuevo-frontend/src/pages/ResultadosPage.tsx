@@ -17,7 +17,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLocation } from 'react-router-dom';
 import { API_CONFIG } from '../config/api';
 import { GAME_NAME_MAP } from '../config/reportConfig';
-import { getStoredToken, storeToken } from '../utils/session';
+import { getStoredToken } from '../utils/session';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 import { usePageTitle } from '../hooks/usePageTitle';
 
@@ -256,18 +256,11 @@ export default function ResultadosPage() {
         const envBaseUrl = API_CONFIG.BASE_URL ?? 'http://localhost:8080';
         const baseUrl = envBaseUrl.replace(/\/$/, '');
 
-        // EV-01: reutilizar el token de la sesión del registro para que el
-        // informe quede vinculado a esa sesión, no a una nueva cada vez.
-        let token = getStoredToken();
+        // EV-15: el informe se genera con la sesión de cuenta. Sin
+        // sesión no se inventa una de invitado: se pide acceder.
+        const token = getStoredToken();
         if (!token) {
-          const authResponse = await fetch(`${baseUrl}/api/auth/guest-token`, { method: 'POST' });
-          if (!authResponse.ok) {
-            const errData = await authResponse.json().catch(() => ({}));
-            throw new Error(errData.detail || 'No hemos podido iniciar tu sesión. Inténtalo de nuevo.');
-          }
-          const authData = await authResponse.json();
-          token = authData.access_token as string;
-          storeToken(token, authData.user_id ?? '');
+          throw new Error('Tu sesión ha caducado. Accede con tu código desde «Ya tengo cuenta» para generar tu informe.');
         }
         setSessionToken(token);
 
@@ -362,17 +355,13 @@ export default function ResultadosPage() {
     const baseUrl = envBaseUrl.replace(/\/$/, '');
 
     if (!currentToken) {
-        try {
-            const authRes = await fetch(`${baseUrl}/api/auth/guest-token`, { method: 'POST' });
-            if (!authRes.ok) throw new Error('Fallo Auth');
-            const authData = await authRes.json();
-            currentToken = authData.access_token;
-            setSessionToken(currentToken);
-        } catch {
-            setPdfExportError("No se pudo establecer conexión segura para la exportación.");
-            setIsExportingPdf(false);
-            return;
-        }
+        currentToken = getStoredToken();
+        if (currentToken) setSessionToken(currentToken);
+    }
+    if (!currentToken) {
+        setPdfExportError("Tu sesión ha caducado. Accede con tu código para descargar tu informe.");
+        setIsExportingPdf(false);
+        return;
     }
 
     try {
