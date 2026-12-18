@@ -61,6 +61,72 @@ app.add_middleware(
 app.include_router(pdf_router)
 
 
+import re as _re
+
+_EMAIL_RE = _re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
+_E164_RE = _re.compile(r"^\+[1-9]\d{7,14}$")
+
+
+def validate_contact_channel(email: str, whatsapp: str) -> Dict[str, str]:
+    """Regla EV-02: al menos un canal de contacto (correo o WhatsApp).
+
+    Devuelve errores estructurados por campo; nunca falla en silencio.
+    """
+    errors: Dict[str, str] = {}
+    email = (email or "").strip()
+    whatsapp = (whatsapp or "").strip().replace(" ", "").replace("-", "")
+    if not email and not whatsapp:
+        msg = "Deja al menos un medio de contacto: correo o WhatsApp."
+        errors["email"] = msg
+        errors["whatsapp"] = msg
+        errors["contact"] = msg
+        return errors
+    if email and not _EMAIL_RE.match(email):
+        errors["email"] = "Escribe un correo válido, por ejemplo nombre@correo.com."
+    if whatsapp and not _E164_RE.match(whatsapp):
+        errors["whatsapp"] = "Escribe tu WhatsApp en formato internacional, por ejemplo +34 600 000 000."
+    return errors
+
+
+@app.post("/api/register/contact")
+async def register_contact(request: Request):
+    """Registro paso 1: valida el canal de contacto y emite la sesión.
+
+    Sin canal válido devuelve 422 con errores por campo para que el
+    frontend los muestre junto a cada campo (nunca silencio).
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail={"errors": {"contact": "Datos no válidos. Revisa el formulario."}})
+
+    first_name = str(body.get("firstName", "")).strip()
+    last_name = str(body.get("lastName", "")).strip()
+    email = str(body.get("email", "")).strip()
+    whatsapp = str(body.get("whatsapp", "")).strip()
+
+    errors = validate_contact_channel(email, whatsapp)
+    if not first_name:
+        errors["firstName"] = "El nombre es obligatorio."
+    if not last_name:
+        errors["lastName"] = "Los apellidos son obligatorios."
+    if not body.get("dataConsent"):
+        errors["dataConsent"] = "Debes aceptar la política de privacidad."
+
+    if errors:
+        raise HTTPException(status_code=422, detail={"errors": errors})
+
+    user_id = f"usr_{uuid_lib.uuid4().hex}"
+    access_token = create_access_token(data={"sub": user_id})
+    return {
+        "status": "registrado",
+        "user_id": user_id,
+        "access_token": access_token,
+        "token_type": "bearer",
+        "channel": "email" if email else "whatsapp",
+    }
+
+
 @app.post("/api/auth/guest-token")
 async def generate_guest_session():
     guest_id = f"usr_{uuid_lib.uuid4().hex}"
