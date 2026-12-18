@@ -1,8 +1,8 @@
 // src/pages/GameScenePage.tsx
-import React, { useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
 
 import { useParams, useNavigate } from 'react-router-dom'
-import { useSelector } from 'react-redux'
+import { useSelector, useDispatch } from 'react-redux'
 
 // Importamos datos del juego
 import { useGameController } from '../features/games/useGameController'
@@ -13,6 +13,8 @@ import { RootState } from '../app/store'
 import { GameLog } from '../types/game';
 import { games } from '../data/games'
 import { usePageTitle } from '../hooks/usePageTitle'
+import ActivityIntro from '../components/ActivityIntro'
+import { removeLastGameLog } from '../features/games/gameSlice'
 
 const GameScenePage: React.FC = () => {
   const { id } = useParams<{ id: string }>()
@@ -74,6 +76,16 @@ const GameScenePage: React.FC = () => {
 
   const handleNextScene = (sceneId: string) => {
     goToScene(sceneId)
+  }
+
+  const dispatch = useDispatch()
+  const gameLogs = useSelector((state: RootState) => (id ? state.game.gameLogs[id] : undefined))
+  const answeredScenes = gameLogs?.length ?? 0
+  const [introDismissed, setIntroDismissed] = useState(false)
+  const showIntro = answeredScenes === 0 && !introDismissed
+
+  const handleChangePreviousAnswer = () => {
+    if (id) dispatch(removeLastGameLog(id))
   }
 
   // Detectar si es la primera escena
@@ -154,7 +166,37 @@ const GameScenePage: React.FC = () => {
           )}
         </div>
 
-        {/* Escena actual */}
+        {/* EV-06: pausa visible y respuesta reversible */}
+        <div className="flex flex-wrap justify-center gap-3 mb-4">
+          <button
+            type="button"
+            onClick={() => navigate('/games')}
+            className="border border-gray-300 dark:border-gray-500 font-semibold py-2 px-5 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100 min-h-[44px]"
+          >
+            Pausar y volver luego
+          </button>
+          {answeredScenes > 0 && (
+            <button
+              type="button"
+              onClick={handleChangePreviousAnswer}
+              className="border border-gray-300 dark:border-gray-500 font-semibold py-2 px-5 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100 min-h-[44px]"
+            >
+              Cambiar mi respuesta anterior
+            </button>
+          )}
+        </div>
+
+        {/* EV-06: pantalla previa con ejemplo no puntuado */}
+        {showIntro ? (
+          <ActivityIntro
+            activityTitle={currentGame.title}
+            activityNumber={games.findIndex(g => g.id === currentGame.id) + 1}
+            totalActivities={games.length}
+            totalScenes={gameProgress.total}
+            onStart={() => setIntroDismissed(true)}
+            onPause={() => navigate('/games')}
+          />
+        ) : (
         <div className="bg-white dark:bg-slate-800 rounded-lg shadow-lg overflow-hidden transition-colors">
           <GameScene
             scene={currentScene}
@@ -171,6 +213,7 @@ const GameScenePage: React.FC = () => {
             }}
           />
         </div>
+        )}
 
         {/* Navegación */}
         <div className="mt-8 flex justify-between">
