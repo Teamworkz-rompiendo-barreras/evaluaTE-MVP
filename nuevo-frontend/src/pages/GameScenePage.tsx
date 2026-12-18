@@ -11,6 +11,8 @@ import ProgressBar from '../components/ProgressBar'
 
 import { RootState } from '../app/store'
 import { GameLog } from '../types/game';
+import { games } from '../data/games'
+import { usePageTitle } from '../hooks/usePageTitle'
 
 const GameScenePage: React.FC = () => {
   const { id } = useParams<{ id: string }>()
@@ -25,6 +27,8 @@ const GameScenePage: React.FC = () => {
     completeScene,
     goToScene,
   } = useGameController()
+
+  usePageTitle(currentGame ? `${currentGame.title} · EvaluaTE` : 'Actividad · EvaluaTE')
 
   // Estado de accesibilidad
   const accessibility = useSelector((state: RootState) => state.accessibility)
@@ -125,6 +129,10 @@ const GameScenePage: React.FC = () => {
               <p className="text-lg text-gray-600 dark:text-gray-300">{currentGame.subtitle}</p>
             </div>
           </div>
+          {/* EV-05: posición en la evaluación siempre visible */}
+          <p className="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
+            Actividad {games.findIndex(g => g.id === currentGame.id) + 1} de {games.length} · Escena {gameProgress.current} de {gameProgress.total}
+          </p>
 
           {/* Barra de progreso */}
           <div className="mb-4">

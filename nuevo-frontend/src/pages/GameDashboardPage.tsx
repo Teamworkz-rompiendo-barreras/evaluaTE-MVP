@@ -7,8 +7,10 @@ import { useAppSelector, useAppDispatch } from '../app/hooks';
 import { useGameController } from '../features/games/useGameController';
 import { clearCurrentGame } from '../features/games/gameSlice';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
+import { usePageTitle } from '../hooks/usePageTitle';
 
 const GameDashboardPage: React.FC = () => {
+  usePageTitle('Tus actividades · EvaluaTE');
   const navigate = useNavigate();
   const game = useAppSelector((state) => state.game);
   const { isGameAvailable } = useGameController();

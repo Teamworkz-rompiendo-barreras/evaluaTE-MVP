@@ -8,6 +8,9 @@ import { useAppDispatch, useAppSelector } from './../../app/hooks'
 import { savePreferences } from './personalSlice'
 
 import WhatsAppVerification from '../../components/WhatsAppVerification'
+import ProgressBar from '../../components/ProgressBar'
+import logo from '../../assets/Logo_teamworkz.png'
+import { usePageTitle } from '../../hooks/usePageTitle'
 
 // Tipos definidos en skills.ts (Añadido gdprConsent solo para validación local)
 type PrefData = {
@@ -22,6 +25,7 @@ type PrefData = {
 }
 
 export default function PreferencesStep() {
+  usePageTitle('Registro · Paso 2 de 2 · EvaluaTE')
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
   const current = useAppSelector((state) => state.personal)
@@ -97,9 +101,16 @@ export default function PreferencesStep() {
         onSubmit={handleSubmit(onSubmit)}
         className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 space-y-6 relative z-10 transition-colors"
       >
+        {/* EV-05: misma cabecera que el paso 1 */}
+        <div className="flex justify-center">
+          <img src={logo} alt="Teamworkz" className="h-16" />
+        </div>
+
+        <ProgressBar current={2} total={2} />
+
         <div className="text-center">
-          <h2 className="text-xl font-semibold dark:text-white">Paso 2 de 2</h2>
-          <p className="text-gray-600 dark:text-gray-400 mb-4">Tus preferencias laborales</p>
+          <h1 className="text-2xl font-bold dark:text-gray-100">Paso 2 de 2 – Tus preferencias</h1>
+          <p className="text-gray-600 dark:text-gray-400 mb-4">Nos ayudan a adaptar tu informe a lo que buscas.</p>
         </div>
 
         <WhatsAppVerification whatsapp={current.whatsapp || ''} />
