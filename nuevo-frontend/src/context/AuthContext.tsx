@@ -1,20 +1,183 @@
-import { createContext, useContext, useState, ReactNode } from 'react';
+import {
+  createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode,
+} from 'react';
+import { useDispatch, useStore } from 'react-redux';
+import type { AppDispatch, RootState } from '../app/store';
+import { persistor } from '../app/store';
+import { resetPersonalState } from '../features/personal/personalSlice';
+import { resetGameState } from '../features/games/gameSlice';
+import { resetProgressState } from '../features/progress/progressSlice';
+import {
+  AUTH_CHANGED_EVENT, clearDeviceEvaluationData, clearToken,
+  getStoredToken, getTokenInfo, storeToken,
+} from '../utils/session';
+import { buildSnapshot, hasMeaningfulLocalData, hydrateFromServer } from '../utils/progressSync';
 
-// Contexto de autenticación simulado (Mock) temporal tras la migración a TiDB
-const AuthContext = createContext<any>(null);
+export interface Account {
+  id: string;
+  email: string | null;
+  whatsapp: string | null;
+  firstName: string | null;
+  lastName: string | null;
+}
+
+interface AuthState {
+  account: Account | null;
+  token: string | null;
+  /** Sesión temporal sin cuenta (backend sin base de datos). */
+  legacy: boolean;
+  loading: boolean;
+  expired: boolean;
+  signIn: (token: string, account: Account) => Promise<void>;
+  signOut: () => Promise<void>;
+  // Compatibilidad con código anterior.
+  session: { user: { email: string } } | null;
+}
+
+const AuthContext = createContext<AuthState | null>(null);
+
+async function apiFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
+  return fetch(path, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
+  });
+}
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-    // Simulamos que siempre hay un usuario logueado para no bloquear el desarrollo
-    const [session] = useState({ user: { email: 'admin@evaluate.local' } });
+  const dispatch = useDispatch<AppDispatch>();
+  const store = useStore<RootState>();
+  const [account, setAccount] = useState<Account | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [legacy, setLegacy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [expired, setExpired] = useState(false);
+  const lastSyncedRef = useRef<string>('');
 
-    const signInWithGoogle = async () => console.log('Login simulado (Migrando sistema)');
-    const signOut = async () => console.log('Logout simulado');
+  const syncFromServer = useCallback(async (tok: string) => {
+    try {
+      const resp = await apiFetch('/api/progress', tok);
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data.progress) {
+        // El servidor manda si tiene datos de la cuenta.
+        hydrateFromServer(dispatch, data);
+        lastSyncedRef.current = JSON.stringify(buildSnapshot(store.getState()));
+      } else if (hasMeaningfulLocalData(store.getState())) {
+        // Primera sincronización tras registrarse: sube lo local.
+        const snapshot = buildSnapshot(store.getState());
+        await apiFetch('/api/progress', tok, { method: 'PUT', body: JSON.stringify(snapshot) });
+        lastSyncedRef.current = JSON.stringify(snapshot);
+      }
+    } catch { /* sin conexión: se sigue en local */ }
+  }, [dispatch, store]);
 
-    return (
-        <AuthContext.Provider value={{ session, signInWithGoogle, signOut }}>
-            {children}
-        </AuthContext.Provider>
-    );
+  const load = useCallback(async () => {
+    const tok = getStoredToken();
+    const info = getTokenInfo(tok);
+    if (!tok || !info) {
+      setToken(null); setAccount(null); setLegacy(false); setLoading(false);
+      return;
+    }
+    if (info.expired) {
+      clearToken();
+      setToken(null); setAccount(null); setLegacy(false);
+      setExpired(true); setLoading(false);
+      return;
+    }
+    setToken(tok);
+    if (!info.isAccount) {
+      // Sesión temporal (usr_): backend sin cuentas. Se respeta hasta
+      // que caduque; el progreso vive solo en este dispositivo.
+      setLegacy(true); setAccount(null); setLoading(false);
+      return;
+    }
+    setLegacy(false);
+    try {
+      const resp = await apiFetch('/api/auth/me', tok);
+      if (resp.status === 401) {
+        clearToken();
+        setToken(null); setAccount(null); setExpired(true); setLoading(false);
+        return;
+      }
+      if (resp.ok) {
+        const data = await resp.json();
+        setAccount(data.account as Account);
+        await syncFromServer(tok);
+      }
+    } catch { /* sin conexión: se mantiene el token y se reintenta al navegar */ }
+    setLoading(false);
+  }, [syncFromServer]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    const onChange = () => { void load(); };
+    window.addEventListener(AUTH_CHANGED_EVENT, onChange);
+    return () => window.removeEventListener(AUTH_CHANGED_EVENT, onChange);
+  }, [load]);
+
+  // Guardado con debounce de los cambios locales en la cuenta.
+  useEffect(() => {
+    if (!token || !account) return;
+    let timer: number | undefined;
+    const unsubscribe = store.subscribe(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(async () => {
+        const snapshot = buildSnapshot(store.getState());
+        const serialized = JSON.stringify(snapshot);
+        if (serialized === lastSyncedRef.current) return;
+        try {
+          const resp = await apiFetch('/api/progress', token, {
+            method: 'PUT', body: serialized,
+          });
+          if (resp.ok) lastSyncedRef.current = serialized;
+          if (resp.status === 401) setExpired(true);
+        } catch { /* se reintentará con el siguiente cambio */ }
+      }, 2000);
+    });
+    return () => { window.clearTimeout(timer); unsubscribe(); };
+  }, [token, account, store]);
+
+  const signIn = useCallback(async (tok: string, acc: Account) => {
+    storeToken(tok, acc.id);
+    setToken(tok);
+    setAccount(acc);
+    setLegacy(false);
+    setExpired(false);
+    await syncFromServer(tok);
+  }, [syncFromServer]);
+
+  const signOut = useCallback(async () => {
+    // Cerrar sesión en un dispositivo compartido no debe dejar datos
+    // de la evaluación: se borra todo lo local (EV-01).
+    clearToken();
+    clearDeviceEvaluationData();
+    dispatch(resetPersonalState());
+    dispatch(resetGameState());
+    dispatch(resetProgressState());
+    setAccount(null);
+    setToken(null);
+    setLegacy(false);
+    try { await persistor.purge(); } catch { /* ignore */ }
+    window.location.assign('/acceso');
+  }, [dispatch]);
+
+  const value: AuthState = {
+    account,
+    token,
+    legacy,
+    loading,
+    expired,
+    signIn,
+    signOut,
+    session: account ? { user: { email: account.email ?? account.whatsapp ?? '' } } : null,
+  };
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
-export const useAuth = () => useContext(AuthContext);
+export const useAuth = (): AuthState => {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth debe usarse dentro de AuthProvider');
+  return ctx;
+};

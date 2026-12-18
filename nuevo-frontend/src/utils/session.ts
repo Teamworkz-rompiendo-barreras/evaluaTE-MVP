@@ -33,15 +33,56 @@ export function isSessionActive(): boolean {
   try { return sessionStorage.getItem(SESSION_ACTIVE_KEY) === '1'; } catch { return false; }
 }
 
+export const AUTH_CHANGED_EVENT = 'evaluate-auth-changed';
+
 export function getStoredToken(): string | null {
-  try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; }
+  try {
+    // EV-15: la sesión de cuenta dura 7 días y debe sobrevivir al
+    // cierre del navegador; se guarda en localStorage (y se borra con
+    // «Borrar mis datos de este dispositivo» o al cerrar sesión).
+    return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY);
+  } catch { return null; }
 }
 
 export function storeToken(token: string, userId: string): void {
   try {
+    localStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(USER_ID_KEY, userId);
     sessionStorage.setItem(TOKEN_KEY, token);
     sessionStorage.setItem(USER_ID_KEY, userId);
   } catch { /* ignore */ }
+  try { window.dispatchEvent(new Event(AUTH_CHANGED_EVENT)); } catch { /* ignore */ }
+}
+
+export function clearToken(): void {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_ID_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(USER_ID_KEY);
+  } catch { /* ignore */ }
+  try { window.dispatchEvent(new Event(AUTH_CHANGED_EVENT)); } catch { /* ignore */ }
+}
+
+export interface TokenInfo {
+  sub: string;
+  isAccount: boolean;
+  expired: boolean;
+}
+
+/** Lee el payload del JWT sin verificar firma (solo para la UI). */
+export function getTokenInfo(token: string | null): TokenInfo | null {
+  if (!token) return null;
+  try {
+    const part = token.split('.')[1];
+    if (!part) return null;
+    const payload = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
+    const sub = String(payload.sub ?? '');
+    const exp = typeof payload.exp === 'number' ? payload.exp * 1000 : 0;
+    return { sub, isAccount: sub.startsWith('acc_'), expired: exp > 0 && exp < Date.now() };
+  } catch {
+    return null;
+  }
 }
 
 /** Borra los datos de la evaluación guardados en este dispositivo. */

@@ -5,7 +5,7 @@ import { resetPersonalState } from '../features/personal/personalSlice';
 import { resetGameState } from '../features/games/gameSlice';
 import { resetProgressState } from '../features/progress/progressSlice';
 import { persistor } from '../app/store';
-import { clearDeviceEvaluationData } from '../utils/session';
+import { clearDeviceEvaluationData, getStoredToken, getTokenInfo } from '../utils/session';
 
 /**
  * EV-01: «Borrar mis datos de este dispositivo».
@@ -18,6 +18,17 @@ export default function DeleteDeviceDataButton() {
   const [confirming, setConfirming] = useState(false);
 
   const handleDelete = async () => {
+    // EV-15: con cuenta, el borrado alcanza también al servidor
+    // (progreso, CV e informe de la cuenta; la cuenta queda vacía).
+    const token = getStoredToken();
+    if (token && getTokenInfo(token)?.isAccount) {
+      try {
+        await fetch('/api/account/data', {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch { /* el borrado local continúa igualmente */ }
+    }
     dispatch(resetPersonalState());
     dispatch(resetGameState());
     dispatch(resetProgressState());
@@ -41,8 +52,8 @@ export default function DeleteDeviceDataButton() {
   return (
     <div className="border border-red-300 dark:border-red-700 bg-red-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
       <p className="text-sm text-red-900 dark:text-red-100 mb-3">
-        Se borrarán tu borrador, tu progreso, tu CV y tu informe guardados en este dispositivo.
-        Esta acción no se puede deshacer.
+        Se borrarán tu borrador, tu progreso, tu CV y tu informe, tanto en este dispositivo
+        como en tu cuenta. Esta acción no se puede deshacer.
       </p>
       <div className="flex flex-wrap gap-3">
         <button
