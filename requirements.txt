@@ -13,3 +13,6 @@ pyspellchecker
 sqlalchemy
 pymysql
 
+
+# EV-12: PDF accesible (fallback: ReportLab)
+weasyprint

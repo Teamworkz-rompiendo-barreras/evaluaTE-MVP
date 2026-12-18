@@ -527,11 +527,22 @@ async def export_pdf(request: Request):
     if not report or not isinstance(report, dict):
         raise HTTPException(status_code=400, detail="No se proporcionó el informe a exportar")
 
+    # EV-12: PDF accesible (etiquetado, idioma es) con WeasyPrint;
+    # el generador ReportLab queda como fallback si no está disponible.
     try:
-        pdf_bytes = build_report_pdf(report, candidate_name)
-    except Exception as e:
-        logger.exception(f"Fallo generando PDF: {e}")
-        raise HTTPException(status_code=500, detail=f"Fallo de generación de PDF: {str(e)}")
+        try:
+            from backend.pdf_accessible import build_accessible_report_pdf
+        except ImportError:
+            from pdf_accessible import build_accessible_report_pdf
+        pdf_bytes = build_accessible_report_pdf(report, candidate_name)
+        logger.info("PDF generado con WeasyPrint (accesible)")
+    except Exception as acc_err:
+        logger.warning(f"PDF accesible no disponible ({acc_err}); usando fallback ReportLab")
+        try:
+            pdf_bytes = build_report_pdf(report, candidate_name)
+        except Exception as e:
+            logger.exception(f"Fallo generando PDF: {e}")
+            raise HTTPException(status_code=500, detail=f"Fallo de generación de PDF: {str(e)}")
 
     return Response(
         content=pdf_bytes,
