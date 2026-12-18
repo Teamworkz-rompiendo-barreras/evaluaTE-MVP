@@ -28,12 +28,17 @@ if not SECRET_KEY:
 
 ALGORITHM = "HS256"
 
-def create_access_token(data: dict) -> str:
-    """Genera un JWT firmado criptográficamente válido por 2 horas (Timezone-aware)."""
+def create_access_token(data: dict, expires_delta: timedelta = None) -> str:
+    """Genera un JWT firmado (Timezone-aware).
+
+    Por defecto 2 horas (sesiones temporales). Las sesiones de cuenta
+    de candidaturas (EV-15) usan 7 días: la evaluación puede durar
+    varios días y el acceso se recupera con código, sin contraseña.
+    """
     to_encode = data.copy()
-    
+
     # RESOLUCIÓN CRÍTICA: Uso de timezone.utc para evitar discrepancias de reloj en servidores Linux
-    expire = datetime.now(timezone.utc) + timedelta(hours=2)
+    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(hours=2))
     
     to_encode.update({"exp": expire})
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
