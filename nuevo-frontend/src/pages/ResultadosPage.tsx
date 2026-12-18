@@ -17,6 +17,8 @@ import { useAuth } from '../context/AuthContext';
 import { useLocation } from 'react-router-dom';
 import { API_CONFIG } from '../config/api';
 import { GAME_NAME_MAP } from '../config/reportConfig';
+import { getStoredToken, storeToken } from '../utils/session';
+import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 
 interface AdvancedReport {
   datos_personales: Record<string, string>;
@@ -206,19 +208,24 @@ export default function ResultadosPage() {
   }, [personal, reportData]);
 
   const displayPersonalData = useMemo(() => {
+    // EV-01: la identidad mostrada es la del registro de esta sesión.
+    // El contacto extraído del CV nunca sustituye al canal registrado.
     const result: Record<string, string> = { 'NOMBRE COMPLETO': candidateName };
+    if (personal?.email) result['EMAIL'] = personal.email;
+    if (personal?.whatsapp) result['WHATSAPP'] = personal.whatsapp;
 
     if (!reportData?.datos_personales || typeof reportData.datos_personales !== 'object' || Array.isArray(reportData.datos_personales)) {
         return result;
     }
-    
+
+    const identityKeys = new Set(['nombre', 'email', 'telefono', 'teléfono', 'whatsapp']);
     Object.entries(reportData.datos_personales).forEach(([key, value]) => {
-      if (key.toLowerCase() !== 'nombre') {
+      if (!identityKeys.has(key.toLowerCase())) {
         result[key.toUpperCase()] = String(value || '-');
       }
     });
     return result;
-  }, [reportData, candidateName]);
+  }, [reportData, candidateName, personal]);
 
   useEffect(() => {
     (window as any).__rateCv = (v: number) => submitRating(asStars(v));
@@ -239,16 +246,19 @@ export default function ResultadosPage() {
         const envBaseUrl = API_CONFIG.BASE_URL ?? 'http://localhost:8080';
         const baseUrl = envBaseUrl.replace(/\/$/, '');
 
-        setLoadingMessage('Estableciendo conexión encriptada...');
-        const authResponse = await fetch(`${baseUrl}/api/auth/guest-token`, { method: 'POST' });
-        
-        if (!authResponse.ok) {
+        // EV-01: reutilizar el token de la sesión del registro para que el
+        // informe quede vinculado a esa sesión, no a una nueva cada vez.
+        let token = getStoredToken();
+        if (!token) {
+          const authResponse = await fetch(`${baseUrl}/api/auth/guest-token`, { method: 'POST' });
+          if (!authResponse.ok) {
             const errData = await authResponse.json().catch(() => ({}));
-            throw new Error(errData.detail || 'Fallo al validar credenciales de seguridad (401).');
+            throw new Error(errData.detail || 'No hemos podido iniciar tu sesión. Inténtalo de nuevo.');
+          }
+          const authData = await authResponse.json();
+          token = authData.access_token as string;
+          storeToken(token, authData.user_id ?? '');
         }
-        
-        const authData = await authResponse.json();
-        const token = authData.access_token;
         setSessionToken(token);
 
         setLoadingMessage('Transmitiendo expediente al clúster de IA...');
@@ -279,6 +289,9 @@ export default function ResultadosPage() {
           workMode: personal.workMode ?? safePreferences['workMode'] ?? safePreferences['work_mode'] ?? 'remoto',
           work_mode: personal.workMode ?? safePreferences['workMode'] ?? safePreferences['work_mode'] ?? 'remoto',
           fullName: `${personal.firstName || ''} ${personal.lastName || ''}`.trim(),
+          // EV-01/EV-02: el canal del registro manda sobre el contacto del CV
+          email: personal.email || '',
+          whatsapp: personal.whatsapp || '',
           dataConsent: Boolean(personal.dataConsent),
           gdprConsent: Boolean(personal.gdprConsent),
         }));
@@ -918,6 +931,10 @@ export default function ResultadosPage() {
                 </>
               )}
             </button>
+
+            <div className="mt-6">
+              <DeleteDeviceDataButton />
+            </div>
           </div>
         </div>
       )}

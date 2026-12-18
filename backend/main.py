@@ -202,6 +202,14 @@ async def analyze_cv(
     except json.JSONDecodeError:
         games_data, prefs_data = {}, {}
 
+    # EV-02/EV-01: el análisis exige el canal de contacto del registro.
+    # Sin canal válido se devuelve 422 estructurado, nunca silencio.
+    channel_errors = validate_contact_channel(
+        str(prefs_data.get("email", "")), str(prefs_data.get("whatsapp", ""))
+    )
+    if channel_errors:
+        raise HTTPException(status_code=422, detail={"errors": channel_errors})
+
     candidate_name = prefs_data.get("fullName", "Candidato")
     actual_file = cv_file or file
     pdf_bytes = None
