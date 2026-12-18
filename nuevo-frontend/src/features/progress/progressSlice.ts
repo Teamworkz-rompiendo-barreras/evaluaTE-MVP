@@ -23,11 +23,16 @@ const progressSlice = createSlice({
     saveCV(state, action: PayloadAction<File>) {
       state.cvFile = action.payload
     },
+    // EV-01: nueva sesión = progreso vacío
+    resetProgressState() {
+      return initialState
+    },
   },
 })
 
 export const {
   markGameComplete,
-  saveCV
+  saveCV,
+  resetProgressState
 } = progressSlice.actions
 export default progressSlice.reducer

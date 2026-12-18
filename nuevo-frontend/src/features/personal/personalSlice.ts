@@ -19,6 +19,10 @@ export interface SceneLog {
 }
 
 export interface PersonalState {
+  // EV-01: identidad de sesión del registro. Todo el progreso, el CV y el
+  // informe pertenecen a esta sesión; otra sesión nunca los hereda.
+  sessionId?: string;
+  contactKey?: string;
   firstName: string;
   lastName: string;
   email: string;
@@ -103,6 +107,12 @@ export const personalSlice = createSlice({
   name: 'personal',
   initialState,
   reducers: {
+    // EV-01: vincula el estado a la sesión creada en el registro
+    startSession(state, action: PayloadAction<{ sessionId: string; contactKey: string }>) {
+      state.sessionId = action.payload.sessionId;
+      state.contactKey = action.payload.contactKey;
+    },
+
     // Guarda datos personales
     saveContact(
       state,
@@ -420,6 +430,7 @@ function getRecommendationsFromProfile(params: {
 
 // Exportamos las acciones
 export const {
+  startSession,
   saveContact,
   savePreferences,
   saveCV,

@@ -1244,11 +1244,14 @@ def generate_deterministic_report(
     if not soft_skills:
         soft_skills = [{"skill": "Adaptabilidad", "score": 60, "level": "Medio"}]
 
+    # EV-01: la identidad del informe es la del registro de esta sesión.
+    # El contacto extraído del CV nunca sustituye al canal registrado
+    # (evita mezclar datos de sesiones o documentos anteriores).
     datos_personales = {
-        "Nombre": str(candidate_name or contacto.get("nombre") or "Candidato/a"),
+        "Nombre": str(candidate_name or "Persona candidata"),
         "Ubicacion": str(job_prefs.get("location") or "No especificada"),
-        "Email": str(job_prefs.get("email") or contacto.get("email") or "No especificado"),
-        "Telefono": str(job_prefs.get("whatsapp") or job_prefs.get("phone") or contacto.get("telefono") or "No especificado"),
+        "Email": str(job_prefs.get("email") or "No especificado"),
+        "Telefono": str(job_prefs.get("whatsapp") or job_prefs.get("phone") or "No especificado"),
         "LinkedIn": str(contacto.get("linkedin") or "No especificado"),
     }
 

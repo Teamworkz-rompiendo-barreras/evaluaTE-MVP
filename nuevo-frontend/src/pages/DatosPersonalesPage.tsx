@@ -3,10 +3,14 @@ import React, { useRef, useState } from "react";
 import logo from "../assets/Logo_teamworkz.png";
 import { useForm, SubmitHandler } from 'react-hook-form';
 import { useAppDispatch, useAppSelector } from '../app/hooks';
-import { saveContact } from '../features/personal/personalSlice';
+import { saveContact, startSession, resetPersonalState } from '../features/personal/personalSlice';
+import { resetGameState } from '../features/games/gameSlice';
+import { resetProgressState } from '../features/progress/progressSlice';
 import { useNavigate, Link } from 'react-router-dom';
 import ProgressBar from '../components/ProgressBar';
 import { API_CONFIG } from '../config/api';
+import { contactKeyFor, newSessionId, markSessionActive, isSessionActive, storeToken, clearDeviceEvaluationData } from '../utils/session';
+import { persistor } from '../app/store';
 
 type ContactForm = {
   firstName: string;
@@ -25,7 +29,27 @@ const DatosPersonalesPage: React.FC = () => {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const current = useAppSelector(state => state.personal);
+  const completedGames = useAppSelector(state => state.game.completedGames);
   const [submitting, setSubmitting] = useState(false);
+  // EV-01: datos de una sesión anterior en este dispositivo (sin sesión activa)
+  const hasPreviousSessionData =
+    !isSessionActive() &&
+    (completedGames.length > 0 || Boolean(current.cvFile) || (current.softSkills?.length ?? 0) > 0);
+  const [previousSessionDismissed, setPreviousSessionDismissed] = useState(false);
+
+  const handleStartFresh = async () => {
+    dispatch(resetPersonalState());
+    dispatch(resetGameState());
+    dispatch(resetProgressState());
+    clearDeviceEvaluationData();
+    try { await persistor.purge(); } catch { /* ignore */ }
+    setPreviousSessionDismissed(true);
+  };
+
+  const handleContinuePrevious = () => {
+    markSessionActive();
+    navigate(current.completed ? '/games' : '/register/preferences');
+  };
   const [serverError, setServerError] = useState('');
   const summaryRef = useRef<HTMLDivElement>(null);
 
@@ -98,10 +122,19 @@ const DatosPersonalesPage: React.FC = () => {
 
       const result = await response.json().catch(() => ({}));
       if (result?.access_token) {
-        try {
-          sessionStorage.setItem('evaluate-access-token', result.access_token);
-          sessionStorage.setItem('evaluate-user-id', result.user_id ?? '');
-        } catch { /* almacenamiento no disponible */ }
+        storeToken(result.access_token, result.user_id ?? '');
+      }
+
+      // EV-01: un registro con otro canal de contacto es otra persona:
+      // su sesión empieza de cero y nunca hereda progreso, CV ni informe.
+      const contactKey = contactKeyFor(email, whatsapp);
+      const isDifferentPerson = Boolean(current.contactKey) && current.contactKey !== contactKey;
+      const hasLegacyDataWithoutSession = !current.sessionId &&
+        (completedGames.length > 0 || Boolean(current.cvFile) || (current.softSkills?.length ?? 0) > 0);
+      if (isDifferentPerson || hasLegacyDataWithoutSession) {
+        dispatch(resetGameState());
+        dispatch(resetProgressState());
+        dispatch(resetPersonalState());
       }
 
       dispatch(saveContact({
@@ -111,6 +144,8 @@ const DatosPersonalesPage: React.FC = () => {
         whatsapp,
         dataConsent: data.dataConsent,
       }));
+      dispatch(startSession({ sessionId: result?.user_id || newSessionId(), contactKey }));
+      markSessionActive();
       navigate('/register/preferences');
     } catch {
       setServerError('No hemos podido conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo: tus datos siguen en el formulario.');
@@ -138,6 +173,31 @@ const DatosPersonalesPage: React.FC = () => {
         </div>
 
         <ProgressBar current={1} total={2} />
+
+        {hasPreviousSessionData && !previousSessionDismissed && (
+          <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
+            <p className="text-sm text-amber-900 dark:text-amber-100 mb-3">
+              <strong>En este dispositivo hay datos de una sesión anterior.</strong>{' '}
+              Si eres otra persona, empieza de nuevo para no mezclar evaluaciones.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={handleStartFresh}
+                className="bg-amber-700 hover:bg-amber-800 text-white font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-amber-300 min-h-[44px]"
+              >
+                Empezar de nuevo
+              </button>
+              <button
+                type="button"
+                onClick={handleContinuePrevious}
+                className="border border-amber-700 dark:border-amber-300 text-amber-900 dark:text-amber-100 font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-amber-300 min-h-[44px]"
+              >
+                Continuar mi evaluación
+              </button>
+            </div>
+          </div>
+        )}
 
         <h1 className="text-2xl font-bold text-center dark:text-gray-100">
           Paso 1 de 2 – Datos de contacto

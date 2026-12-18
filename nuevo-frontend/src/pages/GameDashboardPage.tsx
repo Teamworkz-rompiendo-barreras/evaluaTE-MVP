@@ -6,6 +6,7 @@ import GameCard from '../components/GameCard';
 import { useAppSelector, useAppDispatch } from '../app/hooks';
 import { useGameController } from '../features/games/useGameController';
 import { clearCurrentGame } from '../features/games/gameSlice';
+import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 
 const GameDashboardPage: React.FC = () => {
   const navigate = useNavigate();
@@ -103,6 +104,10 @@ const GameDashboardPage: React.FC = () => {
           >
             Ir a adjuntar currículum →
           </button>
+        </div>
+
+        <div className="mt-10 flex justify-center">
+          <DeleteDeviceDataButton />
         </div>
       </div>
     </div>
