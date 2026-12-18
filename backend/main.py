@@ -20,10 +20,14 @@ from fastapi.middleware.cors import CORSMiddleware
 try:
     from backend.auth import get_current_user, create_access_token
     from backend.pdf_service import router as pdf_router
+    from backend.auth_login import router as auth_router
+    from backend import accounts as acc
     from backend.report_engine import run_employability_analysis
 except ImportError:
     from auth import get_current_user, create_access_token
     from pdf_service import router as pdf_router
+    from auth_login import router as auth_router
+    import accounts as acc
     from report_engine import run_employability_analysis
 
 logging.basicConfig(level=logging.INFO)
@@ -59,6 +63,7 @@ app.add_middleware(
 )
 
 app.include_router(pdf_router)
+app.include_router(auth_router)
 
 
 import re as _re
@@ -116,11 +121,35 @@ async def register_contact(request: Request):
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
 
+    # EV-15: el registro crea o enlaza la cuenta por contacto
+    # normalizado y la sesión pasa a ser de cuenta (7 días). Sin base
+    # de datos se mantiene la sesión temporal anterior y el login por
+    # código responderá 503 hasta configurar DATABASE_URL.
+    engine = acc.get_engine()
+    if engine is not None:
+        try:
+            account = acc.create_or_link_account(engine, first_name, last_name, email, whatsapp)
+            access_token = create_access_token(
+                data={"sub": account["id"], "type": "account"},
+                expires_delta=datetime.timedelta(days=acc.ACCOUNT_TOKEN_DAYS),
+            )
+            return {
+                "status": "registrado",
+                "user_id": account["id"],
+                "account": acc.public_account(account),
+                "access_token": access_token,
+                "token_type": "bearer",
+                "channel": "email" if email else "whatsapp",
+            }
+        except Exception as _e:
+            logger.error(f"No se pudo crear la cuenta en el registro: {_e}")
+
     user_id = f"usr_{uuid_lib.uuid4().hex}"
     access_token = create_access_token(data={"sub": user_id})
     return {
         "status": "registrado",
         "user_id": user_id,
+        "account": None,
         "access_token": access_token,
         "token_type": "bearer",
         "channel": "email" if email else "whatsapp",
@@ -265,6 +294,16 @@ async def analyze_cv(
 
     if result.get("status") == "error":
         raise HTTPException(status_code=502, detail=result.get("error", "Fallo en el análisis de IA."))
+
+    # EV-15: con sesión de cuenta, el informe queda guardado en la
+    # cuenta para recuperarlo al volver a acceder.
+    if user_id.startswith("acc_"):
+        engine = acc.get_engine()
+        if engine is not None:
+            try:
+                acc.save_progress(engine, user_id, report=result)
+            except Exception as _e:
+                logger.warning(f"No se pudo guardar el informe en la cuenta: {_e}")
 
     return result
 

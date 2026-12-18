@@ -1,0 +1,351 @@
+# backend/auth_login.py
+"""
+EV-15: login sin contraseña por código de 6 dígitos.
+
+Canales:
+- Correo: código enviado por SMTP (STARTTLS). Sin SMTP configurado,
+  503 honesto; el código nunca se devuelve en la respuesta (salvo
+  APP_ENV=development, para pruebas locales).
+- WhatsApp: enlace wa.me con el código prellenado. La verificación se
+  completa cuando el mensaje llega desde ese número, vía webhook de
+  WhatsApp Cloud API o confirmación manual del equipo (X-Admin-Token).
+
+Anti-enumeración: request-code responde siempre igual exista o no la
+cuenta.
+"""
+import logging
+import os
+import re
+import smtplib
+import ssl
+from datetime import timedelta
+from email.message import EmailMessage
+from typing import Any, Dict
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import PlainTextResponse
+
+try:
+    from backend.auth import create_access_token, get_current_user
+    from backend import accounts as acc
+except ImportError:  # pragma: no cover
+    from auth import create_access_token, get_current_user
+    import accounts as acc
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+GENERIC_SENT = "Si existe una cuenta con ese contacto, te hemos enviado un código de acceso."
+UNAVAILABLE = "El acceso no está disponible temporalmente. Inténtalo de nuevo más tarde."
+GENERIC_CODE_ERROR = "El código no es válido o ha caducado. Pide uno nuevo e inténtalo otra vez."
+
+MAX_PROGRESS_BYTES = 1_000_000
+
+
+def _engine_or_503():
+    engine = acc.get_engine()
+    if engine is None:
+        raise HTTPException(status_code=503, detail=UNAVAILABLE)
+    return engine
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else ""
+
+
+async def _json_body(request: Request) -> Dict[str, Any]:
+    try:
+        body = await request.json()
+        return body if isinstance(body, dict) else {}
+    except Exception:
+        return {}
+
+
+def _account_token(account_id: str) -> str:
+    return create_access_token(
+        data={"sub": account_id, "type": "account"},
+        expires_delta=timedelta(days=acc.ACCOUNT_TOKEN_DAYS),
+    )
+
+
+def _require_account(user_id: str = Depends(get_current_user)) -> str:
+    if not user_id.startswith("acc_"):
+        raise HTTPException(status_code=401, detail="Sesión no válida. Accede con tu código.")
+    return user_id
+
+
+# ---------------------------------------------------------------------------
+# Correo (SMTP)
+# ---------------------------------------------------------------------------
+
+def smtp_configured() -> bool:
+    return bool(os.getenv("SMTP_SERVER") and os.getenv("EMAIL_USER") and os.getenv("EMAIL_PASSWORD"))
+
+
+def send_login_code_email(to_email: str, code: str) -> None:
+    """Envía el código por SMTP con STARTTLS. Los tests lo mockean."""
+    server = os.getenv("SMTP_SERVER", "")
+    port = int(os.getenv("SMTP_PORT", "587"))
+    user = os.getenv("EMAIL_USER", "")
+    password = os.getenv("EMAIL_PASSWORD", "")
+    msg = EmailMessage()
+    msg["Subject"] = "Tu código de acceso a EvaluaTE"
+    msg["From"] = user
+    msg["To"] = to_email
+    msg.set_content(
+        "Hola,\n\n"
+        f"Tu código de acceso a EvaluaTE es: {code}\n\n"
+        "El código caduca en 10 minutos. Si no has pedido este acceso, "
+        "ignora este mensaje: nadie podrá entrar en tu cuenta sin el código.\n\n"
+        "Teamworkz · EvaluaTE\n"
+    )
+    msg.add_alternative(
+        "<p>Hola,</p>"
+        f"<p>Tu código de acceso a EvaluaTE es: <strong>{code}</strong></p>"
+        "<p>El código caduca en 10 minutos. Si no has pedido este acceso, "
+        "ignora este mensaje: nadie podrá entrar en tu cuenta sin el código.</p>"
+        "<p>Teamworkz · EvaluaTE</p>",
+        subtype="html",
+    )
+    context = ssl.create_default_context()
+    with smtplib.SMTP(server, port, timeout=20) as smtp:
+        smtp.starttls(context=context)
+        smtp.login(user, password)
+        smtp.send_message(msg)
+
+
+def _teamworkz_whatsapp() -> str:
+    raw = os.getenv("WHATSAPP_TEAMWORKZ_NUMBER", "") or os.getenv("VITE_TEAMWORKZ_WHATSAPP", "")
+    return re.sub(r"\D", "", raw)
+
+
+# ---------------------------------------------------------------------------
+# Solicitar y verificar código
+# ---------------------------------------------------------------------------
+
+@router.post("/api/auth/request-code")
+async def request_code(request: Request):
+    engine = _engine_or_503()
+    body = await _json_body(request)
+    email = str(body.get("email", ""))
+    whatsapp = str(body.get("whatsapp", ""))
+    errors = acc.validate_login_contact(email, whatsapp)
+    if errors:
+        raise HTTPException(status_code=422, detail={"errors": errors})
+
+    channel = "email" if acc.normalize_email(email) else "whatsapp"
+    contact_key = acc.contact_key_for(email, whatsapp)
+
+    if channel == "email" and not smtp_configured() and not acc.is_development():
+        raise HTTPException(status_code=503, detail=UNAVAILABLE)
+    if channel == "whatsapp" and not _teamworkz_whatsapp():
+        raise HTTPException(status_code=503, detail=UNAVAILABLE)
+
+    account = acc.find_account_by_contact(engine, email, whatsapp)
+    response: Dict[str, Any] = {"status": "ok", "message": GENERIC_SENT, "method": channel}
+
+    if channel == "whatsapp":
+        # Anti-enumeración: el enlace se devuelve siempre; el código solo
+        # se guarda (y puede verificarse) si la cuenta existe.
+        code = acc.generate_code()
+        if account:
+            try:
+                code = acc.create_login_code(engine, account["id"], contact_key, channel, _client_ip(request))
+            except acc.RateLimitError as rl:
+                raise HTTPException(
+                    status_code=429,
+                    detail={"errors": {"contact": f"Espera {rl.retry_after} segundos antes de pedir otro código."}},
+                )
+        text = quote(f"Mi código EvaluaTE es {code}")
+        response["wa_link"] = f"https://wa.me/{_teamworkz_whatsapp()}?text={text}"
+        return response
+
+    # Correo
+    if account:
+        try:
+            code = acc.create_login_code(engine, account["id"], contact_key, channel, _client_ip(request))
+        except acc.RateLimitError as rl:
+            raise HTTPException(
+                status_code=429,
+                detail={"errors": {"contact": f"Espera {rl.retry_after} segundos antes de pedir otro código."}},
+            )
+        if smtp_configured():
+            try:
+                send_login_code_email(account["email"], code)
+            except Exception as exc:
+                logger.error("Fallo enviando código por correo: %s", exc)
+                raise HTTPException(status_code=503, detail=UNAVAILABLE)
+        if acc.is_development():
+            # Solo desarrollo local: permite probar el flujo sin SMTP real.
+            response["dev_code"] = code
+    return response
+
+
+@router.post("/api/auth/verify-code")
+async def verify_code(request: Request):
+    engine = _engine_or_503()
+    body = await _json_body(request)
+    email = str(body.get("email", ""))
+    whatsapp = str(body.get("whatsapp", ""))
+    code = str(body.get("code", "")).strip()
+    errors = acc.validate_login_contact(email, whatsapp)
+    if not re.fullmatch(r"\d{6}", code):
+        errors["code"] = "Escribe el código de 6 dígitos que te hemos enviado."
+    if errors:
+        raise HTTPException(status_code=422, detail={"errors": errors})
+
+    contact_key = acc.contact_key_for(email, whatsapp)
+    row = acc.check_code(engine, contact_key, code)
+    if not row:
+        raise HTTPException(status_code=401, detail={"errors": {"code": GENERIC_CODE_ERROR}})
+    acc.consume_code(engine, row["id"])
+    account = acc.find_account_by_id(engine, row["account_id"])
+    if not account:
+        raise HTTPException(status_code=401, detail={"errors": {"code": GENERIC_CODE_ERROR}})
+    return {
+        "access_token": _account_token(account["id"]),
+        "token_type": "bearer",
+        "account": acc.public_account(account),
+    }
+
+
+# ---------------------------------------------------------------------------
+# WhatsApp: webhook, confirmación manual y estado
+# ---------------------------------------------------------------------------
+
+@router.get("/api/auth/whatsapp-webhook")
+async def whatsapp_webhook_verify(request: Request):
+    params = request.query_params
+    verify_token = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
+    if (
+        params.get("hub.mode") == "subscribe"
+        and verify_token
+        and params.get("hub.verify_token") == verify_token
+    ):
+        return PlainTextResponse(params.get("hub.challenge", ""))
+    raise HTTPException(status_code=403, detail="Verificación no válida.")
+
+
+def _verify_whatsapp_message(engine, phone_digits: str, body_text: str) -> bool:
+    match = re.search(r"\b(\d{6})\b", body_text or "")
+    if not match:
+        return False
+    contact_key = f"whatsapp:+{phone_digits}"
+    row = acc.check_code(engine, contact_key, match.group(1))
+    if not row:
+        return False
+    acc.mark_verified(engine, row["id"])
+    return True
+
+
+@router.post("/api/auth/whatsapp-webhook")
+async def whatsapp_webhook(request: Request):
+    engine = _engine_or_503()
+    payload = await _json_body(request)
+    try:
+        for entry in payload.get("entry", []):
+            for change in entry.get("changes", []):
+                value = change.get("value", {})
+                for message in value.get("messages", []):
+                    sender = re.sub(r"\D", "", str(message.get("from", "")))
+                    text_body = (message.get("text") or {}).get("body", "")
+                    if sender and text_body:
+                        _verify_whatsapp_message(engine, sender, text_body)
+    except Exception as exc:  # el webhook siempre responde 200 a Meta
+        logger.warning("Webhook WhatsApp con payload inesperado: %s", exc)
+    return {"status": "ok"}
+
+
+@router.post("/api/auth/whatsapp-confirm")
+async def whatsapp_confirm(request: Request):
+    """Confirmación manual del equipo (MVP sin Cloud API automática)."""
+    engine = _engine_or_503()
+    admin_token = os.getenv("ADMIN_TOKEN", "")
+    if not admin_token or request.headers.get("x-admin-token") != admin_token:
+        raise HTTPException(status_code=403, detail="No autorizado.")
+    body = await _json_body(request)
+    phone = acc.normalize_phone(str(body.get("whatsapp", "")))
+    code = str(body.get("code", "")).strip()
+    digits = re.sub(r"\D", "", phone)
+    if not digits or not _verify_whatsapp_message(engine, digits, code):
+        raise HTTPException(status_code=401, detail={"errors": {"code": GENERIC_CODE_ERROR}})
+    return {"status": "verificado"}
+
+
+@router.post("/api/auth/whatsapp-status")
+async def whatsapp_status(request: Request):
+    engine = _engine_or_503()
+    body = await _json_body(request)
+    whatsapp = str(body.get("whatsapp", ""))
+    errors = acc.validate_login_contact("", whatsapp)
+    if errors:
+        raise HTTPException(status_code=422, detail={"errors": errors})
+    contact_key = acc.contact_key_for("", whatsapp)
+    row = acc.find_verified_code(engine, contact_key)
+    if not row:
+        return {"verified": False}
+    acc.consume_code(engine, row["id"])
+    account = acc.find_account_by_id(engine, row["account_id"])
+    if not account:
+        return {"verified": False}
+    return {
+        "verified": True,
+        "access_token": _account_token(account["id"]),
+        "token_type": "bearer",
+        "account": acc.public_account(account),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Cuenta y progreso
+# ---------------------------------------------------------------------------
+
+@router.get("/api/auth/me")
+async def me(account_id: str = Depends(_require_account)):
+    engine = _engine_or_503()
+    account = acc.find_account_by_id(engine, account_id)
+    if not account:
+        raise HTTPException(status_code=401, detail="Sesión no válida. Accede con tu código.")
+    return {"account": acc.public_account(account)}
+
+
+@router.get("/api/progress")
+async def get_progress(account_id: str = Depends(_require_account)):
+    engine = _engine_or_503()
+    return acc.get_progress(engine, account_id)
+
+
+@router.put("/api/progress")
+async def put_progress(request: Request, account_id: str = Depends(_require_account)):
+    engine = _engine_or_503()
+    body = await _json_body(request)
+    import json as _json
+
+    if len(_json.dumps(body)) > MAX_PROGRESS_BYTES:
+        raise HTTPException(status_code=413, detail="Los datos superan el tamaño máximo permitido.")
+    updates: Dict[str, Any] = {}
+    for key in ("progress", "cv", "report"):
+        if key in body:
+            if body[key] is not None and not isinstance(body[key], (dict, list)):
+                raise HTTPException(
+                    status_code=422,
+                    detail={"errors": {key: "Formato de datos no válido."}},
+                )
+            updates[key] = body[key]
+    acc.save_progress(
+        engine, account_id,
+        progress=updates.get("progress"), cv=updates.get("cv"), report=updates.get("report"),
+    )
+    return {"status": "guardado"}
+
+
+@router.delete("/api/account/data")
+async def delete_account_data(account_id: str = Depends(_require_account)):
+    """Borra progreso, CV e informe de la cuenta. La cuenta queda vacía."""
+    engine = _engine_or_503()
+    acc.delete_account_data(engine, account_id)
+    return {"status": "datos_borrados"}
