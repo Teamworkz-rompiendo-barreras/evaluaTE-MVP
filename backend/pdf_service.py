@@ -216,7 +216,7 @@ def _cover_band(report: dict, candidate_name: str) -> Table:
         _p("EVALÚATE · TEAMWORKZ", "CoverMeta"),
         Spacer(1, 4),
         _p("Informe de Empleabilidad", "CoverTitle"),
-        _p(f"Candidato/a: {candidate_name}", "CoverName"),
+        _p(f"Persona candidata: {candidate_name}", "CoverName"),
         Spacer(1, 4),
         _p(f"Generado el {fecha} · Informe automático sin intervención de IA generativa", "CoverMeta"),
     ]
