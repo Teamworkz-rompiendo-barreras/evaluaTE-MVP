@@ -26,13 +26,15 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
   color = 'blue'
 }) => {
   const percent = Math.min(100, Math.round((current / total) * 100))
-  const noun = (label && label.trim()) ? label.trim() : 'paso'
-  const completedText = `${current} de ${total} ${noun}${total > 1 && !noun.endsWith('s') ? 's' : ''} completados`
+  // EV-05: «Paso 1 de 2» (estar en el paso, no «completados») y nombre
+  // accesible «Progreso del registro», nunca «del juego».
+  const noun = (label && label.trim()) ? label.trim() : 'Paso'
+  const completedText = `${noun} ${current} de ${total}`
   const colors = COLOR_MAP[color] ?? COLOR_MAP['blue']!
 
   return (
     <div className="w-full mb-4">
-      {showPercentage && percent > 0 && (
+      {showPercentage && (
         <div className="text-sm text-center mb-2 font-medium text-gray-700 dark:text-gray-300">
           {completedText}
         </div>
@@ -40,10 +42,10 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
 
       <div
         role="progressbar"
-        aria-valuenow={percent}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-label={label || 'Progreso del juego'}
+        aria-valuenow={current}
+        aria-valuemin={1}
+        aria-valuemax={total}
+        aria-label={label ? `Progreso: ${completedText}` : 'Progreso del registro'}
         aria-valuetext={completedText}
         className="bg-gray-200 dark:bg-gray-700 rounded-full h-2.5 w-full transition-colors"
       >

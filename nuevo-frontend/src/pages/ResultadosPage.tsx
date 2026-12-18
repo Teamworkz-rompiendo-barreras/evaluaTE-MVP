@@ -19,6 +19,7 @@ import { API_CONFIG } from '../config/api';
 import { GAME_NAME_MAP } from '../config/reportConfig';
 import { getStoredToken, storeToken } from '../utils/session';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
+import { usePageTitle } from '../hooks/usePageTitle';
 
 interface AdvancedReport {
   datos_personales: Record<string, string>;
@@ -109,6 +110,7 @@ const formatGameName = (value: any) => {
 };
 
 export default function ResultadosPage() {
+  usePageTitle('Tu informe · EvaluaTE');
   const { loading: authLoading } = useAuth(); 
   const location = useLocation();
   const personal = useAppSelector((state: RootState) => state.personal);

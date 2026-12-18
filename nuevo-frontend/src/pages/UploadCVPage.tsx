@@ -6,8 +6,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import { saveCV, generateFinalReport } from '../features/personal/personalSlice';
 import { useAppSelector } from '../app/hooks';
 import type { RootState } from '../app/store';
+import { usePageTitle } from '../hooks/usePageTitle';
 
 export default function UploadCVPage() {
+  usePageTitle('Adjunta tu CV · EvaluaTE');
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const [file, setFile] = useState<File | null>(null);

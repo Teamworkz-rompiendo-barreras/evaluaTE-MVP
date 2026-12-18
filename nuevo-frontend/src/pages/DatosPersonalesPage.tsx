@@ -11,6 +11,7 @@ import ProgressBar from '../components/ProgressBar';
 import { API_CONFIG } from '../config/api';
 import { contactKeyFor, newSessionId, markSessionActive, isSessionActive, storeToken, clearDeviceEvaluationData } from '../utils/session';
 import { persistor } from '../app/store';
+import { usePageTitle } from '../hooks/usePageTitle';
 
 type ContactForm = {
   firstName: string;
@@ -26,6 +27,7 @@ const E164_PATTERN = /^\+[1-9]\d{7,14}$/;
 const normalizeWhatsapp = (value: string) => value.replace(/[\s-]/g, '');
 
 const DatosPersonalesPage: React.FC = () => {
+  usePageTitle('Registro · Paso 1 de 2 · EvaluaTE');
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const current = useAppSelector(state => state.personal);
