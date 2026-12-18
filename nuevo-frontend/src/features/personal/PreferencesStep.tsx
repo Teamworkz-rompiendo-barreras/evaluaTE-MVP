@@ -7,6 +7,8 @@ import { useNavigate } from 'react-router-dom'
 import { useAppDispatch, useAppSelector } from './../../app/hooks'
 import { savePreferences } from './personalSlice'
 
+import WhatsAppVerification from '../../components/WhatsAppVerification'
+
 // Tipos definidos en skills.ts (Añadido gdprConsent solo para validación local)
 type PrefData = {
   jobPreferences: string
@@ -99,6 +101,8 @@ export default function PreferencesStep() {
           <h2 className="text-xl font-semibold dark:text-white">Paso 2 de 2</h2>
           <p className="text-gray-600 dark:text-gray-400 mb-4">Tus preferencias laborales</p>
         </div>
+
+        <WhatsAppVerification whatsapp={current.whatsapp || ''} />
 
         {/* Campo: Tipo de trabajo */}
         <div>

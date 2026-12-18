@@ -1,11 +1,12 @@
 // src/pages/DatosPersonalesPage.tsx
-import React from "react";
+import React, { useRef, useState } from "react";
 import logo from "../assets/Logo_teamworkz.png";
 import { useForm, SubmitHandler } from 'react-hook-form';
 import { useAppDispatch, useAppSelector } from '../app/hooks';
 import { saveContact } from '../features/personal/personalSlice';
 import { useNavigate, Link } from 'react-router-dom';
 import ProgressBar from '../components/ProgressBar';
+import { API_CONFIG } from '../config/api';
 
 type ContactForm = {
   firstName: string;
@@ -15,12 +16,20 @@ type ContactForm = {
   dataConsent: boolean;
 };
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const E164_PATTERN = /^\+[1-9]\d{7,14}$/;
+
+const normalizeWhatsapp = (value: string) => value.replace(/[\s-]/g, '');
+
 const DatosPersonalesPage: React.FC = () => {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const current = useAppSelector(state => state.personal);
+  const [submitting, setSubmitting] = useState(false);
+  const [serverError, setServerError] = useState('');
+  const summaryRef = useRef<HTMLDivElement>(null);
 
-  const { register, handleSubmit, formState: { errors } } = useForm<ContactForm>({
+  const { register, handleSubmit, setError, formState: { errors } } = useForm<ContactForm>({
     defaultValues: {
       firstName: current.firstName,
       lastName:  current.lastName,
@@ -30,26 +39,100 @@ const DatosPersonalesPage: React.FC = () => {
     }
   });
 
-  const onSubmit: SubmitHandler<ContactForm> = (data) => {
-    if (!data.email.trim() && !data.whatsapp.trim()) {
-      alert('Debes indicar email o WhatsApp.');
+  const focusSummary = () => {
+    window.setTimeout(() => summaryRef.current?.focus(), 0);
+  };
+
+  const onSubmit: SubmitHandler<ContactForm> = async (data) => {
+    setServerError('');
+    const email = data.email.trim();
+    const whatsapp = normalizeWhatsapp(data.whatsapp.trim());
+
+    // Regla EV-02: al menos un canal de contacto (correo o WhatsApp).
+    if (!email && !whatsapp) {
+      const msg = 'Deja al menos un medio de contacto: correo o WhatsApp.';
+      setError('email', { type: 'manual', message: msg });
+      setError('whatsapp', { type: 'manual', message: msg });
+      focusSummary();
       return;
     }
-    // Persist the dataConsent flag so we don't need to ask again
-    dispatch(saveContact({
-      firstName: data.firstName,
-      lastName: data.lastName,
-      email: data.email,
-      whatsapp: data.whatsapp,
-      dataConsent: data.dataConsent,
-    }));
-    navigate('/register/preferences');
+    if (email && !EMAIL_PATTERN.test(email)) {
+      setError('email', { type: 'manual', message: 'Escribe un correo válido, por ejemplo nombre@correo.com.' });
+      focusSummary();
+      return;
+    }
+    if (whatsapp && !E164_PATTERN.test(whatsapp)) {
+      setError('whatsapp', { type: 'manual', message: 'Escribe tu WhatsApp en formato internacional, por ejemplo +34 600 000 000.' });
+      focusSummary();
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const baseUrl = (API_CONFIG.BASE_URL ?? 'http://localhost:8080').replace(/\/$/, '');
+      const response = await fetch(`${baseUrl}/api/register/contact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          firstName: data.firstName.trim(),
+          lastName: data.lastName.trim(),
+          email,
+          whatsapp,
+          dataConsent: data.dataConsent,
+        }),
+      });
+
+      if (response.status === 422) {
+        const payload = await response.json().catch(() => ({}));
+        const fieldErrors: Record<string, string> = payload?.detail?.errors ?? {};
+        (Object.keys(fieldErrors) as Array<keyof ContactForm>).forEach((field) => {
+          if (field in data) setError(field, { type: 'server', message: fieldErrors[field] });
+        });
+        setServerError(fieldErrors['contact'] || 'Revisa los campos marcados.');
+        focusSummary();
+        return;
+      }
+      if (!response.ok) {
+        throw new Error('server');
+      }
+
+      const result = await response.json().catch(() => ({}));
+      if (result?.access_token) {
+        try {
+          sessionStorage.setItem('evaluate-access-token', result.access_token);
+          sessionStorage.setItem('evaluate-user-id', result.user_id ?? '');
+        } catch { /* almacenamiento no disponible */ }
+      }
+
+      dispatch(saveContact({
+        firstName: data.firstName.trim(),
+        lastName: data.lastName.trim(),
+        email,
+        whatsapp,
+        dataConsent: data.dataConsent,
+      }));
+      navigate('/register/preferences');
+    } catch {
+      setServerError('No hemos podido conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo: tus datos siguen en el formulario.');
+      focusSummary();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const errorEntries = Object.entries(errors) as Array<[keyof ContactForm, { message?: string }]>;
+  const fieldLabels: Record<keyof ContactForm, string> = {
+    firstName: 'Nombre',
+    lastName: 'Apellidos',
+    email: 'Correo electrónico',
+    whatsapp: 'WhatsApp',
+    dataConsent: 'Política de privacidad',
   };
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4 transition-colors">
-      <form onSubmit={handleSubmit(onSubmit)} className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 space-y-6 relative z-10 transition-colors" noValidate>
-        
+      <form onSubmit={handleSubmit(onSubmit, focusSummary)} className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 space-y-6 relative z-10 transition-colors" noValidate>
+
         <div className="flex justify-center">
           <img src={logo} alt="Teamworkz" className="h-16" />
         </div>
@@ -60,6 +143,27 @@ const DatosPersonalesPage: React.FC = () => {
           Paso 1 de 2 – Datos de contacto
         </h1>
 
+        {(errorEntries.length > 0 || serverError) && (
+          <div
+            ref={summaryRef}
+            tabIndex={-1}
+            role="alert"
+            className="border-l-4 border-red-500 bg-red-50 dark:bg-slate-900 p-4 rounded focus:outline-none focus:ring-2 focus:ring-red-400"
+          >
+            <h2 className="font-bold text-red-800 dark:text-red-200 mb-2">Hay un problema</h2>
+            {serverError && <p className="text-sm text-red-700 dark:text-red-300 mb-2">{serverError}</p>}
+            <ul className="list-disc list-inside text-sm space-y-1">
+              {errorEntries.map(([field, err]) => (
+                <li key={field}>
+                  <a href={`#${field}`} className="text-red-700 dark:text-red-300 underline">
+                    {fieldLabels[field]}: {err.message}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         <div>
           <label htmlFor="firstName" className="block font-medium dark:text-gray-200">
             Nombre
@@ -67,6 +171,7 @@ const DatosPersonalesPage: React.FC = () => {
           <input
             id="firstName"
             type="text"
+            autoComplete="given-name"
             placeholder="Ej. Juan"
             {...register('firstName', { required: 'El nombre es obligatorio' })}
             className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.firstName ? 'border-red-500' : ''}`}
@@ -74,7 +179,7 @@ const DatosPersonalesPage: React.FC = () => {
             aria-describedby={errors.firstName ? "firstName-error" : undefined}
           />
           {errors.firstName && (
-            <p id="firstName-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium" aria-live="assertive">{errors.firstName.message}</p>
+            <p id="firstName-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.firstName.message}</p>
           )}
         </div>
 
@@ -85,6 +190,7 @@ const DatosPersonalesPage: React.FC = () => {
           <input
             id="lastName"
             type="text"
+            autoComplete="family-name"
             placeholder="Ej. García Pérez"
             {...register('lastName', { required: 'Los apellidos son obligatorios' })}
             className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.lastName ? 'border-red-500' : ''}`}
@@ -92,42 +198,73 @@ const DatosPersonalesPage: React.FC = () => {
             aria-describedby={errors.lastName ? "lastName-error" : undefined}
           />
           {errors.lastName && (
-            <p id="lastName-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium" aria-live="assertive">{errors.lastName.message}</p>
+            <p id="lastName-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.lastName.message}</p>
           )}
         </div>
 
-        <div>
-          <label htmlFor="email" className="block font-medium dark:text-gray-200">
-            Email (opcional)
-          </label>
-          <input
-            id="email"
-            type="email"
-            placeholder="juan@example.com"
-            {...register('email')}
-            className="input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          />
-        </div>
+        <fieldset className="border border-gray-200 dark:border-gray-600 rounded-lg p-4 space-y-4">
+          <legend className="font-medium px-1 dark:text-gray-200">¿Cómo quieres recibir tu informe?</legend>
+          <p className="text-sm text-gray-600 dark:text-gray-400">
+            Deja al menos un medio de contacto: correo o WhatsApp. Solo lo usaremos para enviarte tu informe y ayudarte a volver a tu evaluación.
+          </p>
 
-        <div>
-          <label htmlFor="whatsapp" className="block font-medium dark:text-gray-200">
-            WhatsApp (opcional)
-          </label>
-          <input
-            id="whatsapp"
-            type="tel"
-            placeholder="+34123456789"
-            {...register('whatsapp')}
-            className="input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          />
-        </div>
+          <div>
+            <label htmlFor="email" className="block font-medium dark:text-gray-200">
+              Correo electrónico
+            </label>
+            <input
+              id="email"
+              type="email"
+              autoComplete="email"
+              inputMode="email"
+              placeholder="nombre@correo.com"
+              {...register('email', {
+                validate: (v) => !v.trim() || EMAIL_PATTERN.test(v.trim()) || 'Escribe un correo válido, por ejemplo nombre@correo.com.',
+              })}
+              className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.email ? 'border-red-500' : ''}`}
+              aria-invalid={errors.email ? "true" : "false"}
+              aria-describedby={errors.email ? "email-error" : "email-help"}
+            />
+            <p id="email-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+              Te enviaremos tu informe y el enlace para volver a tu evaluación.
+            </p>
+            {errors.email && (
+              <p id="email-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.email.message}</p>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="whatsapp" className="block font-medium dark:text-gray-200">
+              WhatsApp
+            </label>
+            <input
+              id="whatsapp"
+              type="tel"
+              autoComplete="tel"
+              inputMode="tel"
+              placeholder="+34 600 000 000"
+              {...register('whatsapp', {
+                validate: (v) => !v.trim() || E164_PATTERN.test(normalizeWhatsapp(v.trim())) || 'Escribe tu WhatsApp en formato internacional, por ejemplo +34 600 000 000.',
+              })}
+              className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.whatsapp ? 'border-red-500' : ''}`}
+              aria-invalid={errors.whatsapp ? "true" : "false"}
+              aria-describedby={errors.whatsapp ? "whatsapp-error" : "whatsapp-help"}
+            />
+            <p id="whatsapp-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+              Te enviaremos tu informe por WhatsApp. Formato: +34 600 000 000.
+            </p>
+            {errors.whatsapp && (
+              <p id="whatsapp-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.whatsapp.message}</p>
+            )}
+          </div>
+        </fieldset>
 
         <div className="flex items-start mt-2">
           <input
             id="dataConsent"
             type="checkbox"
             {...register('dataConsent', { required: 'Debes aceptar la política de privacidad.' })}
-            className="mt-1 mr-2 w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 dark:bg-gray-700 dark:border-gray-600"
+            className="mt-1 mr-2 w-6 h-6 min-w-6 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 dark:bg-gray-700 dark:border-gray-600"
             aria-invalid={errors.dataConsent ? "true" : "false"}
             aria-describedby={errors.dataConsent ? "dataConsent-error" : undefined}
           />
@@ -142,15 +279,18 @@ const DatosPersonalesPage: React.FC = () => {
           </label>
         </div>
         {errors.dataConsent && (
-          <p id="dataConsent-error" className="text-red-600 dark:text-red-400 text-xs font-bold mt-1" aria-live="assertive">{errors.dataConsent.message}</p>
+          <p id="dataConsent-error" className="text-red-600 dark:text-red-400 text-xs font-bold mt-1">{errors.dataConsent.message}</p>
         )}
 
         <button
           type="submit"
-          className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 mt-6 text-lg font-semibold rounded transition-colors focus:outline-none focus:ring-4 focus:ring-blue-300"
+          disabled={submitting}
+          aria-busy={submitting}
+          className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white py-3 mt-6 text-lg font-semibold rounded transition-colors focus:outline-none focus:ring-4 focus:ring-blue-300"
         >
-          Siguiente
+          {submitting ? 'Enviando…' : 'Continuar al paso 2'}
         </button>
+        <p aria-live="polite" className="sr-only">{submitting ? 'Enviando tus datos…' : ''}</p>
       </form>
     </div>
   );
