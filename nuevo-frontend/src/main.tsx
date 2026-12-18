@@ -10,6 +10,7 @@ import { AuthProvider } from './context/AuthContext';
 
 import DatosPersonalesPage from './pages/DatosPersonalesPage';
 import LandingPage from './pages/LandingPage';
+import LoginPage from './pages/LoginPage';
 import PreferencesStep from './features/personal/PreferencesStep';
 import GameDashboardPage from './pages/GameDashboardPage';
 import GameScenePage from './pages/GameScenePage';
@@ -142,6 +143,9 @@ root.render(
                   {/* 1) Inicio → registro: datos personales */}
                   <Route path="/" element={<LandingPage />} />
                   <Route path="/register/contact" element={<DatosPersonalesPage />} />
+
+                  {/* EV-15: acceso sin contraseña por código */}
+                  <Route path="/acceso" element={<LoginPage />} />
 
                   {/* Política de privacidad */}
                   <Route path="/privacidad" element={<PrivacidadPage />} />

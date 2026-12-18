@@ -21,6 +21,11 @@ const gameSlice = createSlice({
   name: 'game',
   initialState,
   reducers: {
+    // EV-15: hidrata el estado desde la cuenta (el servidor manda).
+    hydrateGameState: (_state, action: PayloadAction<Partial<GameState>>) => {
+      return { ...initialState, ...action.payload };
+    },
+
     updateGameProgress: (state, action: PayloadAction<{ currentGameId: string }>) => {
       state.currentGameId = action.payload.currentGameId;
     },
@@ -94,6 +99,7 @@ const gameSlice = createSlice({
 });
 
 export const {
+  hydrateGameState,
   updateGameProgress,
   addGameLog,
   completeGame,

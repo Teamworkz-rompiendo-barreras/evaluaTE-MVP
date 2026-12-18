@@ -4,6 +4,7 @@ import { useSelector } from 'react-redux';
 import { Navigate, useLocation } from 'react-router-dom';
 import type { RootState } from '@/app/store';
 import { useSentry } from '../hooks/useSentry';
+import { useAuth } from '../context/AuthContext';
 
 interface Props {
   step: 'contact' | 'preferences' | 'games' | 'uploadCV' | 'resultados';
@@ -15,6 +16,7 @@ export default function ProtectedRoute({ step, children }: Props) {
   const personal = useSelector((state: RootState) => state.personal);
   const game = useSelector((state: RootState) => state.game);
   const { captureMessage, addContext } = useSentry();
+  const { token, loading: authLoading } = useAuth();
 
   // Memoizar las verificaciones para evitar recálculos innecesarios
   const routeChecks = useMemo(() => {
@@ -62,6 +64,23 @@ export default function ProtectedRoute({ step, children }: Props) {
     }
     return <Navigate to={path} replace state={{ from: location }} />;
   }, [step, location, captureMessage]);
+
+  // EV-15: sin sesión (cuenta o temporal) no se entra en la
+  // evaluación: se va al acceso por código, que enlaza al registro
+  // para quien aún no tiene cuenta.
+  if (step !== 'contact') {
+    if (authLoading) {
+      return (
+        <div className="flex items-center justify-center min-h-screen" role="status" aria-live="polite">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
+          <span className="sr-only">Comprobando tu sesión…</span>
+        </div>
+      );
+    }
+    if (!token) {
+      return <Navigate to="/acceso" replace state={{ from: location }} />;
+    }
+  }
 
   // Lógica de protección por paso
   switch (step) {

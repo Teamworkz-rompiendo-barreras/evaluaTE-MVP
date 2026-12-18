@@ -15,6 +15,10 @@ const progressSlice = createSlice({
   name: 'progress',
   initialState,
   reducers: {
+    // EV-15: hidrata desde la cuenta (el servidor manda).
+    hydrateProgressState(state, action: PayloadAction<{ completedGames?: string[] }>) {
+      state.completedGames = action.payload.completedGames ?? [];
+    },
     markGameComplete(state, action: PayloadAction<string>) {
       if (!state.completedGames.includes(action.payload)) {
         state.completedGames.push(action.payload)
@@ -31,6 +35,7 @@ const progressSlice = createSlice({
 })
 
 export const {
+  hydrateProgressState,
   markGameComplete,
   saveCV,
   resetProgressState
