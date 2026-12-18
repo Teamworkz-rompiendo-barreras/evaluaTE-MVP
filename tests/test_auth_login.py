@@ -211,3 +211,33 @@ def test_sin_smtp_en_produccion_503(monkeypatch):
     resp = request_code({"email": "ana@correo.com"})
     assert resp.status_code == 503
     assert "dev_code" not in resp.text
+
+
+def test_ddl_compatible_mysql_tidb():
+    """MySQL/TiDB rechaza TEXT en claves sin longitud: el DDL debe usar
+    VARCHAR en columnas indexadas y LONGTEXT para JSON en MySQL."""
+    executed = []
+
+    class FakeConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, stmt):
+            executed.append(str(stmt))
+
+    class FakeEngine:
+        class dialect:
+            name = "mysql"
+
+        def begin(self):
+            return FakeConn()
+
+    acc._ensure_tables(FakeEngine())
+    ddl = " ".join(executed)
+    assert "TEXT PRIMARY KEY" not in ddl
+    assert "TEXT UNIQUE" not in ddl
+    assert "VARCHAR(64) PRIMARY KEY" in ddl
+    assert "LONGTEXT" in ddl

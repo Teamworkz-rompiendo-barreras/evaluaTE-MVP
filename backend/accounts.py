@@ -99,22 +99,30 @@ def reset_engine_for_tests(engine=None):
 
 
 def _ensure_tables(engine) -> None:
+    # MySQL/TiDB no admite TEXT en claves sin longitud: usar VARCHAR en las
+    # columnas indexadas y LONGTEXT para los JSON solo en MySQL.
+    is_mysql = engine.dialect.name in ("mysql", "mariadb")
+    json_type = "LONGTEXT" if is_mysql else "TEXT"
     with engine.begin() as conn:
         conn.execute(text(
             "CREATE TABLE IF NOT EXISTS accounts ("
-            "id TEXT PRIMARY KEY, email TEXT UNIQUE, phone TEXT UNIQUE, "
-            "first_name TEXT, last_name TEXT, created_at TEXT)"
+            "id VARCHAR(64) PRIMARY KEY, email VARCHAR(320) UNIQUE, "
+            "phone VARCHAR(32) UNIQUE, first_name VARCHAR(120), "
+            "last_name VARCHAR(120), created_at VARCHAR(40))"
         ))
         conn.execute(text(
             "CREATE TABLE IF NOT EXISTS login_codes ("
-            "id TEXT PRIMARY KEY, contact_key TEXT, account_id TEXT, channel TEXT, "
-            "code_hash TEXT, expires_at TEXT, attempts INTEGER, used_at TEXT, "
-            "verified_at TEXT, created_at TEXT, ip TEXT)"
+            "id VARCHAR(64) PRIMARY KEY, contact_key VARCHAR(360), "
+            "account_id VARCHAR(64), channel VARCHAR(16), "
+            "code_hash VARCHAR(128), expires_at VARCHAR(40), "
+            "attempts INTEGER, used_at VARCHAR(40), "
+            "verified_at VARCHAR(40), created_at VARCHAR(40), ip VARCHAR(64))"
         ))
         conn.execute(text(
             "CREATE TABLE IF NOT EXISTS account_progress ("
-            "account_id TEXT PRIMARY KEY, progress_json TEXT, cv_json TEXT, "
-            "report_json TEXT, updated_at TEXT)"
+            f"account_id VARCHAR(64) PRIMARY KEY, progress_json {json_type}, "
+            f"cv_json {json_type}, report_json {json_type}, "
+            "updated_at VARCHAR(40))"
         ))
 
 
