@@ -1,0 +1,445 @@
+# backend/accounts.py
+"""
+EV-15: cuentas de candidaturas y códigos de acceso sin contraseña.
+
+Persistencia con SQL crudo portable (Postgres/MySQL/SQLite) sobre
+DATABASE_URL. Sin DATABASE_URL:
+- APP_ENV=development: SQLite en archivo temporal (solo pruebas locales).
+- Producción: los endpoints de auth devuelven 503 honesto.
+
+Los códigos de 6 dígitos nunca se guardan en claro: se almacena
+HMAC-SHA256(SECRET_KEY, contact_key + ":" + código).
+"""
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import tempfile
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Optional
+
+from sqlalchemy import create_engine, text
+
+try:
+    from backend.env_loader import load_backend_env
+except ImportError:
+    from env_loader import load_backend_env
+
+load_backend_env()
+logger = logging.getLogger(__name__)
+
+SECRET_KEY = os.getenv("SECRET_KEY", "")
+
+CODE_TTL_MINUTES = 10
+CODE_MAX_ATTEMPTS = 5
+RESEND_WAIT_SECONDS = 60
+MAX_CODES_PER_HOUR = 5
+MAX_CODES_PER_IP_HOUR = 10
+ACCOUNT_TOKEN_DAYS = 7
+
+_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
+_E164_RE = re.compile(r"^\+[1-9]\d{7,14}$")
+
+_engine = None
+_engine_ready = False
+
+
+def app_env() -> str:
+    return (os.getenv("APP_ENV") or "production").strip().lower()
+
+
+def is_development() -> bool:
+    return app_env() == "development"
+
+
+def get_engine():
+    """Motor SQLAlchemy perezoso. None si no hay base de datos usable."""
+    global _engine, _engine_ready
+    if _engine_ready:
+        return _engine
+    _engine_ready = True
+    url = os.getenv("BACKEND_DATABASE_URL", "") or os.getenv("DATABASE_URL", "")
+    if url:
+        # Neon/Heroku entregan postgres://; SQLAlchemy 2 exige postgresql://
+        if url.startswith("postgres://"):
+            url = "postgresql://" + url[len("postgres://"):]
+        try:
+            _engine = create_engine(url, pool_pre_ping=True, pool_recycle=300)
+            _ensure_tables(_engine)
+            logger.info("Base de datos de cuentas inicializada.")
+            return _engine
+        except Exception as exc:  # pragma: no cover - depende del entorno
+            logger.error("No se pudo inicializar la base de datos de cuentas: %s", exc)
+            _engine = None
+            return None
+    if is_development():
+        path = os.path.join(tempfile.gettempdir(), "evaluate-dev-accounts.db")
+        _engine = create_engine(f"sqlite:///{path}")
+        _ensure_tables(_engine)
+        logger.warning(
+            "APP_ENV=development sin DATABASE_URL: cuentas en SQLite temporal (%s). "
+            "No usar en producción.", path,
+        )
+        return _engine
+    logger.warning("Sin DATABASE_URL: el login por código no estará disponible (503).")
+    return None
+
+
+def reset_engine_for_tests(engine=None):
+    """Solo tests: sustituye el motor y crea las tablas."""
+    global _engine, _engine_ready
+    _engine = engine
+    _engine_ready = True
+    if engine is not None:
+        _ensure_tables(engine)
+
+
+def _ensure_tables(engine) -> None:
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE IF NOT EXISTS accounts ("
+            "id TEXT PRIMARY KEY, email TEXT UNIQUE, phone TEXT UNIQUE, "
+            "first_name TEXT, last_name TEXT, created_at TEXT)"
+        ))
+        conn.execute(text(
+            "CREATE TABLE IF NOT EXISTS login_codes ("
+            "id TEXT PRIMARY KEY, contact_key TEXT, account_id TEXT, channel TEXT, "
+            "code_hash TEXT, expires_at TEXT, attempts INTEGER, used_at TEXT, "
+            "verified_at TEXT, created_at TEXT, ip TEXT)"
+        ))
+        conn.execute(text(
+            "CREATE TABLE IF NOT EXISTS account_progress ("
+            "account_id TEXT PRIMARY KEY, progress_json TEXT, cv_json TEXT, "
+            "report_json TEXT, updated_at TEXT)"
+        ))
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat()
+
+
+def _parse_iso(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Contactos
+# ---------------------------------------------------------------------------
+
+def normalize_email(email: str) -> str:
+    return (email or "").strip().lower()
+
+
+def normalize_phone(whatsapp: str) -> str:
+    return (whatsapp or "").strip().replace(" ", "").replace("-", "")
+
+
+def contact_key_for(email: str, whatsapp: str) -> Optional[str]:
+    email = normalize_email(email)
+    if email:
+        return f"email:{email}"
+    phone = normalize_phone(whatsapp)
+    if phone:
+        return f"whatsapp:{phone}"
+    return None
+
+
+def validate_login_contact(email: str, whatsapp: str) -> Dict[str, str]:
+    """Mismo estilo de errores por campo que EV-02."""
+    errors: Dict[str, str] = {}
+    email_n = normalize_email(email)
+    phone_n = normalize_phone(whatsapp)
+    if not email_n and not phone_n:
+        msg = "Deja al menos un medio de contacto: correo o WhatsApp."
+        errors["email"] = msg
+        errors["whatsapp"] = msg
+        errors["contact"] = msg
+        return errors
+    if email_n and not _EMAIL_RE.match(email_n):
+        errors["email"] = "Escribe un correo válido, por ejemplo nombre@correo.com."
+    if phone_n and not _E164_RE.match(phone_n):
+        errors["whatsapp"] = "Escribe tu WhatsApp en formato internacional, por ejemplo +34 600 000 000."
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# Cuentas
+# ---------------------------------------------------------------------------
+
+def find_account_by_contact(engine, email: str, whatsapp: str) -> Optional[Dict[str, Any]]:
+    email_n = normalize_email(email)
+    phone_n = normalize_phone(whatsapp)
+    with engine.connect() as conn:
+        row = None
+        if email_n:
+            row = conn.execute(
+                text("SELECT * FROM accounts WHERE email = :v"), {"v": email_n}
+            ).fetchone()
+        if row is None and phone_n:
+            row = conn.execute(
+                text("SELECT * FROM accounts WHERE phone = :v"), {"v": phone_n}
+            ).fetchone()
+    return dict(row._mapping) if row else None
+
+
+def find_account_by_id(engine, account_id: str) -> Optional[Dict[str, Any]]:
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT * FROM accounts WHERE id = :v"), {"v": account_id}
+        ).fetchone()
+    return dict(row._mapping) if row else None
+
+
+def create_or_link_account(engine, first_name: str, last_name: str,
+                           email: str, whatsapp: str) -> Dict[str, Any]:
+    """Crea la cuenta o enlaza el contacto con la existente."""
+    email_n = normalize_email(email) or None
+    phone_n = normalize_phone(whatsapp) or None
+    account = find_account_by_contact(engine, email_n or "", phone_n or "")
+    now = _iso(_now())
+    if account:
+        updates = {}
+        if email_n and not account.get("email"):
+            updates["email"] = email_n
+        if phone_n and not account.get("phone"):
+            updates["phone"] = phone_n
+        if first_name:
+            updates["first_name"] = first_name
+        if last_name:
+            updates["last_name"] = last_name
+        if updates:
+            assignments = ", ".join(f"{k} = :{k}" for k in updates)
+            with engine.begin() as conn:
+                conn.execute(
+                    text(f"UPDATE accounts SET {assignments} WHERE id = :id"),
+                    {**updates, "id": account["id"]},
+                )
+            account.update(updates)
+        return account
+    account_id = f"acc_{uuid.uuid4().hex}"
+    with engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO accounts (id, email, phone, first_name, last_name, created_at) "
+                 "VALUES (:id, :email, :phone, :fn, :ln, :created)"),
+            {"id": account_id, "email": email_n, "phone": phone_n,
+             "fn": first_name or None, "ln": last_name or None, "created": now},
+        )
+    return {"id": account_id, "email": email_n, "phone": phone_n,
+            "first_name": first_name, "last_name": last_name, "created_at": now}
+
+
+def public_account(account: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "id": account.get("id"),
+        "email": account.get("email"),
+        "whatsapp": account.get("phone"),
+        "firstName": account.get("first_name"),
+        "lastName": account.get("last_name"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Códigos de acceso
+# ---------------------------------------------------------------------------
+
+def hash_code(contact_key: str, code: str) -> str:
+    return hmac.new(
+        SECRET_KEY.encode(), f"{contact_key}:{code}".encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def generate_code() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+class RateLimitError(Exception):
+    def __init__(self, retry_after: int):
+        self.retry_after = retry_after
+
+
+def create_login_code(engine, account_id: str, contact_key: str,
+                      channel: str, ip: str) -> str:
+    """Crea un código aplicando espera de reenvío y límites por hora."""
+    now = _now()
+    with engine.connect() as conn:
+        last = conn.execute(
+            text("SELECT created_at FROM login_codes WHERE contact_key = :ck "
+                 "ORDER BY created_at DESC LIMIT 1"),
+            {"ck": contact_key},
+        ).fetchone()
+        if last:
+            last_dt = _parse_iso(dict(last._mapping).get("created_at"))
+            if last_dt and (now - last_dt).total_seconds() < RESEND_WAIT_SECONDS:
+                raise RateLimitError(RESEND_WAIT_SECONDS - int((now - last_dt).total_seconds()))
+        hour_ago = _iso(now - timedelta(hours=1))
+        count_contact = conn.execute(
+            text("SELECT COUNT(*) AS c FROM login_codes WHERE contact_key = :ck AND created_at >= :since"),
+            {"ck": contact_key, "since": hour_ago},
+        ).fetchone()
+        if count_contact and dict(count_contact._mapping)["c"] >= MAX_CODES_PER_HOUR:
+            raise RateLimitError(3600)
+        if ip:
+            count_ip = conn.execute(
+                text("SELECT COUNT(*) AS c FROM login_codes WHERE ip = :ip AND created_at >= :since"),
+                {"ip": ip, "since": hour_ago},
+            ).fetchone()
+            if count_ip and dict(count_ip._mapping)["c"] >= MAX_CODES_PER_IP_HOUR:
+                raise RateLimitError(3600)
+    code = generate_code()
+    with engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO login_codes (id, contact_key, account_id, channel, code_hash, "
+                 "expires_at, attempts, used_at, verified_at, created_at, ip) "
+                 "VALUES (:id, :ck, :acc, :ch, :hash, :exp, 0, NULL, NULL, :created, :ip)"),
+            {"id": uuid.uuid4().hex, "ck": contact_key, "acc": account_id, "ch": channel,
+             "hash": hash_code(contact_key, code),
+             "exp": _iso(now + timedelta(minutes=CODE_TTL_MINUTES)),
+             "created": _iso(now), "ip": ip or None},
+        )
+    return code
+
+
+def _latest_code(engine, contact_key: str) -> Optional[Dict[str, Any]]:
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT * FROM login_codes WHERE contact_key = :ck AND used_at IS NULL "
+                 "ORDER BY created_at DESC LIMIT 1"),
+            {"ck": contact_key},
+        ).fetchone()
+    return dict(row._mapping) if row else None
+
+
+def check_code(engine, contact_key: str, code: str) -> Optional[Dict[str, Any]]:
+    """Comprueba un código. Devuelve la fila si es válido; None si no.
+
+    Cuenta intentos y respeta caducidad. No marca el código como usado:
+    eso lo hace consume_code (email) o mark_verified (WhatsApp).
+    """
+    row = _latest_code(engine, contact_key)
+    if not row:
+        return None
+    now = _now()
+    expires = _parse_iso(row.get("expires_at"))
+    if not expires or expires < now:
+        return None
+    if (row.get("attempts") or 0) >= CODE_MAX_ATTEMPTS:
+        return None
+    expected = row.get("code_hash") or ""
+    candidate = hash_code(contact_key, (code or "").strip())
+    if not hmac.compare_digest(expected, candidate):
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE login_codes SET attempts = attempts + 1 WHERE id = :id"),
+                {"id": row["id"]},
+            )
+        return None
+    return row
+
+
+def consume_code(engine, code_id: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE login_codes SET used_at = :now WHERE id = :id"),
+            {"now": _iso(_now()), "id": code_id},
+        )
+
+
+def mark_verified(engine, code_id: str) -> None:
+    """WhatsApp: el código llegó desde el número; válido 10 min para canjear."""
+    now = _now()
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE login_codes SET verified_at = :now, expires_at = :exp WHERE id = :id"),
+            {"now": _iso(now), "exp": _iso(now + timedelta(minutes=CODE_TTL_MINUTES)), "id": code_id},
+        )
+
+
+def find_verified_code(engine, contact_key: str) -> Optional[Dict[str, Any]]:
+    row = _latest_code(engine, contact_key)
+    if not row or not row.get("verified_at"):
+        return None
+    expires = _parse_iso(row.get("expires_at"))
+    if not expires or expires < _now():
+        return None
+    return row
+
+
+# ---------------------------------------------------------------------------
+# Progreso por cuenta
+# ---------------------------------------------------------------------------
+
+def get_progress(engine, account_id: str) -> Dict[str, Any]:
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT * FROM account_progress WHERE account_id = :id"),
+            {"id": account_id},
+        ).fetchone()
+    if not row:
+        return {"progress": None, "cv": None, "report": None, "updated_at": None}
+    data = dict(row._mapping)
+
+    def _load(value):
+        if value is None:
+            return None
+        return json.loads(value) if isinstance(value, str) else value
+
+    return {
+        "progress": _load(data.get("progress_json")),
+        "cv": _load(data.get("cv_json")),
+        "report": _load(data.get("report_json")),
+        "updated_at": data.get("updated_at"),
+    }
+
+
+def save_progress(engine, account_id: str, progress=None, cv=None, report=None) -> None:
+    current = get_progress(engine, account_id)
+    merged = {
+        "progress": progress if progress is not None else current["progress"],
+        "cv": cv if cv is not None else current["cv"],
+        "report": report if report is not None else current["report"],
+    }
+    now = _iso(_now())
+    with engine.begin() as conn:
+        existing = conn.execute(
+            text("SELECT account_id FROM account_progress WHERE account_id = :id"),
+            {"id": account_id},
+        ).fetchone()
+        params = {
+            "id": account_id,
+            "p": json.dumps(merged["progress"]) if merged["progress"] is not None else None,
+            "c": json.dumps(merged["cv"]) if merged["cv"] is not None else None,
+            "r": json.dumps(merged["report"]) if merged["report"] is not None else None,
+            "now": now,
+        }
+        if existing:
+            conn.execute(
+                text("UPDATE account_progress SET progress_json = :p, cv_json = :c, "
+                     "report_json = :r, updated_at = :now WHERE account_id = :id"),
+                params,
+            )
+        else:
+            conn.execute(
+                text("INSERT INTO account_progress (account_id, progress_json, cv_json, report_json, updated_at) "
+                     "VALUES (:id, :p, :c, :r, :now)"),
+                params,
+            )
+
+
+def delete_account_data(engine, account_id: str) -> None:
+    """Borra progreso, CV, informe y códigos. La cuenta queda vacía."""
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM account_progress WHERE account_id = :id"), {"id": account_id})
+        conn.execute(text("DELETE FROM login_codes WHERE account_id = :id"), {"id": account_id})
