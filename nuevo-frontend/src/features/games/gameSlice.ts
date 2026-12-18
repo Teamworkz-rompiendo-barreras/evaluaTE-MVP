@@ -78,6 +78,17 @@ const gameSlice = createSlice({
     resetGameLogs: (state, action: PayloadAction<string>) => {
       // Limpia los logs del juego indicado
       delete state.gameLogs[action.payload];
+    },
+
+    // EV-06: respuesta reversible — retirar la última respuesta para
+    // volver a responder esa escena.
+    removeLastGameLog: (state, action: PayloadAction<string>) => {
+      const logs = state.gameLogs[action.payload];
+      if (logs && logs.length > 0) {
+        logs.pop();
+      }
+      state.completedGames = state.completedGames.filter((id) => id !== action.payload);
+      state.softSkills = state.softSkills.filter((s) => s.id !== action.payload);
     }
   }
 });
@@ -89,7 +100,8 @@ export const {
   addAdaptation,
   resetGameState,
   clearCurrentGame,
-  resetGameLogs
+  resetGameLogs,
+  removeLastGameLog
 } = gameSlice.actions;
 
 export default gameSlice.reducer; 
