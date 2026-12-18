@@ -150,6 +150,8 @@ const GameScenePage: React.FC = () => {
         <div className="bg-white dark:bg-slate-800 rounded-lg shadow-lg overflow-hidden transition-colors">
           <GameScene
             scene={currentScene}
+            sceneIndex={gameProgress.current - 1}
+            totalScenes={gameProgress.total}
             onSceneComplete={handleSceneComplete}
             onNextScene={handleNextScene}
             accessibility={{
