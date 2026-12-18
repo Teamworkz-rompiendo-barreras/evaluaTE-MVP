@@ -40,8 +40,6 @@ import ProtectedRoute from './components/ProtectedRoute';
 import ErrorBoundary from './components/ErrorBoundary';
 import CookieConsent from './components/CookieConsent';
 
-import { initSentry } from './sentry';
-
 import './index.css';
 import './legacy.css';
 
@@ -120,8 +118,8 @@ function DarkZoomWidget() {
     </div>
   );
 }
-// Inicializar Sentry
-initSentry();
+// Sentry (registro de errores) se inicializa solo tras el consentimiento
+// de cookies: ver CookieConsent (EV-03).
 
 const rootElement = document.getElementById('root');
 if (!rootElement) throw new Error('No se encontró el elemento root');
