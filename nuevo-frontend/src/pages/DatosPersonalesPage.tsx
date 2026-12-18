@@ -24,6 +24,7 @@ type ContactForm = {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const E164_PATTERN = /^\+[1-9]\d{7,14}$/;
+const CHANNEL_MSG = 'Deja al menos un medio de contacto: correo o WhatsApp.';
 
 const normalizeWhatsapp = (value: string) => value.replace(/[\s-]/g, '');
 
@@ -56,7 +57,7 @@ const DatosPersonalesPage: React.FC = () => {
   const [serverError, setServerError] = useState('');
   const summaryRef = useRef<HTMLDivElement>(null);
 
-  const { register, handleSubmit, setError, formState: { errors } } = useForm<ContactForm>({
+  const { register, handleSubmit, setError, getValues, formState: { errors } } = useForm<ContactForm>({
     defaultValues: {
       firstName: current.firstName,
       lastName:  current.lastName,
@@ -222,10 +223,12 @@ const DatosPersonalesPage: React.FC = () => {
             <h2 className="font-bold text-red-800 dark:text-red-200 mb-2">Hay un problema</h2>
             {serverError && <p className="text-sm text-red-700 dark:text-red-300 mb-2">{serverError}</p>}
             <ul className="list-disc list-inside text-sm space-y-1">
-              {errorEntries.map(([field, err]) => (
+              {errorEntries
+                .filter(([, err], i, arr) => !(err.message === CHANNEL_MSG && arr.findIndex(([, e2]) => e2.message === CHANNEL_MSG) !== i))
+                .map(([field, err]) => (
                 <li key={field}>
                   <a href={`#${field}`} className="text-red-700 dark:text-red-300 underline">
-                    {fieldLabels[field]}: {err.message}
+                    {err.message === CHANNEL_MSG ? 'Medio de contacto' : fieldLabels[field]}: {err.message}
                   </a>
                 </li>
               ))}
@@ -288,7 +291,10 @@ const DatosPersonalesPage: React.FC = () => {
               inputMode="email"
               placeholder="nombre@correo.com"
               {...register('email', {
-                validate: (v) => !v.trim() || EMAIL_PATTERN.test(v.trim()) || 'Escribe un correo válido, por ejemplo nombre@correo.com.',
+                validate: (v) => {
+                  if (!v.trim() && !getValues('whatsapp')?.trim()) return CHANNEL_MSG;
+                  return !v.trim() || EMAIL_PATTERN.test(v.trim()) || 'Escribe un correo válido, por ejemplo nombre@correo.com.';
+                },
               })}
               className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.email ? 'border-red-500' : ''}`}
               aria-invalid={errors.email ? "true" : "false"}
@@ -313,7 +319,10 @@ const DatosPersonalesPage: React.FC = () => {
               inputMode="tel"
               placeholder="+34 600 000 000"
               {...register('whatsapp', {
-                validate: (v) => !v.trim() || E164_PATTERN.test(normalizeWhatsapp(v.trim())) || 'Escribe tu WhatsApp en formato internacional, por ejemplo +34 600 000 000.',
+                validate: (v) => {
+                  if (!v.trim() && !getValues('email')?.trim()) return CHANNEL_MSG;
+                  return !v.trim() || E164_PATTERN.test(normalizeWhatsapp(v.trim())) || 'Escribe tu WhatsApp en formato internacional, por ejemplo +34 600 000 000.';
+                },
               })}
               className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.whatsapp ? 'border-red-500' : ''}`}
               aria-invalid={errors.whatsapp ? "true" : "false"}
