@@ -12,6 +12,7 @@ import { API_CONFIG } from '../config/api';
 import { contactKeyFor, newSessionId, markSessionActive, isSessionActive, storeToken, clearDeviceEvaluationData } from '../utils/session';
 import { persistor } from '../app/store';
 import { usePageTitle } from '../hooks/usePageTitle';
+import LoginLink from '../components/LoginLink';
 
 type ContactForm = {
   firstName: string;
@@ -204,6 +205,12 @@ const DatosPersonalesPage: React.FC = () => {
         <h1 className="text-2xl font-bold text-center dark:text-gray-100">
           Paso 1 de 2 – Datos de contacto
         </h1>
+        <p className="text-center text-sm text-gray-600 dark:text-gray-400">
+          Gratis para ti: tu evaluación y tu informe no tienen coste.
+        </p>
+        <div className="text-center">
+          <LoginLink />
+        </div>
 
         {(errorEntries.length > 0 || serverError) && (
           <div

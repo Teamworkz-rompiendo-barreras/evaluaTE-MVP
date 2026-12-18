@@ -9,6 +9,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 
 import DatosPersonalesPage from './pages/DatosPersonalesPage';
+import LandingPage from './pages/LandingPage';
 import PreferencesStep from './features/personal/PreferencesStep';
 import GameDashboardPage from './pages/GameDashboardPage';
 import GameScenePage from './pages/GameScenePage';
@@ -40,6 +41,9 @@ import ProtectedRoute from './components/ProtectedRoute';
 import ErrorBoundary from './components/ErrorBoundary';
 import CookieConsent from './components/CookieConsent';
 
+// EV-08: Atkinson Hyperlegible autoalojada (Fontsource, OFL) — sin CDN.
+import '@fontsource/atkinson-hyperlegible/400.css';
+import '@fontsource/atkinson-hyperlegible/700.css';
 import './index.css';
 import './legacy.css';
 
@@ -136,7 +140,7 @@ root.render(
                 <React.Suspense fallback={<div className="flex items-center justify-center min-h-screen"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" /></div>}>
                 <Routes>
                   {/* 1) Inicio → registro: datos personales */}
-                  <Route path="/" element={<Navigate to="/register/contact" replace />} />
+                  <Route path="/" element={<LandingPage />} />
                   <Route path="/register/contact" element={<DatosPersonalesPage />} />
 
                   {/* Política de privacidad */}
