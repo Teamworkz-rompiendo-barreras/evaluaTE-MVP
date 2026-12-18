@@ -22,10 +22,18 @@ export default {
         warning: '#b45309',     // Ámbar oscuro — ratio 4.8:1 ✓ (era #FFA726, ratio 2.8:1 ✗)
         error: '#b91c1c',       // Rojo oscuro  — ratio 5.9:1 ✓ (era #EF5350, ratio 3.7:1 ✗)
         info: '#0369a1',        // Azul oscuro  — ratio 5.8:1 ✓ (era #0ea5e9, ratio 2.7:1 ✗)
+        // EV-08: marca Teamworkz
+        teamworkz: {
+          violet: '#5b21b6',    // Violeta principal — ratio 8.7:1 sobre blanco ✓
+          'violet-dark': '#4c1d95',
+          navy: '#14213d',      // Azul marino para encabezados y fondos oscuros
+          yellow: '#fbbf24',    // Amarillo de acento (solo con texto azul marino encima)
+        },
       },
       fontFamily: {
         // Fuentes principales
         sans: [
+          'Atkinson Hyperlegible',
           'Montserrat',
           'OpenDyslexic',
           'Verdana',
