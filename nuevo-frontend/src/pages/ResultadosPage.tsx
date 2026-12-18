@@ -124,6 +124,12 @@ export default function ResultadosPage() {
   const [reportData, setReportData] = useState<AdvancedReport | null>(initialData);
   const [loadingIa, setLoadingIa] = useState<boolean>(false);
   const [loadingMessage, setLoadingMessage] = useState<string>('Preparando tu informe…');
+
+  // EV-09: bandas orientativas derivadas de la puntuación de cada
+  // competencia (mismos umbrales que ya usa el motor: 45/70). No son
+  // baremos poblacionales: describen tus respuestas en las actividades.
+  const bandFor = (score: number): string =>
+    score >= 70 ? 'Sólido' : score >= 45 ? 'Funcional' : 'En desarrollo';
   const [errorIa, setErrorIa] = useState<string>('');
   
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -534,6 +540,12 @@ export default function ResultadosPage() {
               <p className="text-gray-700 dark:text-slate-100 leading-relaxed font-semibold text-sm text-justify">
                 {formatText(reportData.interpretacion_global)}
               </p>
+              <p className="text-xs text-gray-600 dark:text-slate-300 mt-3 text-center">
+                Banda orientativa: <strong>{bandFor(reportData.puntuacion_global || 0)}</strong>.
+                Este índice es la media de tus competencias en las actividades: resume el conjunto,
+                por eso puede no coincidir con ninguna puntuación individual. No es una nota oficial
+                ni una medición clínica.
+              </p>
             </div>
           </section>
 
@@ -621,7 +633,7 @@ export default function ResultadosPage() {
                       <div key={cIdx} className="border-b border-gray-50 dark:border-slate-700 pb-3 last:border-0 w-full">
                         <div className="flex justify-between items-end mb-1">
                           <span className="text-sm font-bold text-gray-800 dark:text-white">{formatText(comp.nombre)}</span>
-                          <span className="text-[10px] font-black text-[#374BA6] dark:text-slate-900 bg-blue-50 dark:bg-blue-200 px-2 py-0.5 rounded">{comp.puntuacion || 0}/100</span>
+                          <span className="text-[10px] font-black text-[#374BA6] dark:text-slate-900 bg-blue-50 dark:bg-blue-200 px-2 py-0.5 rounded">{bandFor(comp.puntuacion || 0)} · {comp.puntuacion || 0}/100</span>
                         </div>
                         <div className="w-full bg-gray-200 dark:bg-slate-700 rounded-full h-1.5 mb-2" aria-hidden="true">
                           <div className="bg-[#374BA6] dark:bg-blue-400 h-1.5 rounded-full" style={{ width: `${comp.puntuacion || 0}%` }}></div>
@@ -824,7 +836,7 @@ export default function ResultadosPage() {
                     <div className="absolute top-0 left-0 w-1.5 h-full bg-[#374BA6] dark:bg-blue-400"></div>
                     <h3 className="text-base font-bold text-gray-900 dark:text-white mb-1 pl-2">{formatText(formatGameName(juego.juego))}</h3>
                     <p className="text-[10px] font-bold text-gray-600 dark:text-slate-300 uppercase tracking-wider mb-3 pl-2">DIMENSIÓN: {formatText(juego.que_mide)}</p>
-                    <p className="text-sm text-gray-800 dark:text-slate-100 mb-4 leading-relaxed text-justify pl-2"><strong>Mapeo Psicométrico:</strong> {formatText(juego.interpretacion)}</p>
+                    <p className="text-sm text-gray-800 dark:text-slate-100 mb-4 leading-relaxed text-justify pl-2"><strong>Qué significa:</strong> {formatText(juego.interpretacion)}</p>
                     <div className="bg-blue-50/50 dark:bg-slate-800 p-4 rounded text-sm text-blue-950 dark:text-slate-100 border border-blue-200/60 dark:border-slate-600 ml-2">
                       <strong className="block mb-1 text-[#374BA6] dark:text-blue-300 font-bold">Transferencia a Entrevista:</strong> <span className="text-justify block">{formatText(juego.aplicacion_entrevista)}</span>
                     </div>

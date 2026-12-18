@@ -140,7 +140,7 @@ Genera un informe ejecutivo de talento para {full_name}.
   "plan_accion": {{"dias_30": ["Optimización del CV y perfil digital", "Formación inmediata del pivote", "Envío activo de candidaturas"], "dias_60": ["Curso específico", "Portfolio o contenidos", "Networking digital"], "dias_90": ["Consolidar oferta", "Establecer presencia online", "Revisar resultados"]}},
   "estrategia_busqueda": ["...", "...", "...", "...", "..."],
   "herramientas_recomendadas": [{{"nombre": "LinkedIn", "para_que_sirve": "..."}}],
-  "resultados_juegos": [{{"juego": "...", "que_mide": "DIMENSIÓN: ...", "resultado": "...", "interpretacion": "Mapeo Psicométrico: ...", "aplicacion_entrevista": "Transferencia a Entrevista: ..."}}],
+  "resultados_juegos": [{{"juego": "...", "que_mide": "DIMENSIÓN: ...", "resultado": "...", "interpretacion": "Qué significa: ...", "aplicacion_entrevista": "Transferencia a Entrevista: ..."}}],
   "recomendaciones_personalizadas": ["...", "...", "...", "...", "..."],
   "recursos_adicionales": [{{"nombre": "Curso de maquillaje profesional", "tipo": "DESARROLLO DE HABILIDAD ESPECÍFICA", "descripcion": "..."}}, {{"nombre": "Marketing de belleza y contenidos online", "tipo": "FORMACIÓN HABILITANTE", "descripcion": "..."}}],
   "mensaje_final": "..."
