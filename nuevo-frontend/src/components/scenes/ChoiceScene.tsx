@@ -15,105 +15,122 @@ interface ChoiceSceneProps {
   };
 }
 
+/**
+ * EV-04: opciones como radios reales dentro de fieldset/legend.
+ * Operable solo con teclado (Tab, flechas, Espacio, Enter) y anunciado
+ * por lectores de pantalla. Seleccionar no avanza: hay que pulsar
+ * «Guardar y seguir», así la respuesta es reversible antes de guardarla.
+ */
 const ChoiceScene: React.FC<ChoiceSceneProps> = ({
   scene,
   onComplete,
   accessibility
 }) => {
-  const [_selectedOption, setSelectedOption] = useState<string | null>(null);
-  const [showFeedback, setShowFeedback] = useState(false);
+  const [selectedOption, setSelectedOption] = useState<string | null>(null);
+  const [error, setError] = useState('');
 
-  const handleOptionSelect = (optionId: string) => {
-    setSelectedOption(optionId);
-    setShowFeedback(true);
-
-    // Si es la opción "volver-menu", primero ejecuta onComplete y luego navega
-    if (optionId === 'volver-menu') {
-      onComplete(optionId);
-      /*setTimeout(() => {
-        navigate('/games');
-      }, 500); */// Pequeño delay para asegurar que Redux se actualiza
+  const handleSave = () => {
+    if (!selectedOption) {
+      setError('Elige una opción para seguir. No hay respuestas incorrectas.');
       return;
     }
-
-    setTimeout(() => {
-      onComplete(optionId);
-    }, 500);
+    setError('');
+    onComplete(selectedOption);
   };
 
   const handleAudioPlay = (option: GameOption) => {
     if (accessibility.audioEnabled && option.text) {
-      // Aquí se implementaría la funcionalidad de audio
       const utterance = new SpeechSynthesisUtterance(option.text);
       utterance.lang = 'es-ES';
       speechSynthesis.speak(utterance);
     }
   };
 
+  const options = Array.isArray(scene.options) ? scene.options : [];
+
   return (
     <div className="choice-scene">
-      <div className="options-container space-y-4">
-        {(Array.isArray(scene.options) ? scene.options : []).map((option: GameOption) => (
-          <div
-            key={option.id}
-            className={`option-card p-4 rounded-lg border-2 cursor-pointer transition-all duration-200 ${
-              _selectedOption === option.id
-              ? 'border-blue-400 bg-blue-50 text-gray-900 dark:bg-slate-700 dark:text-white dark:border-blue-400'
-              : 'border-gray-300 hover:border-blue-300 hover:bg-gray-50 text-gray-900 dark:text-gray-100 dark:border-gray-600 dark:hover:bg-slate-700'
-            } ${
-              accessibility.contrastLevel === 'high'
-                ? 'bg-white border-black'
-                : ''
-            }`}
-            onClick={() => handleOptionSelect(option.id)}
-            onMouseEnter={() => {
-              if (accessibility.audioEnabled) {
-                handleAudioPlay(option);
-              }
-            }}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-3">
-                {option.icon && (
-                  <span className="text-2xl">{option.icon}</span>
-                )}
-                <span 
-                  className={`text-lg font-medium ${ _selectedOption === option.id ? 'text-gray-900 dark:text-gray-900' : 'text-gray-900 dark:text-gray-100'}`}
-                  style={{ fontSize: `${accessibility.fontScale}%` }}
-                >
-                  {option.text}
-                </span>
-              </div>
-              
-              {accessibility.audioEnabled && (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleAudioPlay(option);
-                  }}
-                  className="p-2 rounded-full bg-gray-200 hover:bg-gray-300"
-                  aria-label="Escuchar opción"
-                >
-                  🔊
-                </button>
-              )}
-            </div>
+      <fieldset aria-describedby={error ? 'choice-error' : undefined}>
+        <legend className="text-lg font-semibold mb-4 text-gray-900 dark:text-gray-100">
+          ¿Qué harías?
+        </legend>
 
-            {/* Feedback que aparece cuando se selecciona */}
-            {showFeedback && _selectedOption === option.id && option.feedback && (
-              <div className="mt-3 p-3 bg-green-100 border border-green-300 rounded">
-                <p className="text-green-800">{option.feedback}</p>
+        <div className="options-container space-y-4">
+          {options.map((option: GameOption) => {
+            const inputId = `scene-${scene.id}-option-${option.id}`;
+            const checked = selectedOption === option.id;
+            return (
+              <div
+                key={option.id}
+                className={`option-card rounded-lg border-2 transition-all duration-200 ${
+                  checked
+                    ? 'border-blue-600 bg-blue-50 dark:bg-slate-700 dark:border-blue-400'
+                    : 'border-gray-300 hover:border-blue-300 hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-slate-700'
+                } ${accessibility.contrastLevel === 'high' ? 'bg-white border-black dark:bg-black dark:border-white' : ''}`}
+              >
+                <label htmlFor={inputId} className="flex items-center gap-3 p-4 cursor-pointer min-h-[44px]">
+                  <input
+                    id={inputId}
+                    type="radio"
+                    name={`scene-${scene.id}`}
+                    value={option.id}
+                    checked={checked}
+                    onChange={() => { setSelectedOption(option.id); setError(''); }}
+                    className="w-6 h-6 min-w-6 shrink-0 text-blue-700 focus:ring-4 focus:ring-blue-300"
+                  />
+                  {option.icon && <span className="text-2xl" aria-hidden="true">{option.icon}</span>}
+                  <span
+                    className="text-lg font-medium text-gray-900 dark:text-gray-100"
+                    style={{ fontSize: `${accessibility.fontScale}%` }}
+                  >
+                    {option.text}
+                  </span>
+                  {accessibility.audioEnabled && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.preventDefault(); handleAudioPlay(option); }}
+                      className="ml-auto p-2 rounded-full bg-gray-200 hover:bg-gray-300 focus:outline-none focus:ring-4 focus:ring-blue-300 shrink-0"
+                      aria-label={`Escuchar la opción: ${option.text}`}
+                    >
+                      <span aria-hidden="true">🔊</span>
+                    </button>
+                  )}
+                </label>
+
+                {checked && option.feedback && (
+                  <div className="mx-4 mb-4 p-3 bg-green-100 dark:bg-emerald-900 border border-green-300 dark:border-emerald-600 rounded">
+                    <p className="text-green-800 dark:text-emerald-100">{option.feedback}</p>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        ))}
+            );
+          })}
+        </div>
+      </fieldset>
+
+      {error && (
+        <p id="choice-error" role="alert" className="mt-4 text-red-700 dark:text-red-300 font-semibold">
+          {error}
+        </p>
+      )}
+
+      <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+        <button
+          type="button"
+          onClick={handleSave}
+          className="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 transition-colors"
+        >
+          Guardar y seguir
+        </button>
+        <p className="text-sm text-gray-600 dark:text-gray-300">
+          Puedes cambiar tu elección antes de guardar. No hay tiempo límite.
+        </p>
       </div>
 
-      {/* Instrucciones de accesibilidad */}
       {accessibility.visualHelp && (
-        <div className="mt-4 p-3 bg-blue-100 border border-blue-300 rounded">
-          <p className="text-blue-800 text-sm">
-            💡 Selecciona la opción que mejor represente lo que harías en esta situación.
+        <div className="mt-4 p-3 bg-blue-100 dark:bg-slate-800 border border-blue-300 dark:border-slate-600 rounded">
+          <p className="text-blue-800 dark:text-blue-200 text-sm">
+            <span aria-hidden="true">💡</span> Elige la opción que mejor represente lo que harías en esta situación.
           </p>
         </div>
       )}
@@ -121,4 +138,4 @@ const ChoiceScene: React.FC<ChoiceSceneProps> = ({
   );
 };
 
-export default ChoiceScene; 
+export default ChoiceScene;

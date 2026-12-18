@@ -7,6 +7,8 @@ import VisualExplorationScene from './scenes/VisualExplorationScene';
 
 interface GameSceneProps {
   scene: GameSceneType;
+  sceneIndex?: number;
+  totalScenes?: number;
   onSceneComplete: (log: GameLog) => void;
   onNextScene: (sceneId: string) => void;
   accessibility: {
@@ -20,6 +22,8 @@ interface GameSceneProps {
 
 const GameScene: React.FC<GameSceneProps> = ({
   scene,
+  sceneIndex,
+  totalScenes,
   onSceneComplete,
   onNextScene,
   accessibility
@@ -106,6 +110,13 @@ const GameScene: React.FC<GameSceneProps> = ({
         }`}
       style={{ fontSize: `${accessibility.fontScale}%` }}
     >
+      {/* Anuncio de cambio de escena para lectores de pantalla (EV-04) */}
+      <p className="sr-only" role="status" aria-live="polite">
+        {typeof sceneIndex === 'number' && totalScenes
+          ? `Escena ${sceneIndex + 1} de ${totalScenes}: ${scene.title}`
+          : scene.title}
+      </p>
+
       {/* Título de la escena */}
       <h2
         ref={titleRef}
