@@ -104,6 +104,10 @@ async def run_employability_analysis(
 
         logger.info(f"Informe generado con motor {'IA (Gemini)' if used_ai else 'determinista (sin IA)'} para {user_id}")
 
+        # EV-10: transparencia — el informe declara cómo se generó.
+        if isinstance(analysis_result, dict):
+            analysis_result["metodo_generacion"] = "ia" if used_ai else "reglas"
+
         # PERSISTENCIA TRANSACCIONAL ESTRICTA (Soft-Fail DB)
         if database_engine:
             try:

@@ -22,6 +22,8 @@ import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 import { usePageTitle } from '../hooks/usePageTitle';
 
 interface AdvancedReport {
+  // EV-10: 'ia' si el texto se redactó con modelo de IA, 'reglas' si no
+  metodo_generacion?: string;
   datos_personales: Record<string, string>;
   resumen_ejecutivo: string;
   puntuacion_global: number;
@@ -121,7 +123,7 @@ export default function ResultadosPage() {
   
   const [reportData, setReportData] = useState<AdvancedReport | null>(initialData);
   const [loadingIa, setLoadingIa] = useState<boolean>(false);
-  const [loadingMessage, setLoadingMessage] = useState<string>('Autenticando sesión segura...');
+  const [loadingMessage, setLoadingMessage] = useState<string>('Preparando tu informe…');
   const [errorIa, setErrorIa] = useState<string>('');
   
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -263,7 +265,7 @@ export default function ResultadosPage() {
         }
         setSessionToken(token);
 
-        setLoadingMessage('Transmitiendo expediente al clúster de IA...');
+        setLoadingMessage('Generando tu informe a partir de tus respuestas y tu CV…');
         const formData = new FormData();
         formData.append("game_results", JSON.stringify({ completedGames: game.completedGames, softSkills: softSkillsData }));
         
@@ -442,7 +444,7 @@ export default function ResultadosPage() {
         <div className="text-center mt-6" aria-live="polite" aria-atomic="true" role="status">
           <h2 className="text-xl font-bold text-gray-900 dark:text-white">{loadingMessage}</h2>
           <p className="text-base font-medium text-gray-600 dark:text-slate-300 mt-2">
-            Este proceso requiere un análisis profundo. Puede navegar por otras ventanas, le avisaremos cuando finalice.
+            Suele tardar menos de un minuto. Mantén esta pestaña abierta hasta que tu informe esté listo.
           </p>
         </div>
       </div>
@@ -670,19 +672,28 @@ export default function ResultadosPage() {
           <section aria-labelledby="analisis-cv" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
             <h2 id="analisis-cv" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-6 uppercase tracking-wider border-b border-[#374BA6]/10">6. Análisis Profesional del CV</h2>
             <div className="flex flex-col items-center gap-4 mb-8 bg-gray-50 dark:bg-slate-900 p-6 rounded-xl border border-gray-100 dark:border-slate-600 w-full">
-              <div className="flex flex-col items-center justify-center w-full max-w-[200px] bg-white dark:bg-slate-800 p-4 rounded-lg border border-gray-200/60 dark:border-slate-600">
-                <span className="text-[10px] font-bold text-gray-600 dark:text-slate-300 uppercase tracking-widest text-center">ATS MATCH</span>
+              <div className="flex flex-col items-center justify-center w-full max-w-[320px] bg-white dark:bg-slate-800 p-4 rounded-lg border border-gray-200/60 dark:border-slate-600">
+                <span className="text-xs font-bold text-gray-700 dark:text-slate-200 uppercase tracking-wide text-center">Compatibilidad con sistemas de filtrado (ATS)</span>
                 <div className="text-4xl font-black text-[#374BA6] dark:text-blue-300 my-1">{reportData.analisis_cv?.ats_compatibilidad || 0}%</div>
                 <div className="w-full bg-gray-200 dark:bg-slate-700 rounded-full h-1.5" aria-hidden="true">
                   <div className="h-1.5 rounded-full bg-[#374BA6] dark:bg-blue-400" style={{ width: `${reportData.analisis_cv?.ats_compatibilidad || 0}%` }}></div>
                 </div>
+                <p className="text-xs text-gray-600 dark:text-slate-300 mt-2 text-center">
+                  Estimación de lo fácil que resulta leer tu CV para los programas automáticos que usan algunas empresas para clasificar candidaturas. Es orientativa: cada empresa usa criterios distintos.
+                </p>
+                {reportData.analisis_cv?.ats_explicacion && (
+                  <p className="text-xs text-gray-700 dark:text-slate-200 mt-2 text-center">{formatText(reportData.analisis_cv.ats_explicacion)}</p>
+                )}
               </div>
               <p className="text-sm text-gray-700 dark:text-slate-100 italic border-l-4 border-gray-400 dark:border-slate-500 pl-4 text-justify mt-2">"{formatText(reportData.analisis_cv?.resumen)}"</p>
             </div>
             
             <div className="flex flex-col space-y-6 w-full">
               <div>
-                <h3 className="font-bold text-gray-600 dark:text-slate-300 uppercase text-xs tracking-wider mb-3">Métricas de Documentación</h3>
+                <h3 className="font-bold text-gray-600 dark:text-slate-300 uppercase text-xs tracking-wider mb-3">Valoración de tu CV (de 1 a 5 estrellas)</h3>
+                <p className="text-xs text-gray-600 dark:text-slate-300 mb-3">
+                  Cada estrella resume una comprobación automática de tu documento (estructura, claridad, coherencia, información clave y ortografía). Sirve para saber qué mejorar primero, no es una nota oficial.
+                </p>
                 <ul className="space-y-2 bg-gray-50/50 dark:bg-slate-900 p-4 rounded-lg border border-gray-200 dark:border-slate-600">
                   <li className="flex justify-between items-center border-b border-gray-200 dark:border-slate-700 pb-2">
                     <span className="text-sm font-semibold text-gray-700 dark:text-slate-100">Formato Estructural</span> <StarsGold n={reportData.analisis_cv?.valoraciones?.formato} />
@@ -856,6 +867,29 @@ export default function ResultadosPage() {
             </p>
           </section>
 
+          {/* EV-10: transparencia sobre la generación del informe */}
+          <section aria-labelledby="como-se-genero" className="break-inside-avoid border border-gray-200 dark:border-slate-600 rounded-xl p-6 bg-gray-50 dark:bg-slate-900">
+            <h2 id="como-se-genero" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 mb-3">Cómo se ha generado este informe</h2>
+            <div className="text-sm text-gray-700 dark:text-slate-200 space-y-2">
+              <p>
+                Este informe se ha generado automáticamente a partir de tus respuestas en las actividades
+                y de tu CV{reportData.metodo_generacion === 'ia'
+                  ? ', con ayuda de un modelo de inteligencia artificial que redacta los textos a partir de esos datos'
+                  : ', con reglas fijas de redacción (sin inteligencia artificial generativa)'}.
+              </p>
+              <p>
+                Las puntuaciones comparan tus respuestas con los criterios de cada actividad. Son una
+                orientación para tu búsqueda de empleo: no son una medición clínica, no predicen si
+                conseguirás un trabajo y ninguna empresa decide solo con este informe.
+              </p>
+              <p>
+                Si algo no te representa, puedes repetir las actividades o escribirnos a{' '}
+                <a href="mailto:contacto@teamworkz.co" className="underline font-semibold">contacto@teamworkz.co</a>{' '}
+                para pedir revisión humana. Tu informe es tuyo: compártelo solo con quien tú decidas.
+              </p>
+            </div>
+          </section>
+
         </main>
       </div>
 
@@ -864,7 +898,7 @@ export default function ResultadosPage() {
           {!feedbackSent ? (
             <form onSubmit={handleFeedbackSubmit} className="max-w-md mx-auto">
               <fieldset className="mb-5 flex flex-col items-center gap-4 w-full">
-                <legend className="text-sm font-bold text-center w-full mb-4 text-gray-700 dark:text-white uppercase tracking-widest">Tu Feedback nos ayuda a mejorar</legend>
+                <legend className="text-sm font-bold text-center w-full mb-4 text-gray-700 dark:text-white uppercase tracking-widest">¿Te ha resultado útil este informe?</legend>
                 <div className="flex justify-center gap-4 w-full">
                   <label className="flex items-center gap-2 cursor-pointer bg-gray-50 dark:bg-slate-900 hover:bg-gray-100 dark:hover:bg-slate-950 px-5 py-3 rounded-lg border border-gray-200 dark:border-slate-600 focus-within:ring-2 focus-within:ring-[#374BA6] transition-colors">
                     <input type="radio" name="rating" value="útil" required onChange={(e) => setFeedback({ ...feedback, rating: e.target.value })} className="w-5 h-5 text-[#374BA6] focus:ring-0 dark:bg-slate-800 border-gray-300 dark:border-slate-500" />
@@ -876,22 +910,27 @@ export default function ResultadosPage() {
                   </label>
                 </div>
               </fieldset>
-              <textarea 
-                placeholder="Indica qué métrica o redacción consideras mejorable..." 
+              <label htmlFor="tus-comentarios" className="block text-sm font-semibold text-gray-700 dark:text-slate-100 mb-1">
+                Tus comentarios
+              </label>
+              <textarea
+                id="tus-comentarios"
+                placeholder="Cuéntanos qué te ha ayudado o qué mejorarías (opcional)"
                 className="w-full p-4 border border-gray-300 dark:border-slate-500 bg-white dark:bg-slate-900 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-slate-300 rounded-lg mb-4 text-sm focus:ring-2 focus:ring-[#374BA6] focus:outline-none transition-shadow"
                 onChange={(e) => setFeedback({ ...feedback, comment: e.target.value })}
-                aria-label="Comentarios del analista"
+                aria-describedby={feedbackError ? 'feedback-error' : undefined}
+                aria-invalid={feedbackError ? 'true' : 'false'}
               />
               <div aria-live="polite" className="w-full">
-                {feedbackError && <p className="text-sm text-red-700 dark:text-red-300 font-bold mb-3 text-center">{feedbackError}</p>}
+                {feedbackError && <p id="feedback-error" role="alert" className="text-sm text-red-700 dark:text-red-300 font-bold mb-3 text-center">{feedbackError}</p>}
               </div>
-              <button type="submit" className="w-full bg-gray-900 hover:bg-black dark:bg-blue-600 dark:hover:bg-blue-700 text-white text-sm font-bold py-3 rounded-lg transition-colors focus:ring-2 focus:ring-offset-2 focus:ring-gray-900">
-                Enviar Feedback
+              <button type="submit" className="w-full bg-gray-900 hover:bg-black dark:bg-blue-600 dark:hover:bg-blue-700 text-white text-sm font-bold py-3 rounded-lg transition-colors focus:ring-2 focus:ring-offset-2 focus:ring-gray-900 min-h-[44px]">
+                Enviar comentarios
               </button>
             </form>
           ) : (
             <div className="text-center text-sm text-emerald-800 dark:text-emerald-200 font-bold p-4 bg-emerald-100 dark:bg-slate-900 rounded border border-emerald-200 dark:border-emerald-700" role="status">
-              Métrica de feedback enviada correctamente.
+              Gracias: tus comentarios se han enviado correctamente.
             </div>
           )}
           
