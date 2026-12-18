@@ -67,3 +67,13 @@ backend/*.env
 *.env.save
 
 .vercel
+
+# Secretos: nunca versionar archivos de entorno con valores reales
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+*.env.backup
+*.env.save
