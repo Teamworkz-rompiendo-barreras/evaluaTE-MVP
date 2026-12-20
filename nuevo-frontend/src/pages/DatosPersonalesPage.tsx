@@ -9,7 +9,7 @@ import { resetProgressState } from '../features/progress/progressSlice';
 import { useNavigate, Link } from 'react-router-dom';
 import ProgressBar from '../components/ProgressBar';
 import { API_CONFIG } from '../config/api';
-import { contactKeyFor, newSessionId, markSessionActive, isSessionActive, storeToken, clearDeviceEvaluationData } from '../utils/session';
+import { contactKeyFor, newSessionId, markSessionActive, storeToken, getStoredToken, getTokenInfo, clearDeviceEvaluationData, clearWhatsAppVerification } from '../utils/session';
 import { persistor } from '../app/store';
 import { usePageTitle } from '../hooks/usePageTitle';
 import LoginLink from '../components/LoginLink';
@@ -35,20 +35,20 @@ const DatosPersonalesPage: React.FC = () => {
   const current = useAppSelector(state => state.personal);
   const completedGames = useAppSelector(state => state.game.completedGames);
   const [submitting, setSubmitting] = useState(false);
-  // EV-01: datos de una sesión anterior en este dispositivo (sin sesión activa)
+  const [existingAccount, setExistingAccount] = useState(false);
+  // EV-23: los datos guardados solo son «de esta persona» si hay un
+  // token válido cuyo titular es la sesión guardada. Sin eso, son de
+  // una sesión anterior (quizá de otra persona en este dispositivo)
+  // y el formulario no debe prerrellenarse con ellos.
+  const tokenInfo = getTokenInfo(getStoredToken());
+  const hasValidIdentity = Boolean(
+    tokenInfo && !tokenInfo.expired && current.sessionId && tokenInfo.sub === current.sessionId,
+  );
   const hasPreviousSessionData =
-    !isSessionActive() &&
-    (completedGames.length > 0 || Boolean(current.cvFile) || (current.softSkills?.length ?? 0) > 0);
+    !hasValidIdentity &&
+    (completedGames.length > 0 || Boolean(current.cvFile) || (current.softSkills?.length ?? 0) > 0 ||
+      Boolean(current.firstName || current.email || current.whatsapp));
   const [previousSessionDismissed, setPreviousSessionDismissed] = useState(false);
-
-  const handleStartFresh = async () => {
-    dispatch(resetPersonalState());
-    dispatch(resetGameState());
-    dispatch(resetProgressState());
-    clearDeviceEvaluationData();
-    try { await persistor.purge(); } catch { /* ignore */ }
-    setPreviousSessionDismissed(true);
-  };
 
   const handleContinuePrevious = () => {
     markSessionActive();
@@ -57,15 +57,33 @@ const DatosPersonalesPage: React.FC = () => {
   const [serverError, setServerError] = useState('');
   const summaryRef = useRef<HTMLDivElement>(null);
 
-  const { register, handleSubmit, setError, getValues, formState: { errors } } = useForm<ContactForm>({
-    defaultValues: {
+  const { register, handleSubmit, setError, getValues, reset, formState: { errors } } = useForm<ContactForm>({
+    // EV-23: sin identidad válida no se prerrellena con datos guardados.
+    defaultValues: hasValidIdentity ? {
       firstName: current.firstName,
       lastName:  current.lastName,
       email:     current.email,
       whatsapp:  current.whatsapp,
       dataConsent: false,
+    } : {
+      firstName: '',
+      lastName:  '',
+      email:     '',
+      whatsapp:  '',
+      dataConsent: false,
     }
   });
+
+  const handleStartFresh = async () => {
+    dispatch(resetPersonalState());
+    dispatch(resetGameState());
+    dispatch(resetProgressState());
+    clearDeviceEvaluationData();
+    clearWhatsAppVerification();
+    try { await persistor.purge(); } catch { /* ignore */ }
+    reset({ firstName: '', lastName: '', email: '', whatsapp: '', dataConsent: false });
+    setPreviousSessionDismissed(true);
+  };
 
   const focusSummary = () => {
     window.setTimeout(() => summaryRef.current?.focus(), 0);
@@ -96,11 +114,18 @@ const DatosPersonalesPage: React.FC = () => {
     }
 
     setSubmitting(true);
+    setExistingAccount(false);
     try {
       const baseUrl = (API_CONFIG.BASE_URL ?? 'http://localhost:8080').replace(/\/$/, '');
+      const storedToken = getStoredToken();
       const response = await fetch(`${baseUrl}/api/register/contact`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          // EV-23: permite al servidor distinguir un reenvío con
+          // sesión propia de un registro con contacto ajeno.
+          ...(storedToken ? { Authorization: `Bearer ${storedToken}` } : {}),
+        },
         body: JSON.stringify({
           firstName: data.firstName.trim(),
           lastName: data.lastName.trim(),
@@ -125,20 +150,32 @@ const DatosPersonalesPage: React.FC = () => {
       }
 
       const result = await response.json().catch(() => ({}));
-      if (result?.access_token) {
-        storeToken(result.access_token, result.user_id ?? '');
+
+      // EV-23: el contacto ya tiene cuenta y no hay sesión suya:
+      // no se guarda token ni se entra en su evaluación; se accede
+      // con el código, como en el login.
+      if (result?.existing && !result?.access_token) {
+        setExistingAccount(true);
+        focusSummary();
+        return;
       }
 
-      // EV-01: un registro con otro canal de contacto es otra persona:
-      // su sesión empieza de cero y nunca hereda progreso, CV ni informe.
+      // EV-01 + EV-23: si la cuenta devuelta no es la de la sesión
+      // guardada, es otra persona: su sesión empieza de cero y nunca
+      // hereda progreso, CV ni informe. El reinicio va antes de
+      // guardar el token para que la sincronización nunca vea el
+      // estado anterior con el token nuevo.
       const contactKey = contactKeyFor(email, whatsapp);
+      const newUserId = result?.user_id || newSessionId();
       const isDifferentPerson = Boolean(current.contactKey) && current.contactKey !== contactKey;
+      const identityChanged = Boolean(current.sessionId) && current.sessionId !== newUserId;
       const hasLegacyDataWithoutSession = !current.sessionId &&
         (completedGames.length > 0 || Boolean(current.cvFile) || (current.softSkills?.length ?? 0) > 0);
-      if (isDifferentPerson || hasLegacyDataWithoutSession) {
+      if (isDifferentPerson || identityChanged || hasLegacyDataWithoutSession) {
         dispatch(resetGameState());
         dispatch(resetProgressState());
         dispatch(resetPersonalState());
+        clearWhatsAppVerification();
       }
 
       dispatch(saveContact({
@@ -148,7 +185,10 @@ const DatosPersonalesPage: React.FC = () => {
         whatsapp,
         dataConsent: data.dataConsent,
       }));
-      dispatch(startSession({ sessionId: result?.user_id || newSessionId(), contactKey }));
+      dispatch(startSession({ sessionId: newUserId, contactKey }));
+      if (result?.access_token) {
+        storeToken(result.access_token, result.user_id ?? '');
+      }
       markSessionActive();
       navigate('/register/preferences');
     } catch {
@@ -200,6 +240,26 @@ const DatosPersonalesPage: React.FC = () => {
                 Continuar mi evaluación
               </button>
             </div>
+          </div>
+        )}
+
+        {existingAccount && (
+          <div
+            ref={summaryRef}
+            tabIndex={-1}
+            role="alert"
+            className="border border-blue-300 dark:border-blue-600 bg-blue-50 dark:bg-slate-900 rounded-lg p-4 focus:outline-none focus:ring-2 focus:ring-blue-400"
+          >
+            <p className="text-sm text-blue-900 dark:text-blue-100 mb-3">
+              <strong>Este contacto ya tiene una evaluación.</strong>{' '}
+              Para protegerla, no la abrimos desde el registro: accede con tu código y la continuarás donde la dejaste.
+            </p>
+            <Link
+              to="/acceso"
+              className="inline-block bg-blue-700 hover:bg-blue-800 text-white font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
+            >
+              Acceder con mi código
+            </Link>
           </div>
         )}
 
