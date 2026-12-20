@@ -65,6 +65,49 @@ def test_registro_crea_cuenta_y_token_de_cuenta():
     assert me.json()["account"]["firstName"] == "Ana"
 
 
+def test_registro_contacto_existente_no_emite_sesion():
+    """EV-23: registrar de nuevo un contacto existente no abre su
+    cuenta; solo quien ya tiene sesión de esa cuenta continúa."""
+    ana = register()
+    assert ana["existing"] is False
+    # Sin sesión: mismo contacto, sin token y sin datos de la cuenta.
+    again = client.post("/api/register/contact", json={
+        "firstName": "Otra", "lastName": "Persona", "email": "ana@correo.com",
+        "whatsapp": "", "dataConsent": True,
+    })
+    assert again.status_code == 200, again.text
+    body = again.json()
+    assert body["existing"] is True
+    assert body["access_token"] is None
+    assert body["account"] is None
+    # El intento no ha cambiado el nombre de la cuenta.
+    me = client.get("/api/auth/me", headers=auth_headers(ana["access_token"]))
+    assert me.json()["account"]["firstName"] == "Ana"
+    # Con sesión de la propia cuenta (reenvío del paso 1) sí continúa.
+    resend = client.post(
+        "/api/register/contact",
+        headers=auth_headers(ana["access_token"]),
+        json={"firstName": "Ana", "lastName": "Prueba", "email": "ana@correo.com",
+              "whatsapp": "", "dataConsent": True},
+    )
+    assert resend.status_code == 200, resend.text
+    assert resend.json()["existing"] is True
+    assert resend.json()["user_id"] == ana["user_id"]
+    assert resend.json()["access_token"]
+
+
+def test_registro_segunda_cuenta_tras_la_primera():
+    """EV-23: B tras A es otra cuenta, nueva y sin progreso."""
+    ana = register("ana@correo.com")
+    client.put("/api/progress", headers=auth_headers(ana["access_token"]),
+               json={"progress": {"completedGames": ["g1"]}})
+    luis = register("luis@correo.com")
+    assert luis["existing"] is False
+    assert luis["user_id"] != ana["user_id"]
+    other = client.get("/api/progress", headers=auth_headers(luis["access_token"]))
+    assert other.json()["progress"] is None
+
+
 def test_ciclo_completo_codigo_por_correo(fresh_db):
     register()
     resp = request_code({"email": "ana@correo.com"})

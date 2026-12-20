@@ -212,13 +212,24 @@ def find_account_by_id(engine, account_id: str) -> Optional[Dict[str, Any]]:
 
 
 def create_or_link_account(engine, first_name: str, last_name: str,
-                           email: str, whatsapp: str) -> Dict[str, Any]:
-    """Crea la cuenta o enlaza el contacto con la existente."""
+                           email: str, whatsapp: str,
+                           authenticated_account_id=None):
+    """Crea la cuenta o enlaza el contacto con la existente.
+
+    Devuelve (cuenta, ya_existia). Señalar la cuenta existente es
+    imprescindible: el registro no debe emitir sesión de una cuenta
+    ajena solo por conocer su correo o WhatsApp (EV-23).
+    """
     email_n = normalize_email(email) or None
     phone_n = normalize_phone(whatsapp) or None
     account = find_account_by_contact(engine, email_n or "", phone_n or "")
     now = _iso(_now())
     if account:
+        # EV-23: sin sesión válida de esta misma cuenta, el registro
+        # no toca su perfil ni sus canales: conocer el contacto de
+        # otra persona no da ningún derecho sobre su cuenta.
+        if authenticated_account_id != account["id"]:
+            return account, True
         updates = {}
         if email_n and not account.get("email"):
             updates["email"] = email_n
@@ -236,7 +247,7 @@ def create_or_link_account(engine, first_name: str, last_name: str,
                     {**updates, "id": account["id"]},
                 )
             account.update(updates)
-        return account
+        return account, True
     account_id = f"acc_{uuid.uuid4().hex}"
     with engine.begin() as conn:
         conn.execute(
@@ -245,8 +256,8 @@ def create_or_link_account(engine, first_name: str, last_name: str,
             {"id": account_id, "email": email_n, "phone": phone_n,
              "fn": first_name or None, "ln": last_name or None, "created": now},
         )
-    return {"id": account_id, "email": email_n, "phone": phone_n,
-            "first_name": first_name, "last_name": last_name, "created_at": now}
+    return ({"id": account_id, "email": email_n, "phone": phone_n,
+             "first_name": first_name, "last_name": last_name, "created_at": now}, False)
 
 
 def public_account(account: Dict[str, Any]) -> Dict[str, Any]:

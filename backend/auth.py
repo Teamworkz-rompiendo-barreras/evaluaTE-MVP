@@ -44,6 +44,17 @@ def create_access_token(data: dict, expires_delta: timedelta = None) -> str:
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
+def decode_token_sub(token: str):
+    """Sub de un JWT válido, o None. Para endpoints opcionales (EV-23)."""
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        return payload.get("sub") or None
+    except jwt.InvalidTokenError:
+        return None
+
+
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> str:
     """Valida el JWT, verifica expiración matemática y extrae el ID del usuario de forma segura."""
     token = credentials.credentials
