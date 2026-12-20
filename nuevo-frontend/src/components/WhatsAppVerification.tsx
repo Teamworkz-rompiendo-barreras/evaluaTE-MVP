@@ -17,21 +17,28 @@ import { useMemo, useState } from 'react';
  */
 export default function WhatsAppVerification({ whatsapp }: { whatsapp: string }) {
   const teamNumber = (import.meta.env['VITE_TEAMWORKZ_WHATSAPP'] as string | undefined)?.replace(/\D/g, '');
+  const normalized = whatsapp.replace(/[\s-]/g, '');
+  // EV-23: el código y el «ya enviado» pertenecen a un número
+  // concreto; si el número cambia, se genera un código nuevo y el
+  // estado de envío vuelve a cero.
   const [sent, setSent] = useState<boolean>(() => {
-    try { return sessionStorage.getItem('whatsapp-verification-sent') === '1'; } catch { return false; }
+    try { return sessionStorage.getItem('whatsapp-verification-sent') === normalized; } catch { return false; }
   });
 
   const code = useMemo(() => {
     try {
-      const existing = sessionStorage.getItem('whatsapp-verification-code');
-      if (existing) return existing;
+      const raw = sessionStorage.getItem('whatsapp-verification-code');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { code?: string; whatsapp?: string };
+        if (parsed.code && parsed.whatsapp === normalized) return parsed.code;
+      }
       const generated = `EV-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-      sessionStorage.setItem('whatsapp-verification-code', generated);
+      sessionStorage.setItem('whatsapp-verification-code', JSON.stringify({ code: generated, whatsapp: normalized }));
       return generated;
     } catch {
       return 'EV-000000';
     }
-  }, []);
+  }, [normalized]);
 
   if (!whatsapp || !teamNumber) return null;
 
@@ -66,7 +73,7 @@ export default function WhatsAppVerification({ whatsapp }: { whatsapp: string })
         <button
           type="button"
           onClick={() => {
-            try { sessionStorage.setItem('whatsapp-verification-sent', '1'); } catch { /* ignore */ }
+            try { sessionStorage.setItem('whatsapp-verification-sent', normalized); } catch { /* ignore */ }
             setSent(true);
           }}
           className="border border-gray-300 dark:border-gray-500 font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100"

@@ -8,8 +8,8 @@ import { resetPersonalState } from '../features/personal/personalSlice';
 import { resetGameState } from '../features/games/gameSlice';
 import { resetProgressState } from '../features/progress/progressSlice';
 import {
-  AUTH_CHANGED_EVENT, clearDeviceEvaluationData, clearToken,
-  getStoredToken, getTokenInfo, storeToken,
+  AUTH_CHANGED_EVENT, TOKEN_KEY, clearDeviceEvaluationData, clearToken,
+  clearWhatsAppVerification, getStoredToken, getTokenInfo, storeToken,
 } from '../utils/session';
 import { buildSnapshot, hasMeaningfulLocalData, hydrateFromServer } from '../utils/progressSync';
 
@@ -63,6 +63,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         hydrateFromServer(dispatch, data);
         lastSyncedRef.current = JSON.stringify(buildSnapshot(store.getState()));
       } else if (hasMeaningfulLocalData(store.getState())) {
+        // EV-23: nunca subir el estado local de otra identidad a una
+        // cuenta nueva. Si la sesión local es de otra cuenta, se
+        // reinicia en vez de contaminar esta.
+        const accountId = getTokenInfo(tok)?.sub;
+        const localSessionId = store.getState().personal.sessionId;
+        if (localSessionId && accountId && localSessionId !== accountId) {
+          dispatch(resetPersonalState());
+          dispatch(resetGameState());
+          dispatch(resetProgressState());
+          clearWhatsAppVerification();
+          lastSyncedRef.current = JSON.stringify(buildSnapshot(store.getState()));
+          return;
+        }
         // Primera sincronización tras registrarse: sube lo local.
         const snapshot = buildSnapshot(store.getState());
         await apiFetch('/api/progress', tok, { method: 'PUT', body: JSON.stringify(snapshot) });
@@ -116,6 +129,33 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return () => window.removeEventListener(AUTH_CHANGED_EVENT, onChange);
   }, [load]);
 
+  // EV-23: el cierre de sesión se propaga entre pestañas. Sin esto,
+  // otra pestaña abierta conserva en memoria la evaluación anterior
+  // y puede reescribirla tras el logout.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== TOKEN_KEY) return;
+      if (!e.newValue) {
+        dispatch(resetPersonalState());
+        dispatch(resetGameState());
+        dispatch(resetProgressState());
+        clearWhatsAppVerification();
+        setAccount(null);
+        setToken(null);
+        setLegacy(false);
+        lastSyncedRef.current = '';
+        try { void persistor.purge(); } catch { /* ignore */ }
+        if (window.location.pathname !== '/acceso') {
+          window.location.assign('/acceso');
+        }
+      } else if (e.newValue !== e.oldValue) {
+        void load();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [dispatch, load]);
+
   // Guardado con debounce de los cambios locales en la cuenta.
   useEffect(() => {
     if (!token || !account) return;
@@ -123,6 +163,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const unsubscribe = store.subscribe(() => {
       window.clearTimeout(timer);
       timer = window.setTimeout(async () => {
+        // EV-23: no guardar en esta cuenta un estado cuya sesión
+        // local pertenece a otra identidad.
+        const localSessionId = store.getState().personal.sessionId;
+        if (localSessionId && localSessionId !== account.id) return;
         const snapshot = buildSnapshot(store.getState());
         const serialized = JSON.stringify(snapshot);
         if (serialized === lastSyncedRef.current) return;

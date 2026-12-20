@@ -85,6 +85,14 @@ export function getTokenInfo(token: string | null): TokenInfo | null {
   }
 }
 
+/** EV-23: olvida el código de confirmación de WhatsApp de esta pestaña. */
+export function clearWhatsAppVerification(): void {
+  try {
+    sessionStorage.removeItem('whatsapp-verification-code');
+    sessionStorage.removeItem('whatsapp-verification-sent');
+  } catch { /* ignore */ }
+}
+
 /** Borra los datos de la evaluación guardados en este dispositivo. */
 export function clearDeviceEvaluationData(): void {
   try {

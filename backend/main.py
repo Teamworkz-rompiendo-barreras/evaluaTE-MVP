@@ -18,13 +18,13 @@ load_backend_env()
 from fastapi.middleware.cors import CORSMiddleware
 
 try:
-    from backend.auth import get_current_user, create_access_token
+    from backend.auth import get_current_user, create_access_token, decode_token_sub
     from backend.pdf_service import router as pdf_router
     from backend.auth_login import router as auth_router
     from backend import accounts as acc
     from backend.report_engine import run_employability_analysis
 except ImportError:
-    from auth import get_current_user, create_access_token
+    from auth import get_current_user, create_access_token, decode_token_sub
     from pdf_service import router as pdf_router
     from auth_login import router as auth_router
     import accounts as acc
@@ -128,13 +128,35 @@ async def register_contact(request: Request):
     engine = acc.get_engine()
     if engine is not None:
         try:
-            account = acc.create_or_link_account(engine, first_name, last_name, email, whatsapp)
+            # EV-23: si el contacto ya tiene cuenta, el registro no
+            # emite sesión: solo quien ya tiene sesión válida de esa
+            # cuenta (reenvío del paso 1) continúa; el resto debe
+            # acceder con su código en /acceso. Conocer el correo o el
+            # WhatsApp de otra persona no abre su evaluación.
+            auth_header = request.headers.get("authorization", "")
+            bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+            authenticated_id = decode_token_sub(bearer)
+            account, existing = acc.create_or_link_account(
+                engine, first_name, last_name, email, whatsapp,
+                authenticated_account_id=authenticated_id,
+            )
+            if existing and authenticated_id != account["id"]:
+                return {
+                    "status": "cuenta_existente",
+                    "existing": True,
+                    "user_id": None,
+                    "account": None,
+                    "access_token": None,
+                    "token_type": "bearer",
+                    "channel": "email" if email else "whatsapp",
+                }
             access_token = create_access_token(
                 data={"sub": account["id"], "type": "account"},
                 expires_delta=datetime.timedelta(days=acc.ACCOUNT_TOKEN_DAYS),
             )
             return {
                 "status": "registrado",
+                "existing": existing,
                 "user_id": account["id"],
                 "account": acc.public_account(account),
                 "access_token": access_token,
@@ -148,6 +170,7 @@ async def register_contact(request: Request):
     access_token = create_access_token(data={"sub": user_id})
     return {
         "status": "registrado",
+        "existing": False,
         "user_id": user_id,
         "account": None,
         "access_token": access_token,
