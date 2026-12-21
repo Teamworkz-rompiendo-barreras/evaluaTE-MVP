@@ -19,6 +19,7 @@ import { hasRegistrationContact } from '../utils/registrationResume';
 import { usePageTitle } from '../hooks/usePageTitle';
 import LoginLink from '../components/LoginLink';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
+import { useAuth } from '../context/AuthContext';
 
 type ContactForm = {
   firstName: string;
@@ -56,6 +57,14 @@ const DatosPersonalesPage: React.FC = () => {
     (completedGames.length > 0 || Boolean(current.cvFile) || (current.softSkills?.length ?? 0) > 0 ||
       Boolean(current.firstName || current.email || current.whatsapp));
   const [previousSessionDismissed, setPreviousSessionDismissed] = useState(false);
+  // EV-28: con sesión de cuenta válida y snapshot ajeno en el
+  // servidor, la sesión es de esta persona: el aviso correcto es
+  // el de recuperación, no el de «sesión anterior» (que le pedía
+  // empezar de nuevo y la devolvía a este paso en bucle).
+  const { recoveryNeeded } = useAuth();
+  const showRecoveryNotice = Boolean(
+    recoveryNeeded && tokenInfo?.isAccount && !tokenInfo.expired,
+  );
 
   const handleContinuePrevious = () => {
     markSessionActive();
@@ -233,8 +242,13 @@ const DatosPersonalesPage: React.FC = () => {
         // resincronización, que hidrata desde el servidor: si el
         // snapshot viejo aún estuviera allí, sobrescribiría lo
         // recién guardado y la guarda del paso 2 rebotaría aquí.
+        // EV-28: el estado HTTP se comprueba (antes un fallo era
+        // silencioso y, con un snapshot ajeno en el servidor, la
+        // resincronización reiniciaba este contacto en bucle). Si
+        // esta subida falla, la sincronización de recuperación
+        // del coordinador la reintentará con el estado propio.
         try {
-          await fetch(`${baseUrl}/api/progress`, {
+          const putResp = await fetch(`${baseUrl}/api/progress`, {
             method: 'PUT',
             headers: {
               'Content-Type': 'application/json',
@@ -242,7 +256,11 @@ const DatosPersonalesPage: React.FC = () => {
             },
             body: JSON.stringify(buildSnapshot(store.getState())),
           });
-        } catch { /* sin conexión: la sincronización con debounce lo reintentará */ }
+          if (!putResp.ok) {
+            // eslint-disable-next-line no-console
+            console.error('[EvaluaTE] La subida inmediata del paso 1 no se guardó; la sincronización de recuperación lo reintentará.');
+          }
+        } catch { /* sin conexión: la sincronización de recuperación lo reintentará */ }
         storeToken(result.access_token, result.user_id ?? '');
       }
       markSessionActive();
@@ -293,7 +311,20 @@ const DatosPersonalesPage: React.FC = () => {
           </div>
         )}
 
-        {hasPreviousSessionData && !previousSessionDismissed && (
+        {showRecoveryNotice && (
+          <div className="border border-blue-300 dark:border-blue-600 bg-blue-50 dark:bg-slate-900 rounded-lg p-4" role="status">
+            <p className="text-sm text-blue-900 dark:text-blue-100">
+              <strong>Tu cuenta necesita recuperación.</strong>{' '}
+              Hemos encontrado un problema en los datos guardados de tu evaluación
+              y los hemos apartado para protegerla. Tu sesión es correcta:
+              completa tus datos de contacto y tus preferencias para volver a
+              entrar en tu evaluación. Si tenías actividades completadas, es
+              posible que tengas que repetirlas.
+            </p>
+          </div>
+        )}
+
+        {hasPreviousSessionData && !previousSessionDismissed && !showRecoveryNotice && (
           <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
             <p className="text-sm text-amber-900 dark:text-amber-100 mb-3">
               <strong>En este dispositivo hay datos de una sesión anterior.</strong>{' '}

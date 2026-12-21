@@ -22,10 +22,24 @@
  *   sessionId ausente o distinto se reinician, nunca se suben.
  * - Snapshot ajeno del servidor: no se sella (ver progressSync);
  *   se reinicia el estado local y se registra el incidente.
+ *
+ * EV-28 (bucle de recuperación, E2E 2026-12-21): con el snapshot
+ * ajeno aún en el servidor, la persona completaba el paso 1 y la
+ * sincronización posterior a guardar el token volvía a detectar
+ * el snapshot ajeno y reiniciaba también el contacto recién
+ * guardado: paso 2 → paso 1 en bucle, sin salida. El PUT awaited
+ * del paso 1 era el único camino para sobrescribir el servidor
+ * y su fallo era silencioso. Ahora, detectado un snapshot ajeno,
+ * la cuenta entra en recuperación: el primer estado local con
+ * identidad propia (sessionId de la cuenta y contacto de la
+ * cuenta) sustituye al snapshot ajeno en el servidor —en la
+ * propia sincronización o en la subida con debounce— y ningún
+ * reinicio descarta datos propios ya guardados.
  */
 import type { AppDispatch, RootState } from '../app/store';
 import { buildSnapshot, hasMeaningfulLocalData, hydrateFromServer } from './progressSync';
 import type { ServerProgress } from './progressSync';
+import { contactKeyFor } from './session';
 
 export interface AccountSyncDeps {
   /** GET /api/progress; null si no se resolvió (red o error HTTP). */
@@ -51,6 +65,8 @@ export interface AccountSync {
   sync: (token: string, accountId: string, accountContactKey?: string) => Promise<void>;
   uploadIfAllowed: (token: string, accountId: string) => Promise<UploadOutcome>;
   isHydratedFor: (accountId: string) => boolean;
+  /** EV-28: el servidor guarda un snapshot ajeno y la cuenta debe recuperarse completando su registro. */
+  isRecoveryFor: (accountId: string) => boolean;
   reset: () => void;
 }
 
@@ -61,11 +77,32 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
   });
   let hydratedFor: string | null = null;
   let lastSynced = '';
+  // EV-28: cuenta cuyo snapshot del servidor es ajeno. Mientras
+  // dure, el estado local propio sustituye al del servidor en
+  // cuanto exista (paso 1 completado) y nunca se reinicia.
+  let recoveryFor: string | null = null;
   const inFlight = new Map<string, Promise<void>>();
   const knownContactKeys = new Map<string, string>();
 
   function serializeCurrent(): string {
     return JSON.stringify(buildSnapshot(deps.getState()));
+  }
+
+  /**
+   * EV-28: ¿el estado local es de esta cuenta y puede sustituir
+   * al snapshot ajeno del servidor? Exige sessionId exacto de la
+   * cuenta, datos significativos y, si se conoce el contacto de
+   * la cuenta, que el contacto local sea ese mismo.
+   */
+  function localStateIsOwn(accountId: string, accountContactKey?: string): boolean {
+    const state = deps.getState();
+    if (state.personal.sessionId !== accountId) return false;
+    if (!hasMeaningfulLocalData(state)) return false;
+    if (accountContactKey) {
+      const localKey = contactKeyFor(state.personal.email ?? '', state.personal.whatsapp ?? '');
+      if (localKey !== accountContactKey) return false;
+    }
+    return true;
   }
 
   async function doSync(token: string, accountId: string, accountContactKey?: string): Promise<void> {
@@ -84,14 +121,46 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
         localPersonal: deps.getState().personal,
       });
       if (result.status === 'foreign') {
-        logIncident(
-          'el snapshot del servidor no pertenece a la cuenta de la sesión; ' +
-          'no se ha aplicado y el estado local se reinicia.',
-        );
-        deps.resetLocalEvaluation();
+        // EV-28: recuperación sin bucle. Si la persona ya guardó
+        // su paso 1 con esta sesión, su estado propio sustituye
+        // al snapshot ajeno en el servidor; reiniciarlo la
+        // devolvía al paso 1 vacío una y otra vez. Si la subida
+        // falla, el estado propio se conserva y la subida con
+        // debounce reintentará: nunca se descarta.
+        if (localStateIsOwn(accountId, contactKey)) {
+          const snapshot = buildSnapshot(deps.getState());
+          const ok = await deps.putProgress(token, snapshot);
+          if (ok) {
+            logIncident(
+              'el snapshot del servidor no pertenecía a la cuenta de la sesión; ' +
+              'se ha sustituido por el estado propio de la cuenta.',
+            );
+            recoveryFor = null;
+            lastSynced = JSON.stringify(snapshot);
+          } else {
+            logIncident(
+              'el snapshot del servidor no pertenece a la cuenta de la sesión y no se ' +
+              'pudo sustituir todavía; se conserva el estado propio y se reintentará.',
+            );
+            recoveryFor = accountId;
+            lastSynced = '';
+          }
+        } else {
+          logIncident(
+            'el snapshot del servidor no pertenece a la cuenta de la sesión; ' +
+            'no se ha aplicado y el estado local se reinicia.',
+          );
+          deps.resetLocalEvaluation();
+          recoveryFor = accountId;
+          lastSynced = serializeCurrent();
+        }
+      } else {
+        recoveryFor = null;
+        lastSynced = serializeCurrent();
       }
-      lastSynced = serializeCurrent();
     } else if (hasMeaningfulLocalData(deps.getState())) {
+      // Sin snapshot en el servidor no hay nada ajeno que recuperar.
+      recoveryFor = null;
       const localSessionId = deps.getState().personal.sessionId;
       if (localSessionId === accountId) {
         // Primera sincronización tras registrarse: sube lo local,
@@ -106,6 +175,7 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
         lastSynced = serializeCurrent();
       }
     } else {
+      recoveryFor = null;
       lastSynced = serializeCurrent();
     }
     hydratedFor = accountId;
@@ -141,6 +211,9 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     const ok = await deps.putProgress(token, snapshot);
     if (ok) {
       lastSynced = serialized;
+      // EV-28: la subida propia ha sustituido cualquier snapshot
+      // ajeno que quedara en el servidor; la recuperación termina.
+      if (recoveryFor === accountId) recoveryFor = null;
       return 'uploaded';
     }
     return 'failed';
@@ -150,9 +223,11 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     sync,
     uploadIfAllowed,
     isHydratedFor: (accountId: string) => hydratedFor === accountId,
+    isRecoveryFor: (accountId: string) => recoveryFor === accountId,
     reset: () => {
       hydratedFor = null;
       lastSynced = '';
+      recoveryFor = null;
       inFlight.clear();
       knownContactKeys.clear();
     },
