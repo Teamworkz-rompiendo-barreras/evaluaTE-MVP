@@ -48,3 +48,28 @@ export function shouldResetForNewIdentity(input: IdentityResetInput): boolean {
   const identityChanged = Boolean(input.currentSessionId) && input.currentSessionId !== input.newUserId;
   return isDifferentPerson || identityChanged || input.hasLegacyDataWithoutSession;
 }
+
+/**
+ * EV-29: ¿debe mostrarse el aviso de «sesión anterior» con sus
+ * botones «Empezar de nuevo» / «Continuar mi evaluación»?
+ *
+ * Nunca con una sesión de cuenta válida: esa persona ya se
+ * identificó, y «Empezar de nuevo» descartaba su sesión sin
+ * avisar (borraba el token dejando el estado de autenticación
+ * obsoleto) y la devolvía a «este contacto ya tiene una
+ * evaluación». Con sesión de cuenta, el estado local ajeno se
+ * descarta al sincronizar y la pantalla espera a la
+ * sincronización; el aviso solo tiene sentido sin sesión de
+ * cuenta, cuando los datos guardados pueden ser de otra persona
+ * que usó este dispositivo.
+ */
+export function shouldShowPreviousSessionBanner(input: {
+  hasAccountToken: boolean;
+  hasPreviousSessionData: boolean;
+  dismissed: boolean;
+  recoveryNeeded: boolean;
+}): boolean {
+  if (input.hasAccountToken) return false;
+  if (input.recoveryNeeded) return false;
+  return input.hasPreviousSessionData && !input.dismissed;
+}

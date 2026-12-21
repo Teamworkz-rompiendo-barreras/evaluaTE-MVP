@@ -153,10 +153,15 @@ export function hydrateFromServer(
     // se pierde bajo la hidratación: solo se rellenan huecos.
     // EV-27: el relleno exige identidad local de esta cuenta —
     // sessionId propio o contactKey coincidente con /api/auth/me.
+    // EV-29: el sessionId propio no basta si el contacto local
+    // contradice el de la cuenta: un sessionId sellado sobre
+    // campos de otra persona no debe rellenar huecos con ellos.
     const localContactKey = localPersonal
       ? derivedContactKey(localPersonal as unknown as Record<string, unknown>)
       : '';
-    const localIsOwn = Boolean(localPersonal) && (
+    const contactCoherent = !accountContactKey || !localContactKey ||
+      localContactKey === accountContactKey;
+    const localIsOwn = Boolean(localPersonal) && contactCoherent && (
       localPersonal?.sessionId === accountId ||
       Boolean(localContactKey && accountContactKey && localContactKey === accountContactKey)
     );
