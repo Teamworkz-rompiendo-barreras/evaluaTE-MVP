@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { buildApiUrl } from "../config/api";
+import { getStoredToken, getTokenInfo } from "../utils/session";
 
 export type CvStars = 1 | 2 | 3 | 4 | 5;
 
@@ -20,9 +21,16 @@ export default function useCvRating(userId: string, reportId: string): UseCvRati
       setRatingSaving(true);
       setRatingError(null);
 
+      // EV-34: la valoración viaja con la sesión y solo si el
+      // informe valorado pertenece a la cuenta de la sesión.
+      const token = getStoredToken();
+      const info = getTokenInfo(token);
+      if (!token || !info || info.expired || (info.isAccount && userId !== info.sub)) {
+        throw new Error("Sesión no válida para valorar el informe");
+      }
       const res = await fetch(buildApiUrl('/api/report/feedback'), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ userId, reportId, rating: stars }),
       });
 

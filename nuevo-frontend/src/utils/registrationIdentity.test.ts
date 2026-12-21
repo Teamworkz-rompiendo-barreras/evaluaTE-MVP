@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isOwnSessionResubmit, shouldResetForNewIdentity, shouldShowPreviousSessionBanner } from './registrationIdentity.ts';
+import { isOwnSessionResubmit, shouldKeepLocalStateOnResubmit, shouldResetForNewIdentity, shouldShowPreviousSessionBanner } from './registrationIdentity.ts';
 
 // EV-25: el reenvío del paso 1 con sesión propia no reinicia el
 // estado, aunque el sessionId local sea legacy o contaminado.
@@ -55,6 +55,30 @@ test('EV-25 reenvío limpio de la misma identidad no reinicia', () => {
     ownSession: false,
     hasLegacyDataWithoutSession: false,
   }), false);
+});
+
+test('EV-34 el reenvío propio conserva solo el estado cuyo contacto coincide', () => {
+  // Estado propio de B (contacto en los campos): se conserva.
+  assert.equal(shouldKeepLocalStateOnResubmit({
+    ownSession: true, currentEmail: '', currentWhatsapp: '+34600000003',
+    email: '', whatsapp: '+34600000003',
+  }), true);
+  // Estado sellado de A bajo la sesión de C: no se conserva,
+  // aunque el reenvío sea con sesión propia de C.
+  assert.equal(shouldKeepLocalStateOnResubmit({
+    ownSession: true, currentEmail: '', currentWhatsapp: '+34600000002',
+    email: 'prueba-tres@ejemplo.invalid', whatsapp: '+34600000004',
+  }), false);
+  // Sin sesión propia nunca se conserva.
+  assert.equal(shouldKeepLocalStateOnResubmit({
+    ownSession: false, currentEmail: '', currentWhatsapp: '+34600000003',
+    email: '', whatsapp: '+34600000003',
+  }), false);
+  // Cuenta dual: coincidir en un canal sin contradecir conserva.
+  assert.equal(shouldKeepLocalStateOnResubmit({
+    ownSession: true, currentEmail: 'prueba-tres@ejemplo.invalid', currentWhatsapp: '+34600000004',
+    email: '', whatsapp: '+34600000004',
+  }), true);
 });
 
 test('EV-29 el aviso de sesión anterior nunca se ofrece con sesión de cuenta válida', () => {

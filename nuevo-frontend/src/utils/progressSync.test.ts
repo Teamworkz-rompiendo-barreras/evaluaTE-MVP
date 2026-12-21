@@ -39,7 +39,7 @@ test('EV-25 hydrateFromServer normaliza sessionId y contactKey al titular del to
     email: '',
     whatsapp: '+34600000003',
     completed: false,
-  }), { accountId: 'acc_b' });
+  }), { accountId: 'acc_b', accountContacts: { email: '', whatsapp: '+34600000003' } });
   const payload = personalPayload(actions);
   assert.equal(payload['sessionId'], 'acc_b');
   assert.equal(payload['contactKey'], 'whatsapp:+34600000003');
@@ -56,6 +56,7 @@ test('EV-25 hydrateFromServer conserva el contacto recién guardado si el snapsh
     completed: false,
   }), {
     accountId: 'acc_b',
+    accountContacts: { email: '', whatsapp: '+34600000003' },
     localPersonal: {
       sessionId: 'acc_b',
       firstName: 'Prueba',
@@ -278,6 +279,71 @@ test('EV-32 hydrateFromServer con snapshot sin identidad devuelve empty sin desp
   }), { accountId: 'acc_b', accountContactKey: 'whatsapp:+34600000003', accountContacts: { email: '', whatsapp: '+34600000003' } });
   assert.equal(result.status, 'empty');
   assert.equal(actions.length, 0);
+});
+
+// EV-34: ninguna sesión muestra datos de otra cuenta. Un snapshot
+// sellado con el sessionId de la cuenta pero con campos de otra
+// persona no es propio por el sello: sin canales conocidos no se
+// puede probar y no se hidrata; con canales conocidos es ajeno.
+
+test('EV-34 snapshot sellado con datos de A en la fila de C no se hidrata sin canales conocidos', () => {
+  const { actions, dispatch } = captureDispatch();
+  const sealed = {
+    sessionId: 'acc_c', contactKey: 'whatsapp:+34600000002',
+    firstName: 'Prueba Login', lastName: 'E2E', email: '', whatsapp: '+34600000002',
+    jobPreferences: 'Administración', completed: true,
+  };
+  assert.equal(assessSnapshotIdentity(sealed, 'acc_c'), 'unverified');
+  const result = hydrateFromServer(dispatch, serverData(sealed), { accountId: 'acc_c' });
+  assert.equal(result.status, 'unverified');
+  assert.equal(actions.length, 0, 'ningún dato de A entra en la sesión de C');
+});
+
+test('EV-34 snapshot sellado con datos de A es ajeno cuando se conocen los canales de C', () => {
+  const sealed = {
+    sessionId: 'acc_c', contactKey: 'whatsapp:+34600000002',
+    firstName: 'Prueba Login', lastName: 'E2E', email: '', whatsapp: '+34600000002',
+    jobPreferences: 'Administración', completed: true,
+  };
+  assert.equal(
+    assessSnapshotIdentity(sealed, 'acc_c', 'email:prueba-tres@ejemplo.invalid', {
+      email: 'prueba-tres@ejemplo.invalid', whatsapp: '+34600000004',
+    }),
+    'foreign',
+  );
+});
+
+test('EV-34 snapshot con nombre pero sin contacto probado no se hidrata como propio', () => {
+  const { actions, dispatch } = captureDispatch();
+  const result = hydrateFromServer(dispatch, serverData({
+    sessionId: 'acc_c', firstName: 'Prueba Login', lastName: 'E2E',
+    email: '', whatsapp: '', jobPreferences: 'Administración', completed: true,
+  }), {
+    accountId: 'acc_c',
+    accountContacts: { email: 'prueba-tres@ejemplo.invalid', whatsapp: '+34600000004' },
+  });
+  assert.equal(result.status, 'foreign');
+  assert.equal(actions.length, 0);
+});
+
+test('EV-34 el relleno de huecos no mezcla un canal local no probado en un snapshot propio', () => {
+  const { actions, dispatch } = captureDispatch();
+  const result = hydrateFromServer(dispatch, serverData({
+    sessionId: 'acc_c', contactKey: 'whatsapp:+34600000004',
+    firstName: 'Prueba Tres', lastName: 'E2E', email: '', whatsapp: '+34600000004',
+    jobPreferences: 'Administración', completed: true,
+  }), {
+    accountId: 'acc_c',
+    accountContacts: { email: '', whatsapp: '+34600000004' },
+    localPersonal: {
+      sessionId: 'acc_c', firstName: 'Prueba Tres', lastName: 'E2E',
+      email: 'ajeno@ejemplo.invalid', whatsapp: '+34600000004', dataConsent: true,
+    },
+  });
+  assert.equal(result.status, 'hydrated');
+  const payload = personalPayload(actions);
+  assert.equal(payload['email'], '', 'el correo no probado no entra en la cuenta');
+  assert.equal(payload['whatsapp'], '+34600000004');
 });
 
 test('EV-32 el WhatsApp se compara por dígitos canónicos', async () => {

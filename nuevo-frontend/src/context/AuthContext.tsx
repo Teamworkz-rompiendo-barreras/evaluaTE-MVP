@@ -43,6 +43,14 @@ interface AuthState {
    */
   syncPending: boolean;
   /**
+   * EV-34: la identidad del estado local está probada para la
+   * cuenta de la sesión. Ninguna pantalla muestra datos
+   * personales, actividades, CV ni informe mientras sea false
+   * (tras recargar o durante la sincronización, el estado
+   * rehidratado podría ser de otra cuenta).
+   */
+  identityVerified: boolean;
+  /**
    * EV-33: la última subida de progreso falló (red o servidor).
    * Las pantallas lo muestran: ningún fallo de guardado puede
    * quedar silencioso mientras la persona cree que su
@@ -140,8 +148,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [expired, setExpired] = useState(false);
   const [recoveryNeeded, setRecoveryNeeded] = useState(false);
   const [syncPending, setSyncPending] = useState(false);
+  const [identityVerified, setIdentityVerified] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const syncRetriesRef = useRef(0);
+  // EV-34: sub de la cuenta cargada. Si el token pasa a otra
+  // cuenta, la anterior se olvida antes de cualquier render:
+  // emparejar el token nuevo con la cuenta vieja dejaba las
+  // pantallas decidiendo con identidad mezclada.
+  const loadedSubRef = useRef<string | null>(null);
 
   // EV-27: la sincronización vive en un coordinador con barrera de
   // hidratación, una sola sync por token y guardas estrictas de
@@ -192,31 +206,50 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const accountSync = accountSyncRef.current;
 
   const syncFromServer = useCallback(async (tok: string, acc?: Account | null) => {
+    // EV-34: la página del equipo (/equipo/confirmar) no es una
+    // sesión de candidatura: su pestaña no sincroniza ni
+    // hidrata estado de ninguna cuenta. En la E2E esa pestaña
+    // permanecía abierta con su propio AuthContext y podía
+    // reescribir persist:root con una hidratación tardía.
+    if (window.location.pathname.startsWith('/equipo/')) return;
     const accountId = getTokenInfo(tok)?.sub || acc?.id;
     if (!accountId) return;
+    // EV-34: una cuenta que no es la del token nunca aporta sus
+    // canales a esta sincronización.
+    const ownAccount = acc && acc.id === accountId ? acc : null;
+    setSyncPending(true);
+    setIdentityVerified(false);
     // EV-29: antes de sincronizar, el estado local que no
     // pertenece a esta cuenta se descarta (p. ej. rehidratado de
     // persist:root tras un logout cuya limpieza otra pestaña
     // deshizo): nunca debe verse bajo esta sesión.
-    accountSync.dropForeignLocalState(accountId, accountContactKeyOf(acc), accountContactsOf(acc));
-    setSyncPending(true);
-    await accountSync.sync(tok, accountId, accountContactKeyOf(acc), accountContactsOf(acc));
+    accountSync.dropForeignLocalState(accountId, accountContactKeyOf(ownAccount), accountContactsOf(ownAccount));
+    await accountSync.sync(tok, accountId, accountContactKeyOf(ownAccount), accountContactsOf(ownAccount));
     setRecoveryNeeded(accountSync.isRecoveryFor(accountId));
-    setSyncPending(accountSync.isSyncPendingFor(accountId));
+    const verified = accountSync.isIdentityVerifiedFor(accountId);
+    setIdentityVerified(verified);
+    setSyncPending(!verified);
   }, [accountSync]);
 
   const load = useCallback(async () => {
+    // EV-34: la pestaña del equipo no carga sesión de candidatura.
+    if (window.location.pathname.startsWith('/equipo/')) {
+      setSyncPending(false); setIdentityVerified(false); setLoading(false);
+      return;
+    }
     const tok = getStoredToken();
     const info = getTokenInfo(tok);
     if (!tok || !info) {
       accountSync.reset();
-      setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false); setSyncPending(false); setLoading(false);
+      loadedSubRef.current = null;
+      setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false); setSyncPending(false); setIdentityVerified(false); setLoading(false);
       return;
     }
     if (info.expired) {
       clearToken();
       accountSync.reset();
-      setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false); setSyncPending(false);
+      loadedSubRef.current = null;
+      setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false); setSyncPending(false); setIdentityVerified(false);
       setExpired(true); setLoading(false);
       return;
     }
@@ -228,12 +261,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
     setLegacy(false);
+    // EV-34: si el token es de otra cuenta que la cargada, la
+    // cuenta anterior se olvida y la identidad queda pendiente
+    // antes de que ninguna pantalla decida con estado mezclado.
+    if (loadedSubRef.current !== info.sub) {
+      loadedSubRef.current = info.sub;
+      accountSync.reset();
+      setAccount(null);
+      setRecoveryNeeded(false);
+      setIdentityVerified(false);
+      setSyncPending(true);
+    }
     try {
       const resp = await apiFetch('/api/auth/me', tok);
       if (resp.status === 401) {
         clearToken();
         accountSync.reset();
-        setToken(null); setAccount(null); setRecoveryNeeded(false); setSyncPending(false); setExpired(true); setLoading(false);
+        loadedSubRef.current = null;
+        setToken(null); setAccount(null); setRecoveryNeeded(false); setSyncPending(false); setIdentityVerified(false); setExpired(true); setLoading(false);
         return;
       }
       if (resp.ok) {
@@ -266,10 +311,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     if (syncRetriesRef.current >= 10) return;
     const t = window.setTimeout(() => {
       syncRetriesRef.current += 1;
-      void syncFromServer(token, account);
+      // EV-34: el reintento refresca /me (load), no sincroniza
+      // con la cuenta recordada: si /me falló al principio, los
+      // canales seguirían desconocidos para siempre y la
+      // identidad nunca se probaría.
+      void load();
     }, 4000);
     return () => window.clearTimeout(t);
-  }, [syncPending, token, account, syncFromServer]);
+  }, [syncPending, token, load]);
 
   useEffect(() => {
     if (!syncPending) syncRetriesRef.current = 0;
@@ -286,6 +335,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // y puede reescribirla tras el logout.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
+      // EV-34: la pestaña del equipo no reacciona a la sesión de
+      // candidatura (ni navega a /acceso ni toca su estado).
+      if (window.location.pathname.startsWith('/equipo/')) return;
       if (e.key !== TOKEN_KEY) return;
       if (!e.newValue) {
         // EV-32: el token retirado (cierre o borrado en otra
@@ -296,11 +348,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         dispatch(resetGameState());
         dispatch(resetProgressState());
         clearWhatsAppVerification();
+        loadedSubRef.current = null;
         setAccount(null);
         setToken(null);
         setLegacy(false);
         setRecoveryNeeded(false);
         setSyncPending(false);
+        setIdentityVerified(false);
         void (async () => {
           try {
             await persistor.flush();
@@ -319,6 +373,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           }
         })();
       } else if (e.newValue !== e.oldValue) {
+        // EV-34: el token cambió a otra cuenta en otra pestaña:
+        // la cuenta anterior se olvida ya, sin esperar a /me.
+        setAccount(null);
+        setRecoveryNeeded(false);
+        setIdentityVerified(false);
+        setSyncPending(true);
         void load();
       }
     };
@@ -331,12 +391,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // guarda estricta de identidad antes de cualquier PUT.
   useEffect(() => {
     if (!token || !account) return;
+    // EV-34: token y cuenta deben ser de la misma cuenta; un
+    // emparejamiento transitorio (token nuevo, cuenta vieja)
+    // nunca programa subidas.
+    if (getTokenInfo(token)?.sub !== account.id) return;
     let timer: number | undefined;
     const unsubscribe = store.subscribe(() => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         void accountSync.uploadIfAllowed(token, account.id).then((outcome) => {
           setRecoveryNeeded(accountSync.isRecoveryFor(account.id));
+          const verified = accountSync.isIdentityVerifiedFor(account.id);
+          setIdentityVerified(verified);
+          if (!verified) setSyncPending(true);
           // EV-33: un fallo de subida se muestra; antes quedaba
           // en silencio y la persona solo lo descubría al volver
           // y encontrar su evaluación sin guardar.
@@ -375,7 +442,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // Sin esta última comprobación, una sincronización que
     // hidrata un snapshot propio anterior podría dar por bueno
     // un paso 1 cuya subida inmediata falló.
-    if (!accountSync.isHydratedFor(info.sub)) {
+    if (!accountSync.isHydratedFor(info.sub) || !accountSync.isIdentityVerifiedFor(info.sub)) {
       setSaveError(true);
       return false;
     }
@@ -383,11 +450,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const recovered = !accountSync.isRecoveryFor(info.sub) &&
       (outcome === 'uploaded' || outcome === 'unchanged');
     setRecoveryNeeded(accountSync.isRecoveryFor(info.sub));
+    setIdentityVerified(accountSync.isIdentityVerifiedFor(info.sub));
     setSaveError(!recovered);
     return recovered;
   }, [account, accountSync, syncFromServer]);
 
   const signIn = useCallback(async (tok: string, acc: Account) => {
+    loadedSubRef.current = acc.id;
+    setSyncPending(true);
+    setIdentityVerified(false);
     storeToken(tok, acc.id);
     setToken(tok);
     setAccount(acc);
@@ -405,6 +476,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // reiniciado (flush) antes del purge y se comprueba que
     // persist:root ya no contiene datos de la evaluación.
     accountSync.reset();
+    loadedSubRef.current = null;
     clearToken();
     dispatch(resetPersonalState());
     dispatch(resetGameState());
@@ -415,6 +487,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setLegacy(false);
     setRecoveryNeeded(false);
     setSyncPending(false);
+    setIdentityVerified(false);
     setSaveError(false);
     try {
       await persistor.flush();
@@ -433,6 +506,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     accountSync.reset();
     setRecoveryNeeded(false);
     setSyncPending(false);
+    setIdentityVerified(false);
   }, [accountSync]);
 
   const value: AuthState = {
@@ -443,6 +517,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     expired,
     recoveryNeeded,
     syncPending,
+    identityVerified,
     saveError,
     syncNow,
     signIn,

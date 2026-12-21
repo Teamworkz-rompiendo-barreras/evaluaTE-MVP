@@ -28,6 +28,41 @@ export function isOwnSessionResubmit(
   );
 }
 
+/**
+ * EV-34: ¿el estado local puede conservarse al reenviar el
+ * paso 1? Solo si el servidor confirma la sesión propia Y el
+ * contacto guardado en los campos coincide con el enviado sin
+ * contradecirlo. El reenvío con sesión propia conservaba
+ * cualquier estado local, incluido un snapshot sellado con el
+ * sessionId de la cuenta pero con campos, preferencias y
+ * actividades de otra persona: al guardar el contacto propio
+ * encima, ese estado ajeno subía cementado como propio.
+ */
+export function shouldKeepLocalStateOnResubmit(input: {
+  ownSession: boolean;
+  currentEmail?: string;
+  currentWhatsapp?: string;
+  email: string;
+  whatsapp: string;
+}): boolean {
+  if (!input.ownSession) return false;
+  const normalizeEmail = (value: string) => value.trim().toLowerCase();
+  const digits = (value: string) => {
+    const d = value.replace(/\D/g, '');
+    return d.startsWith('00') ? d.slice(2) : d;
+  };
+  const currentEmail = normalizeEmail(input.currentEmail ?? '');
+  const currentWhatsapp = digits(input.currentWhatsapp ?? '');
+  const email = normalizeEmail(input.email);
+  const whatsapp = digits(input.whatsapp);
+  if (currentEmail && email && currentEmail !== email) return false;
+  if (currentWhatsapp && whatsapp && currentWhatsapp !== whatsapp) return false;
+  return Boolean(
+    (currentEmail && email && currentEmail === email) ||
+    (currentWhatsapp && whatsapp && currentWhatsapp === whatsapp),
+  );
+}
+
 export interface IdentityResetInput {
   currentSessionId?: string;
   currentContactKey?: string;

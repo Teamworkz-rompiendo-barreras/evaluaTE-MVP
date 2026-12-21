@@ -262,6 +262,46 @@ async def analyze_cv(
     if channel_errors:
         raise HTTPException(status_code=422, detail={"errors": channel_errors})
 
+    # EV-34: con sesión de cuenta, el análisis solo acepta las
+    # preferencias de esa cuenta. Antes cualquier prefs con un
+    # canal válido generaba el informe y lo guardaba en la
+    # cuenta del token: un estado local ajeno podía producir y
+    # cementar el informe de otra persona bajo esta sesión.
+    if user_id.startswith("acc_"):
+        engine = acc.get_engine()
+        account = acc.find_account_by_id(engine, user_id) if engine is not None else None
+        if not account:
+            raise HTTPException(status_code=401, detail="Sesión no válida. Accede con tu código.")
+
+        def _digits(value: str) -> str:
+            digits = "".join(ch for ch in (value or "") if ch.isdigit())
+            return digits[2:] if digits.startswith("00") else digits
+
+        prefs_email = acc.normalize_email(str(prefs_data.get("email", "")))
+        prefs_phone = _digits(str(prefs_data.get("whatsapp", "")))
+        account_email = acc.normalize_email(str(account.get("email") or ""))
+        account_phone = _digits(str(account.get("phone") or ""))
+        contradicts = (prefs_email and account_email and prefs_email != account_email) or (
+            prefs_phone and account_phone and prefs_phone != account_phone
+        )
+        matches = (prefs_email and account_email and prefs_email == account_email) or (
+            prefs_phone and account_phone and prefs_phone == account_phone
+        )
+        if contradicts or not matches:
+            raise HTTPException(
+                status_code=422,
+                detail={"errors": {"contact": "Los datos no pertenecen a esta cuenta."}},
+            )
+        account_name = " ".join(
+            part for part in [str(account.get("first_name") or "").strip(), str(account.get("last_name") or "").strip()] if part
+        )
+        prefs_name = " ".join(str(prefs_data.get("fullName", "")).split())
+        if account_name and prefs_name and prefs_name.lower() != account_name.lower():
+            raise HTTPException(
+                status_code=422,
+                detail={"errors": {"contact": "Los datos no pertenecen a esta cuenta."}},
+            )
+
     candidate_name = prefs_data.get("fullName", "Candidato")
     actual_file = cv_file or file
     pdf_bytes = None

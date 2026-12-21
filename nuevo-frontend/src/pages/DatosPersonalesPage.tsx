@@ -11,10 +11,10 @@ import { resetProgressState } from '../features/progress/progressSlice';
 import { useNavigate, Link } from 'react-router-dom';
 import ProgressBar from '../components/ProgressBar';
 import { API_CONFIG } from '../config/api';
-import { contactKeyFor, contactsContradict, newSessionId, markSessionActive, storeToken, getStoredToken, getTokenInfo, clearDeviceEvaluationData, clearWhatsAppVerification, clearToken } from '../utils/session';
+import { contactKeyFor, contactsContradict, contactsMatch, newSessionId, markSessionActive, storeToken, getStoredToken, getTokenInfo, clearDeviceEvaluationData, clearWhatsAppVerification, clearToken } from '../utils/session';
 import { persistor } from '../app/store';
 import { buildSnapshot } from '../utils/progressSync';
-import { isOwnSessionResubmit, shouldResetForNewIdentity, shouldShowPreviousSessionBanner } from '../utils/registrationIdentity';
+import { isOwnSessionResubmit, shouldKeepLocalStateOnResubmit, shouldShowPreviousSessionBanner } from '../utils/registrationIdentity';
 import { hasRegistrationContact } from '../utils/registrationResume';
 import { usePageTitle } from '../hooks/usePageTitle';
 import LoginLink from '../components/LoginLink';
@@ -52,30 +52,38 @@ const DatosPersonalesPage: React.FC = () => {
   // la cuenta: un sessionId sellado sobre campos de otra persona
   // no convierte esos campos en propios.
   const tokenInfo = getTokenInfo(getStoredToken());
-  const { recoveryNeeded, syncPending, saveError, syncNow, account } = useAuth();
-  // EV-30: coherencia canal a canal. Una cuenta con correo y
-  // WhatsApp no rechaza su propio estado enviado solo por un
-  // canal (la clave única prefiere el correo y atrapaba la
-  // recuperación en bucle).
-  const contactCoherent = !account || !contactsContradict(
-    { email: current.email ?? '', whatsapp: current.whatsapp ?? '' },
-    { email: account.email ?? '', whatsapp: account.whatsapp ?? '' },
+  const { recoveryNeeded, syncPending, identityVerified, loading: authLoading, saveError, syncNow, account } = useAuth();
+  // EV-30/EV-34: identidad válida para prerrellenar exige
+  // prueba completa con sesión de cuenta: la cuenta cargada es
+  // la del token, la sincronización probó la identidad y el
+  // contacto guardado coincide con un canal de la cuenta sin
+  // contradecir ninguno. El sessionId sellado sobre campos de
+  // otra persona no prerrellena nada (fallo 7.4: tras recargar,
+  // C vio el nombre y el WhatsApp de A en este formulario).
+  const accountContacts = { email: account?.email ?? '', whatsapp: account?.whatsapp ?? '' };
+  const localContacts = { email: current.email ?? '', whatsapp: current.whatsapp ?? '' };
+  const contactProven = Boolean(
+    account && tokenInfo && account.id === tokenInfo.sub &&
+    contactsMatch(localContacts, accountContacts) &&
+    !contactsContradict(localContacts, accountContacts),
   );
   const hasValidIdentity = Boolean(
     tokenInfo && !tokenInfo.expired && current.sessionId && tokenInfo.sub === current.sessionId &&
-    contactCoherent,
+    (tokenInfo.isAccount ? (identityVerified && contactProven) : true),
   );
   const hasPreviousSessionData =
     !hasValidIdentity &&
     (completedGames.length > 0 || Boolean(current.cvFile) || (current.softSkills?.length ?? 0) > 0 ||
-      Boolean(current.firstName || current.email || current.whatsapp));
+      (current.logs?.length ?? 0) > 0 || Boolean(current.report) ||
+      Boolean(current.firstName || current.lastName || current.email || current.whatsapp ||
+        current.contactKey || current.jobPreferences));
   const [previousSessionDismissed, setPreviousSessionDismissed] = useState(false);
   // EV-28: con sesión de cuenta válida y snapshot ajeno en el
   // servidor, la sesión es de esta persona: el aviso correcto es
   // el de recuperación, no el de «sesión anterior» (que le pedía
   // empezar de nuevo y la devolvía a este paso en bucle).
   const showRecoveryNotice = Boolean(
-    recoveryNeeded && tokenInfo?.isAccount && !tokenInfo.expired,
+    recoveryNeeded && identityVerified && tokenInfo?.isAccount && !tokenInfo.expired,
   );
 
   const handleContinuePrevious = () => {
@@ -102,12 +110,33 @@ const DatosPersonalesPage: React.FC = () => {
     }
   });
 
-  // EV-25: la identidad puede volverse válida después de montar
-  // (la hidratación desde el servidor normaliza el sessionId). Si
-  // la persona aún no ha tocado el formulario, se prerrellena con
-  // sus datos guardados en vez de dejarlo vacío.
+  // EV-25/EV-34: el prerrelleno sigue a la identidad probada.
+  // Cuando la identidad se vuelve válida (hidratación), el
+  // formulario se prerrellena con los datos de esa cuenta; si
+  // la identidad probada cambia a otra cuenta o se pierde, el
+  // formulario se vacía aunque estuviera tocado: los valores de
+  // la cuenta anterior nunca quedan en pantalla bajo la sesión
+  // nueva (React Hook Form conserva sus valores si solo cambia
+  // Redux).
+  const validOwner = hasValidIdentity ? (tokenInfo?.sub ?? null) : null;
+  const prefilledOwnerRef = useRef<string | null>(validOwner);
   useEffect(() => {
-    if (hasValidIdentity && !isDirty) {
+    if (validOwner !== prefilledOwnerRef.current) {
+      prefilledOwnerRef.current = validOwner;
+      reset(validOwner ? {
+        firstName: current.firstName,
+        lastName: current.lastName,
+        email: current.email,
+        whatsapp: current.whatsapp,
+        dataConsent: false,
+      } : {
+        firstName: '',
+        lastName: '',
+        email: '',
+        whatsapp: '',
+        dataConsent: false,
+      });
+    } else if (validOwner && !isDirty) {
       reset({
         firstName: current.firstName,
         lastName: current.lastName,
@@ -116,7 +145,7 @@ const DatosPersonalesPage: React.FC = () => {
         dataConsent: false,
       });
     }
-  }, [hasValidIdentity, isDirty, current.firstName, current.lastName, current.email, current.whatsapp, reset]);
+  }, [validOwner, isDirty, current.firstName, current.lastName, current.email, current.whatsapp, reset]);
 
   // EV-25: reanudación del propio registro incompleto y salida
   // siempre alcanzable con sesión activa.
@@ -229,16 +258,21 @@ const DatosPersonalesPage: React.FC = () => {
       const contactKey = contactKeyFor(email, whatsapp);
       const newUserId = result?.user_id || newSessionId();
       const ownSession = isOwnSessionResubmit(getTokenInfo(storedToken)?.sub, result ?? {});
-      const hasLegacyDataWithoutSession = !current.sessionId &&
-        (completedGames.length > 0 || Boolean(current.cvFile) || (current.softSkills?.length ?? 0) > 0);
-      if (shouldResetForNewIdentity({
-        currentSessionId: current.sessionId,
-        currentContactKey: current.contactKey,
-        newUserId,
-        contactKey,
+      // EV-34: el estado local solo se conserva si es de la
+      // identidad enviada (sesión propia confirmada y contacto
+      // guardado coincidente). Un estado sellado con el
+      // sessionId de la cuenta pero con campos de otra persona
+      // se reinicia antes de guardar el contacto: conservarlo
+      // cementaba sus actividades y preferencias como propias
+      // en la subida inmediata.
+      const keepLocalState = shouldKeepLocalStateOnResubmit({
         ownSession,
-        hasLegacyDataWithoutSession,
-      })) {
+        currentEmail: current.email,
+        currentWhatsapp: current.whatsapp,
+        email,
+        whatsapp,
+      });
+      if (!keepLocalState) {
         dispatch(resetGameState());
         dispatch(resetProgressState());
         dispatch(resetPersonalState());
@@ -265,13 +299,21 @@ const DatosPersonalesPage: React.FC = () => {
         // esta subida falla, la sincronización de recuperación
         // del coordinador la reintentará con el estado propio.
         try {
+          // EV-34: la subida inmediata solo sale si el snapshot
+          // pertenece exactamente a la cuenta del token emitido
+          // (sessionId y titular coinciden).
+          const snapshotState = store.getState();
+          const putTokenSub = getTokenInfo(result.access_token)?.sub;
+          if (putTokenSub !== newUserId || snapshotState.personal.sessionId !== newUserId) {
+            throw new Error('identidad del snapshot no verificada');
+          }
           const putResp = await fetch(`${baseUrl}/api/progress`, {
             method: 'PUT',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${result.access_token}`,
             },
-            body: JSON.stringify(buildSnapshot(store.getState())),
+            body: JSON.stringify(buildSnapshot(snapshotState)),
           });
           if (!putResp.ok) {
             // eslint-disable-next-line no-console
@@ -335,11 +377,16 @@ const DatosPersonalesPage: React.FC = () => {
     dataConsent: 'Política de privacidad',
   };
 
-  // EV-29: con sesión de cuenta y sincronización pendiente no se
-  // muestra el formulario ni avisos basados en estado sin
-  // verificar (en la E2E, el estado de la cuenta anterior se vio
-  // bajo la sesión nueva mientras el GET no resolvía).
-  if (syncPending && tokenInfo?.isAccount && !tokenInfo.expired) {
+  // EV-29/EV-34: con sesión de cuenta y la identidad aún sin
+  // probar no se muestra el formulario ni avisos basados en
+  // estado sin verificar (tras recargar, el estado rehidratado
+  // podría ser de otra cuenta). Si la persona ya está
+  // escribiendo o enviando, el formulario se mantiene: sus
+  // valores son los que ella escribió y un fallo de guardado
+  // debe verse aquí con el formulario intacto (EV-33).
+  if (tokenInfo?.isAccount && !tokenInfo.expired &&
+      (authLoading || syncPending || !identityVerified) &&
+      !isDirty && !submitting) {
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4 transition-colors">
         <div className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 text-center" role="status" aria-live="polite">

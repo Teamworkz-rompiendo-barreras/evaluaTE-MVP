@@ -102,7 +102,8 @@ def test_reenvio_paso1_con_sesion_propia_actualiza_nombre_y_conserva_progreso():
     ana = register()
     client.put("/api/progress", headers=auth_headers(ana["access_token"]),
                json={"progress": {"completedGames": ["g1"],
-                                  "personal": {"completed": False}}})
+                                  "personal": {"sessionId": ana["user_id"], "email": "ana@correo.com",
+                                               "completed": False}}})
     resend = client.post(
         "/api/register/contact",
         headers=auth_headers(ana["access_token"]),
@@ -118,14 +119,15 @@ def test_reenvio_paso1_con_sesion_propia_actualiza_nombre_y_conserva_progreso():
     assert me.json()["account"]["lastName"] == "Prueba Dos"
     progress = client.get("/api/progress", headers=auth_headers(ana["access_token"]))
     assert progress.json()["progress"]["completedGames"] == ["g1"]
-    assert progress.json()["progress"]["personal"] == {"completed": False}
+    assert progress.json()["progress"]["personal"]["completed"] is False
 
 
 def test_registro_segunda_cuenta_tras_la_primera():
     """EV-23: B tras A es otra cuenta, nueva y sin progreso."""
     ana = register("ana@correo.com")
     client.put("/api/progress", headers=auth_headers(ana["access_token"]),
-               json={"progress": {"completedGames": ["g1"]}})
+               json={"progress": {"completedGames": ["g1"],
+                                  "personal": {"sessionId": ana["user_id"], "email": "ana@correo.com"}}})
     luis = register("luis@correo.com")
     assert luis["existing"] is False
     assert luis["user_id"] != ana["user_id"]
@@ -206,10 +208,12 @@ def test_aislamiento_de_progreso_entre_cuentas():
     ana = register("ana@correo.com")
     luis = register("luis@correo.com")
     put = client.put("/api/progress", headers=auth_headers(ana["access_token"]),
-                     json={"progress": {"completedGames": ["g1"]}, "report": {"score": 70}})
+                     json={"progress": {"completedGames": ["g1"],
+                                        "personal": {"sessionId": ana["user_id"], "email": "ana@correo.com"}},
+                           "report": {"score": 70}})
     assert put.status_code == 200
     mine = client.get("/api/progress", headers=auth_headers(ana["access_token"]))
-    assert mine.json()["progress"] == {"completedGames": ["g1"]}
+    assert mine.json()["progress"]["completedGames"] == ["g1"]
     other = client.get("/api/progress", headers=auth_headers(luis["access_token"]))
     assert other.json()["progress"] is None
     assert other.json()["report"] is None
@@ -218,7 +222,8 @@ def test_aislamiento_de_progreso_entre_cuentas():
 def test_borrar_datos_de_la_cuenta():
     ana = register()
     client.put("/api/progress", headers=auth_headers(ana["access_token"]),
-               json={"progress": {"x": 1}})
+               json={"progress": {"personal": {"sessionId": ana["user_id"], "email": "ana@correo.com",
+                                               "firstName": "Ana"}}})
     deleted = client.delete("/api/account/data", headers=auth_headers(ana["access_token"]))
     assert deleted.status_code == 200
     after = client.get("/api/progress", headers=auth_headers(ana["access_token"]))
@@ -237,11 +242,13 @@ def test_put_tardio_tras_borrado_no_recrea_snapshot():
     """
     ana = register()
     client.put("/api/progress", headers=auth_headers(ana["access_token"]),
-               json={"progress": {"personal": {"firstName": "Ana"}}})
+               json={"progress": {"personal": {"sessionId": ana["user_id"], "email": "ana@correo.com",
+                                               "firstName": "Ana"}}})
     deleted = client.delete("/api/account/data", headers=auth_headers(ana["access_token"]))
     assert deleted.status_code == 200
     late = client.put("/api/progress", headers=auth_headers(ana["access_token"]),
-                      json={"progress": {"personal": {"firstName": "Ana"}}})
+                      json={"progress": {"personal": {"sessionId": ana["user_id"], "email": "ana@correo.com",
+                                                      "firstName": "Ana"}}})
     assert late.status_code == 409, late.text
     after = client.get("/api/progress", headers=auth_headers(ana["access_token"]))
     assert after.json()["progress"] is None, "la fila borrada no se recrea"
@@ -270,7 +277,8 @@ def test_put_tardio_tras_borrado_no_recrea_snapshot():
         new_token = verified.json()["access_token"]
     assert new_token != ana["access_token"]
     saved = client.put("/api/progress", headers=auth_headers(new_token),
-                       json={"progress": {"personal": {"firstName": "Ana"}}})
+                       json={"progress": {"personal": {"sessionId": ana["user_id"], "email": "ana@correo.com",
+                                                       "firstName": "Ana"}}})
     assert saved.status_code == 200, saved.text
     mine = client.get("/api/progress", headers=auth_headers(new_token))
     assert mine.json()["progress"]["personal"]["firstName"] == "Ana"
@@ -559,7 +567,8 @@ def test_put_progreso_con_session_id_ajeno_422_y_fila_intacta():
     luis_id = _account_id_of(luis["access_token"])
     ok = client.put(
         "/api/progress", headers=auth_headers(ana["access_token"]),
-        json={"progress": {"personal": {"sessionId": ana_id, "firstName": "Ana"},
+        json={"progress": {"personal": {"sessionId": ana_id, "firstName": "Ana",
+                                        "email": "ana@correo.com"},
                            "completedGames": ["g1"]}},
     )
     assert ok.status_code == 200
@@ -575,24 +584,43 @@ def test_put_progreso_con_session_id_ajeno_422_y_fila_intacta():
     assert mine.json()["progress"]["completedGames"] == ["g1"]
 
 
-def test_put_progreso_con_session_id_propio_o_ausente_ok():
+def test_put_progreso_exige_identidad_probada():
+    """EV-34: con datos, el PUT exige sessionId exacto y contacto
+    coincidente con la cuenta. Sin sessionId, sin contacto o
+    solo con informe/CV, se rechaza y la fila queda intacta."""
     ana = register("ana@correo.com")
     ana_id = _account_id_of(ana["access_token"])
     own = client.put(
         "/api/progress", headers=auth_headers(ana["access_token"]),
-        json={"progress": {"personal": {"sessionId": ana_id, "firstName": "Ana"}}},
+        json={"progress": {"personal": {"sessionId": ana_id, "firstName": "Ana",
+                                        "email": "ana@correo.com"}}},
     )
     assert own.status_code == 200
     absent = client.put(
         "/api/progress", headers=auth_headers(ana["access_token"]),
-        json={"progress": {"personal": {"firstName": "Ana"}, "completedGames": ["g1"]}},
+        json={"progress": {"personal": {"firstName": "Ana", "email": "ana@correo.com"},
+                           "completedGames": ["g1"]}},
     )
-    assert absent.status_code == 200
+    assert absent.status_code == 422, "sin sessionId no se guarda"
     empty = client.put(
         "/api/progress", headers=auth_headers(ana["access_token"]),
-        json={"progress": {"personal": {"sessionId": "", "firstName": "Ana"}}},
+        json={"progress": {"personal": {"sessionId": "", "firstName": "Ana",
+                                        "email": "ana@correo.com"}}},
     )
-    assert empty.status_code == 200
+    assert empty.status_code == 422
+    no_contact = client.put(
+        "/api/progress", headers=auth_headers(ana["access_token"]),
+        json={"progress": {"personal": {"sessionId": ana_id, "firstName": "Ana"}}},
+    )
+    assert no_contact.status_code == 422, "sessionId propio sin contacto no prueba identidad"
+    report_only = client.put(
+        "/api/progress", headers=auth_headers(ana["access_token"]),
+        json={"report": {"score": 70}},
+    )
+    assert report_only.status_code == 422, "un informe sin personal probado no se guarda"
+    mine = client.get("/api/progress", headers=auth_headers(ana["access_token"]))
+    assert mine.json()["progress"]["personal"]["firstName"] == "Ana"
+    assert mine.json()["report"] is None
 
 
 # EV-33: el servidor tampoco guarda un snapshot cuyo contacto
@@ -640,6 +668,70 @@ def test_put_snapshot_que_anade_canal_que_falta_ok():
                                         "whatsapp": "+34 600 000 002"}}},
     )
     assert resp.status_code == 200
+
+
+def test_analyze_con_preferencias_ajenas_422():
+    """EV-34: el análisis con sesión de cuenta solo acepta las
+    preferencias de esa cuenta; unas ajenas no generan ni
+    guardan informe bajo esta sesión."""
+    import json as _json
+
+    ana = register("ana@correo.com")
+    foreign = client.post(
+        "/api/analyze", headers=auth_headers(ana["access_token"]),
+        data={"game_results": "{}",
+              "preferences": _json.dumps({"email": "luis@correo.com", "whatsapp": "",
+                                          "fullName": "Luis Prueba"})},
+    )
+    assert foreign.status_code == 422, foreign.text
+    # Con las preferencias propias pasa la identidad (falla después
+    # por falta de PDF, no por identidad).
+    own = client.post(
+        "/api/analyze", headers=auth_headers(ana["access_token"]),
+        data={"game_results": "{}",
+              "preferences": _json.dumps({"email": "ana@correo.com", "whatsapp": "",
+                                          "fullName": "Ana Prueba"})},
+    )
+    assert own.status_code == 400, own.text
+
+
+def test_export_pdf_exige_sesion_e_informe_de_la_cuenta():
+    """EV-34: exportar exige sesión y que la identidad del
+    informe sea la de la cuenta."""
+    ana = register("ana@correo.com")
+    report = {"datos_personales": {"Nombre": "Ana Prueba", "Email": "ana@correo.com"},
+              "puntuacion_global": 70}
+    ok = client.post("/api/export-pdf", headers=auth_headers(ana["access_token"]),
+                     json={"report": report, "candidate_name": "Ana Prueba"})
+    assert ok.status_code == 200, ok.text
+    foreign_report = {"datos_personales": {"Nombre": "Luis Prueba", "Email": "luis@correo.com"},
+                      "puntuacion_global": 70}
+    foreign = client.post("/api/export-pdf", headers=auth_headers(ana["access_token"]),
+                          json={"report": foreign_report, "candidate_name": "Luis Prueba"})
+    assert foreign.status_code == 422, foreign.text
+    anonymous = client.post("/api/export-pdf",
+                            json={"report": report, "candidate_name": "Ana Prueba"})
+    assert anonymous.status_code in (401, 403), anonymous.text
+
+
+def test_whatsapp_verification_devuelve_el_numero_de_la_sesion():
+    """EV-34: whatsapp-verification devuelve el número de la
+    cuenta del token, nunca el de otra."""
+    register(email="", whatsapp="+34611111111")
+    resp = request_code({"whatsapp": "+34611111111"})
+    code = resp.json()["wa_link"].rsplit("%20", 1)[-1]
+    confirm = client.post(
+        "/api/auth/whatsapp-confirm",
+        headers={"X-Admin-Token": "test-admin-token"},
+        json={"whatsapp": "+34611111111", "code": code},
+    )
+    assert confirm.status_code == 200, confirm.text
+    status = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34611111111"})
+    token = status.json()["access_token"]
+    verification = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
+    assert verification.status_code == 200
+    assert verification.json()["verified"] is True
+    assert verification.json()["whatsapp"] == "+34611111111"
 
 
 def test_tokens_de_sesion_unicos_en_el_mismo_segundo():
