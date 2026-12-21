@@ -10,7 +10,8 @@ import { hydratePersonalState } from '../features/personal/personalSlice';
 import type { PersonalState } from '../features/personal/personalSlice';
 import { hydrateGameState } from '../features/games/gameSlice';
 import { hydrateProgressState } from '../features/progress/progressSlice';
-import { contactKeyFor } from './session';
+import { contactKeyFor, contactsContradict, contactsMatch } from './session';
+import type { AccountContacts } from './session';
 
 export interface ServerProgress {
   progress: {
@@ -64,6 +65,13 @@ export interface HydrateOptions {
   accountId?: string;
   /** Contacto de la cuenta según /api/auth/me, en formato contactKey. */
   accountContactKey?: string;
+  /**
+   * EV-30: canales de la cuenta según /api/auth/me. La coherencia
+   * se compara canal a canal: una cuenta con correo y WhatsApp
+   * no debe rechazar su propio snapshot enviado solo por uno de
+   * los canales (la clave única prefiere el correo).
+   */
+  accountContacts?: AccountContacts;
   /** Estado personal local previo a la hidratación. */
   localPersonal?: Pick<
     PersonalState,
@@ -105,9 +113,29 @@ export function assessSnapshotIdentity(
   personal: Record<string, unknown>,
   accountId?: string,
   accountContactKey?: string,
+  accountContacts?: AccountContacts,
 ): SnapshotIdentity {
   if (!accountId) return 'own';
   const snapSessionId = asString(personal['sessionId']);
+  // EV-30: con los canales de la cuenta conocidos, la coherencia
+  // manda canal a canal. Un snapshot cuyos canales contradicen
+  // los de la cuenta es ajeno aunque su sessionId venga sellado
+  // con el id de la cuenta (campos de otra persona sellados,
+  // EV-29); uno que coincide en algún canal sin contradecir
+  // ninguno es de esta cuenta aunque solo traiga un canal.
+  if (accountContacts && (accountContacts.email || accountContacts.whatsapp)) {
+    const snapContacts: AccountContacts = {
+      email: asString(personal['email']),
+      whatsapp: asString(personal['whatsapp']),
+    };
+    if (contactsContradict(snapContacts, accountContacts)) return 'foreign';
+    if (contactsMatch(snapContacts, accountContacts)) {
+      return snapSessionId === accountId ? 'own' : 'legacy-own';
+    }
+    if (snapSessionId === accountId) return 'own';
+    if (snapSessionId.startsWith('acc_')) return 'foreign';
+    return 'legacy-own';
+  }
   if (snapSessionId === accountId) return 'own';
   const snapContactKey = derivedContactKey(personal);
   if (snapContactKey && accountContactKey) {
@@ -130,14 +158,14 @@ export function hydrateFromServer(
 ): HydrateResult {
   if (!data.progress) return { status: 'empty' };
   const personal = { ...((data.progress.personal ?? {}) as Record<string, unknown>) };
-  const { accountId, accountContactKey, localPersonal } = options;
+  const { accountId, accountContactKey, accountContacts, localPersonal } = options;
 
   if (accountId) {
     // EV-27: el sello de identidad solo se aplica con coherencia.
     // Un snapshot ajeno no se hidrata: quien sincroniza reinicia el
     // estado local y registra el incidente, porque un snapshot del
     // servidor nunca debería pertenecer a otra cuenta.
-    if (assessSnapshotIdentity(personal, accountId, accountContactKey) === 'foreign') {
+    if (assessSnapshotIdentity(personal, accountId, accountContactKey, accountContacts) === 'foreign') {
       return { status: 'foreign' };
     }
 
@@ -159,11 +187,22 @@ export function hydrateFromServer(
     const localContactKey = localPersonal
       ? derivedContactKey(localPersonal as unknown as Record<string, unknown>)
       : '';
-    const contactCoherent = !accountContactKey || !localContactKey ||
-      localContactKey === accountContactKey;
+    // EV-30: coherencia canal a canal cuando se conocen los
+    // canales de la cuenta (una cuenta dual no rechaza su propio
+    // estado enviado por un solo canal).
+    const localContacts: AccountContacts = {
+      email: localPersonal?.email ?? '',
+      whatsapp: localPersonal?.whatsapp ?? '',
+    };
+    const hasAccountContacts = Boolean(accountContacts && (accountContacts.email || accountContacts.whatsapp));
+    const contactCoherent = hasAccountContacts
+      ? !contactsContradict(localContacts, accountContacts as AccountContacts)
+      : (!accountContactKey || !localContactKey || localContactKey === accountContactKey);
+    const contactMatches = hasAccountContacts
+      ? contactsMatch(localContacts, accountContacts as AccountContacts)
+      : Boolean(localContactKey && accountContactKey && localContactKey === accountContactKey);
     const localIsOwn = Boolean(localPersonal) && contactCoherent && (
-      localPersonal?.sessionId === accountId ||
-      Boolean(localContactKey && accountContactKey && localContactKey === accountContactKey)
+      localPersonal?.sessionId === accountId || contactMatches
     );
     if (localIsOwn && localPersonal) {
       for (const field of CONTACT_FIELDS) {

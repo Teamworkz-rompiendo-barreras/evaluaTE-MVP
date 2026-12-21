@@ -104,6 +104,12 @@ function makeHarness(): Harness {
         dispatch(resetGameState());
         dispatch(resetProgressState());
       },
+      // EV-30: adopción del estado local como de la cuenta.
+      adoptLocalIdentity: (accountId: string) => {
+        const p = state.personal;
+        const key = p.email?.trim() ? `email:${p.email.trim().toLowerCase()}` : `whatsapp:${(p.whatsapp ?? '').replace(/[\s-]/g, '')}`;
+        dispatch(startSession({ sessionId: accountId, contactKey: key }));
+      },
       logIncident: (message) => { incidents.push(message); },
     }),
   };
@@ -552,4 +558,129 @@ test('EV-29 secuencia A→logout→C con GET fallido: pendiente sin datos de A y
   assert.equal(h.state.personal.firstName, C.firstName);
   assert.equal(h.state.personal.whatsapp, C.whatsapp);
   assert.equal(h.puts.length, 0);
+});
+
+// EV-30: la recuperación de una cuenta con correo Y WhatsApp
+// entraba en bucle: la coherencia de EV-29 comparaba la clave
+// única de contacto (email:… según /me, porque contactKeyFor
+// prefiere el correo) con la del paso 1 enviado solo por
+// WhatsApp (whatsapp:…), descartaba el estado propio antes de
+// sincronizar y la sustitución EV-28 nunca ocurría: el paso 1
+// volvía vacío con el aviso de recuperación, sin error.
+
+const C_DUAL = {
+  id: C.id, firstName: C.firstName, email: 'prueba-tres@ejemplo.invalid', whatsapp: C.whatsapp,
+  contactKey: 'email:prueba-tres@ejemplo.invalid',
+  contacts: { email: 'prueba-tres@ejemplo.invalid', whatsapp: C.whatsapp },
+};
+
+function seedForeignSnapshotForCDual(h: Harness): void {
+  seedServerAccount(h, C.id, {
+    sessionId: A.id, contactKey: A.contactKey, firstName: A.firstName, lastName: 'E2E',
+    email: '', whatsapp: A.whatsapp, jobPreferences: 'Administración', completed: true,
+  });
+}
+
+test('EV-30 recuperación cuenta dual: paso 1 por WhatsApp sustituye sin bucle y reentra limpia', async () => {
+  const h = makeHarness();
+  seedForeignSnapshotForCDual(h);
+  // Login de C: snapshot ajeno detectado, recuperación, sin datos de A.
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.sync.isRecoveryFor(C.id), true);
+  assert.equal(h.state.personal.firstName, '');
+  // Paso 1 solo con WhatsApp (el correo queda vacío en el formulario).
+  submitStep1(h, C.id, C.firstName, C.whatsapp);
+  // storeToken → syncFromServer: el descarte previo ya no pierde el paso 1.
+  const dropped = h.sync.dropForeignLocalState(C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(dropped, false, 'el paso 1 propio no se descarta');
+  assert.equal(h.state.personal.firstName, C.firstName);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.state.personal.firstName, C.firstName, 'sin reinicio: el contacto se conserva');
+  assert.equal(h.server.get(C.id)?.progress?.personal?.['firstName'], C.firstName, 'el servidor ya guarda el snapshot propio');
+  assert.equal(h.sync.isRecoveryFor(C.id), false, 'recuperación completada');
+  // Paso 2 y subida normal sin bloqueo de identidad.
+  h.dispatch(savePreferences({
+    jobPreferences: 'Administración', workMode: 'remoto', availability: 'completa',
+    startDate: 'inmediata', willingToRelocate: false, hasDisabilityCert: false,
+  }));
+  assert.equal(h.state.personal.completed, true);
+  assert.equal(await h.sync.uploadIfAllowed(tokenFor(C.id), C.id), 'uploaded');
+  // Reentrada limpia: hidrata su snapshot sin aviso de recuperación.
+  logout(h);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.state.personal.firstName, C.firstName);
+  assert.equal(h.state.personal.whatsapp, C.whatsapp);
+  assert.equal(h.sync.isRecoveryFor(C.id), false);
+});
+
+test('EV-30 si el PUT de sustitución falla, el estado se conserva y el reintento completa', async () => {
+  const h = makeHarness();
+  seedForeignSnapshotForCDual(h);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  submitStep1(h, C.id, C.firstName, C.whatsapp);
+  h.failNextPuts(1);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.state.personal.firstName, C.firstName, 'sin reinicio: lo escrito se conserva');
+  assert.equal(h.sync.isRecoveryFor(C.id), true, 'la recuperación sigue pendiente (la página muestra el error)');
+  assert.equal(h.server.get(C.id)?.progress?.personal?.['firstName'], A.firstName, 'el servidor aún no se sustituyó');
+  // Reintento (debounce o reenvío del paso 1): sustituye y limpia.
+  assert.equal(await h.sync.uploadIfAllowed(tokenFor(C.id), C.id), 'uploaded');
+  assert.equal(h.server.get(C.id)?.progress?.personal?.['firstName'], C.firstName);
+  assert.equal(h.sync.isRecoveryFor(C.id), false);
+});
+
+test('EV-30 en recuperación, estado con contacto que contradice la cuenta se descarta sin PUT', async () => {
+  const h = makeHarness();
+  seedForeignSnapshotForCDual(h);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  // Estado local de A (WhatsApp de A contradice el de C).
+  registerLocal(h, A.id, A.firstName, A.whatsapp);
+  const dropped = h.sync.dropForeignLocalState(C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(dropped, true, 'el estado de otra persona se descarta');
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.puts.length, 0, 'ningún PUT con datos ajenos');
+  assert.equal(h.state.personal.firstName, '');
+  assert.equal(h.sync.isRecoveryFor(C.id), true, 'la recuperación sigue pendiente del paso 1 propio');
+});
+
+test('EV-30 adopción: paso 1 con sessionId temporal y contacto de la cuenta sustituye', async () => {
+  const h = makeHarness();
+  seedForeignSnapshotForCDual(h);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  // Paso 1 guardado con sessionId temporal (aún no adoptado).
+  h.dispatch(saveContact({ firstName: C.firstName, lastName: 'E2E', email: '', whatsapp: C.whatsapp, dataConsent: true }));
+  h.dispatch(startSession({ sessionId: 'ses-temporal', contactKey: C.contactKey }));
+  assert.equal(h.sync.dropForeignLocalState(C.id, C_DUAL.contactKey, C_DUAL.contacts), false, 'no se descarta: el contacto es de la cuenta');
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.state.personal.sessionId, C.id, 'adoptado como de la cuenta');
+  assert.equal(h.state.personal.firstName, C.firstName);
+  assert.equal(h.server.get(C.id)?.progress?.personal?.['sessionId'], C.id, 'el PUT lleva el sessionId de la cuenta');
+  assert.equal(h.sync.isRecoveryFor(C.id), false);
+});
+
+test('EV-30 secuencia B→C: B limpio y C dual recupera sin ver datos de B', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, B.id, {
+    sessionId: B.id, contactKey: B.contactKey, firstName: B.firstName, lastName: 'E2E',
+    email: '', whatsapp: B.whatsapp, jobPreferences: 'Administración', completed: true,
+  });
+  seedForeignSnapshotForCDual(h);
+  // B entra y completa sin bucle.
+  await h.sync.sync(tokenFor(B.id), B.id, B.contactKey, { email: '', whatsapp: B.whatsapp });
+  assert.equal(h.state.personal.firstName, B.firstName);
+  logout(h);
+  // C entra: recuperación sin datos de B ni de A; paso 1 y sustitución.
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.state.personal.firstName, '');
+  assert.equal(h.sync.isRecoveryFor(C.id), true);
+  submitStep1(h, C.id, C.firstName, C.whatsapp);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.state.personal.firstName, C.firstName);
+  assert.equal(h.state.personal.whatsapp, C.whatsapp);
+  assert.equal(h.sync.isRecoveryFor(C.id), false);
+  for (const put of h.puts.filter((p) => p.accountId === C.id)) {
+    assert.equal(put.personal['sessionId'], C.id);
+    assert.notEqual(put.personal['firstName'], B.firstName);
+    assert.notEqual(put.personal['firstName'], A.firstName);
+  }
 });
