@@ -9,6 +9,7 @@ import { savePreferences } from './personalSlice'
 
 import WhatsAppVerification from '../../components/WhatsAppVerification'
 import ProgressBar from '../../components/ProgressBar'
+import { useAuth } from '../../context/AuthContext'
 import logo from '../../assets/Logo_teamworkz.png'
 import { usePageTitle } from '../../hooks/usePageTitle'
 
@@ -33,6 +34,9 @@ export default function PreferencesStep() {
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
   const current = useAppSelector((state) => state.personal)
+  // EV-33: si una subida de progreso falló, se avisa aquí en vez
+  // de dejar que la persona descubra al volver que nada se guardó.
+  const { saveError } = useAuth()
 
   const submittedRef = useRef(false);
 
@@ -122,6 +126,15 @@ export default function PreferencesStep() {
           <h1 className="text-2xl font-bold dark:text-gray-100">Paso 2 de 2 – Tus preferencias</h1>
           <p className="text-gray-600 dark:text-gray-400 mb-4">Nos ayudan a adaptar tu informe a lo que buscas.</p>
         </div>
+
+        {saveError && (
+          <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
+            <p className="text-sm text-amber-900 dark:text-amber-100">
+              <strong>No hemos podido guardar tu progreso todavía.</strong>{' '}
+              Revisa tu conexión: seguiremos intentándolo y tus datos siguen en esta pantalla.
+            </p>
+          </div>
+        )}
 
         <WhatsAppVerification whatsapp={current.whatsapp || ''} />
 

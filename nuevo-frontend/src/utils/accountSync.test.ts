@@ -788,3 +788,86 @@ test('EV-32 la recuperación con snapshot ajeno con datos sigue sustituyendo (ca
   assert.equal(h.state.personal.firstName, C.firstName);
   assert.equal(h.sync.isRecoveryFor(C.id), false);
 });
+
+// EV-33 (recuperación de A en bucle silencioso, E2E 2026-12-21):
+// con el snapshot de C (doble canal) en la fila de A
+// (solo WhatsApp), el paso 1 propio volvía en blanco sin error.
+
+const A_CONTACTS = { email: '', whatsapp: A.whatsapp };
+
+test('EV-33 recuperación de A: snapshot de C doble canal en su fila se sustituye', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, A.id, {
+    sessionId: C.id, contactKey: 'email:prueba-tres@ejemplo.invalid',
+    firstName: C.firstName, lastName: 'E2E',
+    email: 'prueba-tres@ejemplo.invalid', whatsapp: C.whatsapp,
+    jobPreferences: 'Administración', completed: true,
+  });
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, A_CONTACTS);
+  assert.equal(h.sync.isRecoveryFor(A.id), true);
+  submitStep1(h, A.id, A.firstName, A.whatsapp);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, A_CONTACTS);
+  assert.equal(h.state.personal.firstName, A.firstName, 'el paso 1 propio no se pierde');
+  assert.equal(h.sync.isRecoveryFor(A.id), false, 'recuperación completada');
+  const saved = h.server.get(A.id)?.progress?.personal;
+  assert.equal(saved?.['firstName'], A.firstName, 'el servidor guarda ya el snapshot de A');
+  assert.equal(saved?.['whatsapp'], A.whatsapp);
+});
+
+test('EV-33 recuperación sin conocer los canales de la cuenta también sustituye', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, A.id, {
+    sessionId: C.id, contactKey: 'email:prueba-tres@ejemplo.invalid',
+    firstName: C.firstName, lastName: 'E2E',
+    email: 'prueba-tres@ejemplo.invalid', whatsapp: C.whatsapp,
+    jobPreferences: 'Administración', completed: true,
+  });
+  // Login sin /me resuelto: la sincronización no conoce los
+  // canales de A. Antes el paso 1 propio se juzgaba ajeno, se
+  // reiniciaba sin subir nada y el bucle era silencioso.
+  await h.sync.sync(tokenFor(A.id), A.id);
+  assert.equal(h.sync.isRecoveryFor(A.id), true);
+  submitStep1(h, A.id, A.firstName, A.whatsapp);
+  assert.equal(h.sync.dropForeignLocalState(A.id), false, 'el estado propio no se descarta');
+  await h.sync.sync(tokenFor(A.id), A.id);
+  assert.equal(h.state.personal.firstName, A.firstName, 'el paso 1 propio no se pierde');
+  assert.equal(h.sync.isRecoveryFor(A.id), false, 'recuperación completada');
+  assert.equal(h.server.get(A.id)?.progress?.personal?.['firstName'], A.firstName);
+});
+
+test('EV-33 si la sustitución falla, el estado propio se conserva y el reintento guarda', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, A.id, {
+    sessionId: C.id, contactKey: 'email:prueba-tres@ejemplo.invalid',
+    firstName: C.firstName, lastName: 'E2E',
+    email: 'prueba-tres@ejemplo.invalid', whatsapp: C.whatsapp,
+    jobPreferences: 'Administración', completed: true,
+  });
+  await h.sync.sync(tokenFor(A.id), A.id);
+  submitStep1(h, A.id, A.firstName, A.whatsapp);
+  h.failNextPuts(1);
+  await h.sync.sync(tokenFor(A.id), A.id);
+  assert.equal(h.state.personal.firstName, A.firstName, 'sin reinicio: el formulario conserva lo escrito');
+  assert.equal(h.sync.isRecoveryFor(A.id), true, 'la recuperación sigue pendiente: la página muestra el error');
+  const outcome = await h.sync.uploadIfAllowed(tokenFor(A.id), A.id);
+  assert.equal(outcome, 'uploaded', 'el reintento guarda la sustitución');
+  assert.equal(h.sync.isRecoveryFor(A.id), false);
+});
+
+test('EV-33 un estado local de otra cuenta nunca sustituye aunque falten los canales', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, A.id, {
+    sessionId: C.id, contactKey: 'email:prueba-tres@ejemplo.invalid',
+    firstName: C.firstName, lastName: 'E2E',
+    email: 'prueba-tres@ejemplo.invalid', whatsapp: C.whatsapp,
+    jobPreferences: 'Administración', completed: true,
+  });
+  await h.sync.sync(tokenFor(A.id), A.id);
+  // Estado local con la identidad de C (no el paso 1 de A).
+  registerLocal(h, C.id, C.firstName, C.whatsapp);
+  const puts = h.puts.length;
+  await h.sync.sync(tokenFor(A.id), A.id);
+  assert.equal(h.puts.length, puts, 'sin PUT con datos de otra cuenta');
+  assert.equal(h.state.personal.firstName, '', 'el estado ajeno se reinicia');
+  assert.equal(h.sync.isRecoveryFor(A.id), true);
+});

@@ -52,7 +52,7 @@ const DatosPersonalesPage: React.FC = () => {
   // la cuenta: un sessionId sellado sobre campos de otra persona
   // no convierte esos campos en propios.
   const tokenInfo = getTokenInfo(getStoredToken());
-  const { recoveryNeeded, syncPending, account } = useAuth();
+  const { recoveryNeeded, syncPending, saveError, syncNow, account } = useAuth();
   // EV-30: coherencia canal a canal. Una cuenta con correo y
   // WhatsApp no rechaza su propio estado enviado solo por un
   // canal (la clave única prefiere el correo y atrapaba la
@@ -253,7 +253,6 @@ const DatosPersonalesPage: React.FC = () => {
         dataConsent: data.dataConsent,
       }));
       dispatch(startSession({ sessionId: newUserId, contactKey }));
-      let immediateSaveFailed = false;
       if (result?.access_token) {
         // EV-25: el snapshot con el contacto recién guardado sube
         // antes de guardar el token. storeToken dispara la
@@ -275,26 +274,47 @@ const DatosPersonalesPage: React.FC = () => {
             body: JSON.stringify(buildSnapshot(store.getState())),
           });
           if (!putResp.ok) {
-            immediateSaveFailed = true;
             // eslint-disable-next-line no-console
-            console.error('[EvaluaTE] La subida inmediata del paso 1 no se guardó; la sincronización de recuperación lo reintentará.');
+            console.error('[EvaluaTE] La subida inmediata del paso 1 no se guardó; la sincronización verificada lo reintentará.');
           }
         } catch {
-          immediateSaveFailed = true;
+          // Sin conexión en la subida inmediata: la verificación
+          // posterior decide si se guardó o se muestra el error.
         }
         storeToken(result.access_token, result.user_id ?? '');
-        // EV-30: si la subida inmediata no se guardó, la persona
-        // lo ve y conserva lo escrito en el formulario, con
-        // reintento al volver a enviar. Antes el fallo solo
-        // quedaba en consola y, combinado con la sincronización,
-        // el paso 1 volvía vacío sin explicación (bucle
-        // silencioso). La sincronización de recuperación también
-        // reintentará la sustitución con el estado propio.
-        if (immediateSaveFailed) {
+        // EV-33: antes de avanzar se verifica que el servidor ya
+        // guarda el estado propio (la subida inmediata o la
+        // sustitución de la sincronización de recuperación). En
+        // la E2E 2026-12-21, A completaba el paso 1 y volvía al
+        // paso 1 en blanco sin error: la sincronización posterior
+        // al token reiniciaba su estado y el paso 2 rebotaba en
+        // silencio. Ahora, si la sustitución no se guardó, la
+        // persona lo ve aquí, conserva lo escrito y reintenta
+        // enviando de nuevo; si se guardó (aunque la subida
+        // inmediata hubiera fallado), se avanza sin error falso.
+        const verified = await syncNow();
+        // La verificación también exige que el estado guardado
+        // siga siendo el que la persona acaba de enviar: si la
+        // sincronización hidrató un snapshot propio anterior
+        // (subida inmediata fallida), avanzar perdería lo escrito
+        // en silencio. Los canales enviados deben coincidir; un
+        // canal extra de la cuenta (doble canal) no invalida.
+        const local = store.getState().personal;
+        const digits = (value: string) => value.replace(/\D/g, '').replace(/^00/, '');
+        const localMatchesSubmitted =
+          local.sessionId === newUserId &&
+          local.firstName === data.firstName.trim() &&
+          local.lastName === data.lastName.trim() &&
+          (!email || (local.email ?? '') === email) &&
+          (!whatsapp || digits(local.whatsapp ?? '') === digits(whatsapp));
+        if (!verified || !localMatchesSubmitted) {
           setServerError('No hemos podido guardar tus datos. Inténtalo de nuevo: tus datos siguen en el formulario.');
           focusSummary();
           return;
         }
+        // Si la subida inmediata falló pero la sincronización
+        // verificada sustituyó el snapshot, el fallo quedó
+        // resuelto y no debe mostrarse como error.
       }
       markSessionActive();
       navigate('/register/preferences');
@@ -362,6 +382,15 @@ const DatosPersonalesPage: React.FC = () => {
                 Continuar al paso 2
               </button>
             )}
+          </div>
+        )}
+
+        {saveError && !serverError && (
+          <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
+            <p className="text-sm text-amber-900 dark:text-amber-100">
+              <strong>No hemos podido guardar tu progreso todavía.</strong>{' '}
+              Revisa tu conexión: seguiremos intentándolo y tus datos siguen en esta pantalla.
+            </p>
           </div>
         )}
 
