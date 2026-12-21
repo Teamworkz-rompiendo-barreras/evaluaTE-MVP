@@ -456,6 +456,11 @@ async def put_progress(request: Request, account_id: str = Depends(_require_acco
     # pertenece a otra cuenta nunca se guarda en esta, aunque el
     # frontend falle. Sin sessionId se acepta: la barrera de
     # hidratación del frontend cubre ese caso.
+    # EV-33: el sessionId propio tampoco basta si el contacto del
+    # snapshot contradice el de la cuenta (snapshot ajeno sellado
+    # con el id de esta cuenta, la cementación EV-25 que dejó
+    # datos de C en la fila de A). Un canal que la cuenta aún no
+    # tiene no contradice: el registro puede añadirlo.
     progress = updates.get("progress")
     if isinstance(progress, dict):
         personal = progress.get("personal")
@@ -466,6 +471,29 @@ async def put_progress(request: Request, account_id: str = Depends(_require_acco
                     status_code=422,
                     detail={"errors": {"progress": "Los datos no pertenecen a esta cuenta."}},
                 )
+            snap_email = acc.normalize_email(str(personal.get("email") or ""))
+            snap_phone_raw = str(personal.get("whatsapp") or "")
+            if not snap_email and not snap_phone_raw.strip():
+                contact_key = str(personal.get("contactKey") or "")
+                if contact_key.startswith("email:"):
+                    snap_email = acc.normalize_email(contact_key[len("email:"):])
+                elif contact_key.startswith("whatsapp:"):
+                    snap_phone_raw = contact_key[len("whatsapp:"):]
+            def _digits(value: str) -> str:
+                digits = "".join(ch for ch in (value or "") if ch.isdigit())
+                return digits[2:] if digits.startswith("00") else digits
+            snap_phone = _digits(snap_phone_raw)
+            if snap_email or snap_phone:
+                account = acc.find_account_by_id(engine, account_id) or {}
+                account_email = acc.normalize_email(str(account.get("email") or ""))
+                account_phone = _digits(str(account.get("phone") or ""))
+                if (snap_email and account_email and snap_email != account_email) or (
+                    snap_phone and account_phone and snap_phone != account_phone
+                ):
+                    raise HTTPException(
+                        status_code=422,
+                        detail={"errors": {"progress": "Los datos no pertenecen a esta cuenta."}},
+                    )
     acc.save_progress(
         engine, account_id,
         progress=updates.get("progress"), cv=updates.get("cv"), report=updates.get("report"),

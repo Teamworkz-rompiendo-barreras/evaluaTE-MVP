@@ -595,6 +595,64 @@ def test_put_progreso_con_session_id_propio_o_ausente_ok():
     assert empty.status_code == 200
 
 
+# EV-33: el servidor tampoco guarda un snapshot cuyo contacto
+# contradice el de la cuenta, aunque su sessionId venga sellado
+# con el id propio (la cementación que dejó datos de C en la
+# fila de A). Y cada token de sesión es único.
+
+
+def test_put_snapshot_sellado_con_contacto_ajeno_422_y_fila_intacta():
+    ana = register("ana@correo.com", "+34600000002")
+    ana_id = _account_id_of(ana["access_token"])
+    ok = client.put(
+        "/api/progress", headers=auth_headers(ana["access_token"]),
+        json={"progress": {"personal": {"sessionId": ana_id, "firstName": "Ana",
+                                        "whatsapp": "+34600000002"}}},
+    )
+    assert ok.status_code == 200
+    # Datos de otra persona sellados con el sessionId de Ana.
+    sealed = client.put(
+        "/api/progress", headers=auth_headers(ana["access_token"]),
+        json={"progress": {"personal": {"sessionId": ana_id, "firstName": "Luis",
+                                        "whatsapp": "+34600000004"}}},
+    )
+    assert sealed.status_code == 422
+    # Sin sessionId pero con contacto ajeno: también se rechaza.
+    absent = client.put(
+        "/api/progress", headers=auth_headers(ana["access_token"]),
+        json={"progress": {"personal": {"firstName": "Luis",
+                                        "contactKey": "whatsapp:+34600000004"}}},
+    )
+    assert absent.status_code == 422
+    mine = client.get("/api/progress", headers=auth_headers(ana["access_token"]))
+    assert mine.json()["progress"]["personal"]["firstName"] == "Ana"
+
+
+def test_put_snapshot_que_anade_canal_que_falta_ok():
+    # Cuenta solo con WhatsApp: un snapshot con correo (canal que
+    # la cuenta aún no tiene) no contradice y se guarda.
+    ana = register("", "+34600000002")
+    ana_id = _account_id_of(ana["access_token"])
+    resp = client.put(
+        "/api/progress", headers=auth_headers(ana["access_token"]),
+        json={"progress": {"personal": {"sessionId": ana_id, "firstName": "Ana",
+                                        "email": "ana@correo.com",
+                                        "whatsapp": "+34 600 000 002"}}},
+    )
+    assert resp.status_code == 200
+
+
+def test_tokens_de_sesion_unicos_en_el_mismo_segundo():
+    ana = register("ana@correo.com")
+    again = client.post(
+        "/api/register/contact", headers=auth_headers(ana["access_token"]),
+        json={"firstName": "Ana", "lastName": "Prueba", "email": "ana@correo.com",
+              "whatsapp": "", "dataConsent": True},
+    )
+    assert again.status_code == 200
+    assert again.json()["access_token"] != ana["access_token"]
+
+
 def _seed_login_codes(engine, contact_key, minutes_ago_list):
     now = acc._now()
     with engine.begin() as conn:

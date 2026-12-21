@@ -39,8 +39,19 @@ def create_access_token(data: dict, expires_delta: timedelta = None) -> str:
 
     # RESOLUCIÓN CRÍTICA: Uso de timezone.utc para evitar discrepancias de reloj en servidores Linux
     expire = datetime.now(timezone.utc) + (expires_delta or timedelta(hours=2))
-    
-    to_encode.update({"exp": expire})
+
+    # EV-33: cada token es único (iat + jti). Sin esto, dos
+    # tokens de la misma cuenta emitidos en el mismo segundo
+    # eran idénticos, y la tumba de borrado (EV-32) o la
+    # invalidación en el frontend podían bloquear un acceso
+    # nuevo legítimo que coincidiera en el segundo.
+    import uuid as _uuid
+
+    to_encode.update({
+        "exp": expire,
+        "iat": datetime.now(timezone.utc),
+        "jti": _uuid.uuid4().hex,
+    })
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
