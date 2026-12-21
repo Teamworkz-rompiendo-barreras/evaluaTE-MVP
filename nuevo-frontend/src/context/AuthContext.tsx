@@ -44,6 +44,12 @@ interface AuthState {
   syncPending: boolean;
   signIn: (token: string, account: Account) => Promise<void>;
   signOut: () => Promise<void>;
+  /**
+   * EV-32: invalida la sincronización del token indicado tras
+   * borrar los datos de su cuenta: ningún PUT tardío recrea el
+   * snapshot borrado y la cuenta renace limpia al volver.
+   */
+  invalidateSyncToken: (token: string) => void;
   // Compatibilidad con código anterior.
   session: { user: { email: string } } | null;
 }
@@ -266,6 +272,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const onStorage = (e: StorageEvent) => {
       if (e.key !== TOKEN_KEY) return;
       if (!e.newValue) {
+        // EV-32: el token retirado (cierre o borrado en otra
+        // pestaña) no vuelve a sincronizar desde esta pestaña.
+        if (e.oldValue) accountSync.invalidateToken(e.oldValue);
         accountSync.reset();
         dispatch(resetPersonalState());
         dispatch(resetGameState());
@@ -358,6 +367,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     window.location.assign('/acceso');
   }, [accountSync, dispatch]);
 
+  const invalidateSyncToken = useCallback((tok: string) => {
+    accountSync.invalidateToken(tok);
+    accountSync.reset();
+    setRecoveryNeeded(false);
+    setSyncPending(false);
+  }, [accountSync]);
+
   const value: AuthState = {
     account,
     token,
@@ -368,6 +384,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     syncPending,
     signIn,
     signOut,
+    invalidateSyncToken,
     session: account ? { user: { email: account.email ?? account.whatsapp ?? '' } } : null,
   };
 

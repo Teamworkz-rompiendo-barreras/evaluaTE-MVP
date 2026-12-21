@@ -38,7 +38,9 @@ function tokenFor(accountId: string): string {
 }
 
 function accountIdOf(token: string): string {
-  return token.replace('tok-', '');
+  // EV-32: un token nuevo de la misma cuenta («tok-acc_b#2») sigue
+  // resolviendo a su cuenta; el sufijo distingue el token borrado.
+  return token.replace('tok-', '').split('#')[0] ?? '';
 }
 
 function emptyServer(): ServerProgress {
@@ -683,4 +685,106 @@ test('EV-30 secuencia B→C: B limpio y C dual recupera sin ver datos de B', asy
     assert.notEqual(put.personal['firstName'], B.firstName);
     assert.notEqual(put.personal['firstName'], A.firstName);
   }
+});
+
+// EV-32: tras borrar sus datos, B reentró en falsa recuperación y
+// su paso 1 entró en bucle. El borrado no invalidaba la
+// sincronización (un PUT tardío podía recrear el snapshot) y un
+// snapshot sin identidad —o legacy con el contacto solo en
+// contactKey— se clasificaba ajeno.
+
+const B_CONTACTS = { email: '', whatsapp: B.whatsapp };
+
+function deleteOwnData(h: Harness): void {
+  // Réplica del borrado EV-32: DELETE en el servidor, token
+  // invalidado y limpieza local completa.
+  h.server.delete(B.id);
+  h.sync.invalidateToken(tokenFor(B.id));
+  h.dispatch(resetPersonalState());
+  h.dispatch(resetGameState());
+  h.dispatch(resetProgressState());
+  h.sync.reset();
+}
+
+test('EV-32 borrado → reentrada limpia sin recuperación y paso 1 sin bucle', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, B.id, {
+    sessionId: B.id, contactKey: B.contactKey, firstName: B.firstName, lastName: 'E2E',
+    email: '', whatsapp: B.whatsapp, jobPreferences: 'Administración', completed: true,
+  }, ['toma-decisiones']);
+  await h.sync.sync(tokenFor(B.id), B.id, B.contactKey, B_CONTACTS);
+  assert.equal(h.state.personal.firstName, B.firstName);
+  deleteOwnData(h);
+  // Reentrada con token nuevo: sin snapshot, sin aviso de recuperación.
+  const newToken = `${tokenFor(B.id)}#2`;
+  await h.sync.sync(newToken, B.id, B.contactKey, B_CONTACTS);
+  assert.equal(h.sync.isRecoveryFor(B.id), false, 'renace limpia, sin falsa recuperación');
+  assert.equal(h.state.personal.firstName, '');
+  assert.deepEqual(h.state.progress.completedGames, [], 'panel vacío');
+  // Paso 1: se guarda y la sincronización no lo descarta.
+  submitStep1(h, B.id, B.firstName, B.whatsapp);
+  assert.equal(h.sync.dropForeignLocalState(B.id, B.contactKey, B_CONTACTS), false);
+  await h.sync.sync(newToken, B.id, B.contactKey, B_CONTACTS);
+  assert.equal(h.state.personal.firstName, B.firstName, 'el paso 1 no se vacía');
+  assert.equal(h.server.get(B.id)?.progress?.personal?.['firstName'], B.firstName);
+  assert.equal(h.sync.isRecoveryFor(B.id), false);
+});
+
+test('EV-32 un PUT tardío con el token borrado no recrea el snapshot', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, B.id, {
+    sessionId: B.id, contactKey: B.contactKey, firstName: B.firstName, lastName: 'E2E',
+    email: '', whatsapp: B.whatsapp, jobPreferences: 'Administración', completed: true,
+  });
+  await h.sync.sync(tokenFor(B.id), B.id, B.contactKey, B_CONTACTS);
+  deleteOwnData(h);
+  // Debounce ya programado con el token borrado: bloqueado.
+  const outcome = await h.sync.uploadIfAllowed(tokenFor(B.id), B.id);
+  assert.equal(outcome, 'blocked-deleted');
+  assert.equal(h.server.has(B.id), false, 'la fila borrada no se recrea');
+  // Y una sincronización con ese token tampoco resucita nada.
+  const fetches = h.fetchCalls;
+  await h.sync.sync(tokenFor(B.id), B.id, B.contactKey, B_CONTACTS);
+  assert.equal(h.fetchCalls, fetches, 'sin GET con el token borrado');
+  assert.equal(h.state.personal.firstName, '');
+});
+
+test('EV-32 snapshot fantasma sin identidad es inicio limpio, no recuperación', async () => {
+  const h = makeHarness();
+  // Estado reiniciado recreado por un PUT tardío: sin persona ni
+  // contacto (ni siquiera contactKey), con un juego fantasma.
+  seedServerAccount(h, B.id, {
+    sessionId: B.id, firstName: '', lastName: '',
+    email: '', whatsapp: '', completed: false,
+  }, ['toma-decisiones']);
+  await h.sync.sync(tokenFor(B.id), B.id, B.contactKey, B_CONTACTS);
+  assert.equal(h.sync.isRecoveryFor(B.id), false, 'sin identidad no hay recuperación');
+  assert.deepEqual(h.state.progress.completedGames, [], 'el juego fantasma no se hidrata');
+  submitStep1(h, B.id, B.firstName, B.whatsapp);
+  await h.sync.sync(tokenFor(B.id), B.id, B.contactKey, B_CONTACTS);
+  assert.equal(h.state.personal.firstName, B.firstName);
+  assert.equal(h.sync.isRecoveryFor(B.id), false);
+});
+
+test('EV-32 snapshot legacy con contacto solo en contactKey no es ajeno', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, B.id, {
+    sessionId: A.id, contactKey: B.contactKey, firstName: 'Prueba Dos', lastName: 'E2E',
+    email: '', whatsapp: '', jobPreferences: 'Administración', completed: true,
+  });
+  await h.sync.sync(tokenFor(B.id), B.id, B.contactKey, B_CONTACTS);
+  assert.equal(h.sync.isRecoveryFor(B.id), false, 'contactKey propio = legacy propio');
+  assert.equal(h.state.personal.firstName, B.firstName);
+  assert.equal(h.state.personal.sessionId, B.id, 'identidad normalizada a la cuenta');
+});
+
+test('EV-32 la recuperación con snapshot ajeno con datos sigue sustituyendo (caso C)', async () => {
+  const h = makeHarness();
+  seedForeignSnapshotForCDual(h);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.sync.isRecoveryFor(C.id), true, 'snapshot con datos de otra persona: recuperación');
+  submitStep1(h, C.id, C.firstName, C.whatsapp);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.state.personal.firstName, C.firstName);
+  assert.equal(h.sync.isRecoveryFor(C.id), false);
 });

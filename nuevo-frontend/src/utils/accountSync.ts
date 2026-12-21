@@ -63,6 +63,16 @@
  * un canal sin contradecir ninguno), adopción del estado con
  * el contacto de la cuenta en recuperación, y descarte solo
  * del estado realmente ajeno.
+ *
+ * EV-32 (renacer tras el borrado, E2E 2026-12-21): tras borrar
+ * sus datos, B reentró en falsa recuperación y su paso 1 entró
+ * en bucle. El borrado no invalidaba la sincronización: una
+ * subida tardía podía recrear el snapshot borrado, y un
+ * snapshot sin identidad (o legacy con el contacto solo en
+ * contactKey) se clasificaba ajeno. Correcciones: el token
+ * borrado queda invalidado (invalidateToken), un snapshot sin
+ * identidad es inicio limpio (handleCleanStart) y el servidor
+ * rechaza PUT con el token del borrado.
  */
 import type { AppDispatch, RootState } from '../app/store';
 import { buildSnapshot, hasMeaningfulLocalData, hydrateFromServer } from './progressSync';
@@ -97,6 +107,7 @@ export type UploadOutcome =
   | 'unchanged'
   | 'blocked-barrier'
   | 'blocked-identity'
+  | 'blocked-deleted'
   | 'failed';
 
 export interface AccountSync {
@@ -119,6 +130,15 @@ export interface AccountSync {
   dropForeignLocalState: (accountId: string, accountContactKey?: string, accountContacts?: AccountContacts) => boolean;
   /** EV-28: el servidor guarda un snapshot ajeno y la cuenta debe recuperarse completando su registro. */
   isRecoveryFor: (accountId: string) => boolean;
+  /**
+   * EV-32: invalida un token tras borrar los datos de su cuenta.
+   * Ninguna sincronización ni subida con ese token vuelve a tocar
+   * el servidor: un PUT tardío (debounce o pestaña que aún no
+   * procesó el cierre) recreaba el snapshot borrado y la cuenta
+   * renacía en falsa recuperación. Un acceso nuevo emite otro
+   * token y no queda afectado.
+   */
+  invalidateToken: (token: string) => void;
   reset: () => void;
 }
 
@@ -140,6 +160,11 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
   // purge del logout y lo reescribió en persist:root, resucitando
   // los datos de la cuenta cerrada bajo la sesión siguiente.
   let generation = 0;
+  // EV-32: tokens invalidados por un borrado de datos. No se
+  // limpian en reset(): el token borrado ya no está en el
+  // almacenamiento, pero una subida con debounce ya programada
+  // conserva su referencia y debe seguir bloqueada.
+  const invalidatedTokens = new Set<string>();
   const inFlight = new Map<string, Promise<void>>();
   const knownContactKeys = new Map<string, string>();
   // EV-30: canales conocidos de cada cuenta (correo y WhatsApp
@@ -242,6 +267,38 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     }
   }
 
+  /**
+   * EV-32: sin snapshot útil en el servidor (fila ausente tras un
+   * borrado, o snapshot sin identidad) la cuenta empieza limpia:
+   * el estado local propio sube como primera sincronización y el
+   * ajeno se reinicia, sin aviso de recuperación.
+   */
+  async function handleCleanStart(
+    token: string,
+    accountId: string,
+    contactKey: string | undefined,
+    contacts: AccountContacts | undefined,
+    gen: number,
+  ): Promise<void> {
+    recoveryFor = null;
+    if (!hasMeaningfulLocalData(deps.getState())) {
+      lastSynced = serializeCurrent();
+      return;
+    }
+    if (localStateIsOwn(accountId, contactKey, contacts) || localStateAdoptable(accountId, contactKey, contacts)) {
+      adoptIfNeeded(accountId);
+      const snapshot = buildSnapshot(deps.getState());
+      const ok = await deps.putProgress(token, snapshot);
+      if (gen !== generation) return;
+      if (ok) lastSynced = JSON.stringify(snapshot);
+    } else {
+      // EV-27: datos con sessionId ausente o de otra identidad
+      // nunca suben a esta cuenta; se reinician.
+      deps.resetLocalEvaluation();
+      lastSynced = serializeCurrent();
+    }
+  }
+
   async function doSync(token: string, accountId: string, accountContactKey?: string, accountContacts?: AccountContacts): Promise<void> {
     const gen = generation;
     rememberContacts(accountId, accountContactKey, accountContacts);
@@ -264,7 +321,13 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
         accountContacts: contacts,
         localPersonal: deps.getState().personal,
       });
-      if (result.status === 'foreign') {
+      if (result.status === 'empty') {
+        // EV-32: snapshot sin identidad (p. ej. el estado
+        // reiniciado que un PUT tardío recreó tras un borrado):
+        // inicio limpio, nunca recuperación.
+        await handleCleanStart(token, accountId, contactKey, contacts, gen);
+        if (gen !== generation) return;
+      } else if (result.status === 'foreign') {
         // EV-28: recuperación sin bucle. Si la persona ya guardó
         // su paso 1 con esta sesión, su estado propio sustituye
         // al snapshot ajeno en el servidor; reiniciarlo la
@@ -308,32 +371,18 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
         recoveryFor = null;
         lastSynced = serializeCurrent();
       }
-    } else if (hasMeaningfulLocalData(deps.getState())) {
-      // Sin snapshot en el servidor no hay nada ajeno que recuperar.
-      recoveryFor = null;
-      if (localStateIsOwn(accountId, contactKey, contacts) || localStateAdoptable(accountId, contactKey, contacts)) {
-        // Primera sincronización tras registrarse: sube lo local,
-        // solo porque la sesión local es exactamente esta cuenta
-        // y su contacto no contradice el de la cuenta (EV-29).
-        adoptIfNeeded(accountId);
-        const snapshot = buildSnapshot(deps.getState());
-        const ok = await deps.putProgress(token, snapshot);
-        if (gen !== generation) return;
-        if (ok) lastSynced = JSON.stringify(snapshot);
-      } else {
-        // EV-27: datos con sessionId ausente o de otra identidad
-        // nunca suben a esta cuenta; se reinician.
-        deps.resetLocalEvaluation();
-        lastSynced = serializeCurrent();
-      }
     } else {
-      recoveryFor = null;
-      lastSynced = serializeCurrent();
+      // Sin snapshot en el servidor no hay nada ajeno que recuperar.
+      await handleCleanStart(token, accountId, contactKey, contacts, gen);
+      if (gen !== generation) return;
     }
     hydratedFor = accountId;
   }
 
   function sync(token: string, accountId: string, accountContactKey?: string, accountContacts?: AccountContacts): Promise<void> {
+    // EV-32: un token invalidado por un borrado no vuelve a
+    // sincronizar (su GET resucitaría en memoria lo borrado).
+    if (invalidatedTokens.has(token)) return Promise.resolve();
     const existing = inFlight.get(token);
     if (existing) return existing;
     const promise = doSync(token, accountId, accountContactKey, accountContacts)
@@ -344,6 +393,9 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
   }
 
   async function uploadIfAllowed(token: string, accountId: string): Promise<UploadOutcome> {
+    // EV-32: tras borrar los datos, ninguna subida con el token
+    // borrado recrea el snapshot en el servidor.
+    if (invalidatedTokens.has(token)) return 'blocked-deleted';
     if (hydratedFor !== accountId) {
       // Barrera: antes de subir nada, completar la sincronización.
       void sync(token, accountId, knownContactKeys.get(accountId));
@@ -413,6 +465,13 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
       return true;
     },
     isRecoveryFor: (accountId: string) => recoveryFor === accountId,
+    invalidateToken: (token: string) => {
+      if (token) invalidatedTokens.add(token);
+      // Las sincronizaciones en vuelo de ese token se descartan
+      // al resolver (generación), igual que en el cierre de sesión.
+      generation += 1;
+      inFlight.delete(token);
+    },
     reset: () => {
       generation += 1;
       hydratedFor = null;
