@@ -330,19 +330,35 @@ def _create_code(engine, account_id: str, contact_key: str,
             if last_dt and (now - last_dt).total_seconds() < RESEND_WAIT_SECONDS:
                 raise RateLimitError(RESEND_WAIT_SECONDS - int((now - last_dt).total_seconds()))
         hour_ago = _iso(now - timedelta(hours=1))
+
+        def _retry_after(column: str, value: str) -> int:
+            # EV-27: la ventana es deslizante; el límite se levanta
+            # cuando el código más antiguo de la ventana sale de
+            # ella. retry_after es ese tiempo real, no 3600 fijos.
+            oldest = conn.execute(
+                text(f"SELECT MIN(created_at) AS oldest FROM login_codes "
+                     f"WHERE {column} = :v AND created_at >= :since"),
+                {"v": value, "since": hour_ago},
+            ).fetchone()
+            oldest_dt = _parse_iso(dict(oldest._mapping).get("oldest")) if oldest else None
+            if not oldest_dt:
+                return 3600
+            remaining = int((oldest_dt + timedelta(hours=1) - now).total_seconds())
+            return max(1, remaining)
+
         count_contact = conn.execute(
             text("SELECT COUNT(*) AS c FROM login_codes WHERE contact_key = :ck AND created_at >= :since"),
             {"ck": contact_key, "since": hour_ago},
         ).fetchone()
         if count_contact and dict(count_contact._mapping)["c"] >= MAX_CODES_PER_HOUR:
-            raise RateLimitError(3600)
+            raise RateLimitError(_retry_after("contact_key", contact_key))
         if ip:
             count_ip = conn.execute(
                 text("SELECT COUNT(*) AS c FROM login_codes WHERE ip = :ip AND created_at >= :since"),
                 {"ip": ip, "since": hour_ago},
             ).fetchone()
             if count_ip and dict(count_ip._mapping)["c"] >= MAX_CODES_PER_IP_HOUR:
-                raise RateLimitError(3600)
+                raise RateLimitError(_retry_after("ip", ip))
     code = normalize_code(code)
     with engine.begin() as conn:
         conn.execute(

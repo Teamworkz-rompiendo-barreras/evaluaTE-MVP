@@ -9,9 +9,11 @@ import { resetGameState } from '../features/games/gameSlice';
 import { resetProgressState } from '../features/progress/progressSlice';
 import {
   AUTH_CHANGED_EVENT, TOKEN_KEY, clearDeviceEvaluationData, clearToken,
-  clearWhatsAppVerification, getStoredToken, getTokenInfo, storeToken,
+  clearWhatsAppVerification, contactKeyFor, getStoredToken, getTokenInfo, storeToken,
 } from '../utils/session';
-import { buildSnapshot, hasMeaningfulLocalData, hydrateFromServer } from '../utils/progressSync';
+import { createAccountSync } from '../utils/accountSync';
+import type { AccountSync } from '../utils/accountSync';
+import type { ServerProgress } from '../utils/progressSync';
 
 export interface Account {
   id: string;
@@ -43,6 +45,44 @@ async function apiFetch(path: string, token: string, init: RequestInit = {}): Pr
   });
 }
 
+/** contactKey de la cuenta según /api/auth/me; undefined sin contacto. */
+function accountContactKeyOf(acc: Account | null | undefined): string | undefined {
+  if (!acc) return undefined;
+  const email = acc.email ?? '';
+  const whatsapp = acc.whatsapp ?? '';
+  if (!email.trim() && !whatsapp.trim()) return undefined;
+  return contactKeyFor(email, whatsapp);
+}
+
+/**
+ * EV-27: ¿queda datos de la evaluación en persist:root? Tras el
+ * logout se comprueba antes de navegar: redux-persist puede
+ * reescribir la clave entre el borrado y el purge si un dispatch
+ * llega tarde, y otra pestaña podría rehidratarlos.
+ */
+function persistedEvaluationDataRemains(): boolean {
+  try {
+    const raw = localStorage.getItem('persist:root');
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const parseSlice = (value: unknown): Record<string, unknown> => {
+      if (typeof value !== 'string') return {};
+      try { return JSON.parse(value) as Record<string, unknown>; } catch { return {}; }
+    };
+    const personal = parseSlice(parsed['personal']);
+    const progress = parseSlice(parsed['progress']);
+    const completed = progress['completedGames'];
+    return Boolean(
+      personal['firstName'] ||
+      personal['sessionId'] ||
+      personal['report'] ||
+      (Array.isArray(completed) && completed.length > 0),
+    );
+  } catch {
+    return true;
+  }
+}
+
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const dispatch = useDispatch<AppDispatch>();
   const store = useStore<RootState>();
@@ -51,53 +91,62 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [legacy, setLegacy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [expired, setExpired] = useState(false);
-  const lastSyncedRef = useRef<string>('');
 
-  const syncFromServer = useCallback(async (tok: string) => {
-    try {
-      const resp = await apiFetch('/api/progress', tok);
-      if (!resp.ok) return;
-      const data = await resp.json();
-      if (data.progress) {
-        // El servidor manda si tiene datos de la cuenta. EV-25: la
-        // hidratación normaliza la identidad al titular del token y
-        // no pisa el contacto recién guardado de la misma cuenta.
-        hydrateFromServer(dispatch, data, {
-          accountId: getTokenInfo(tok)?.sub,
-          localPersonal: store.getState().personal,
-        });
-        lastSyncedRef.current = JSON.stringify(buildSnapshot(store.getState()));
-      } else if (hasMeaningfulLocalData(store.getState())) {
-        // EV-23: nunca subir el estado local de otra identidad a una
-        // cuenta nueva. Si la sesión local es de otra cuenta, se
-        // reinicia en vez de contaminar esta.
-        const accountId = getTokenInfo(tok)?.sub;
-        const localSessionId = store.getState().personal.sessionId;
-        if (localSessionId && accountId && localSessionId !== accountId) {
-          dispatch(resetPersonalState());
-          dispatch(resetGameState());
-          dispatch(resetProgressState());
-          clearWhatsAppVerification();
-          lastSyncedRef.current = JSON.stringify(buildSnapshot(store.getState()));
-          return;
+  // EV-27: la sincronización vive en un coordinador con barrera de
+  // hidratación, una sola sync por token y guardas estrictas de
+  // identidad (ver utils/accountSync).
+  const accountSyncRef = useRef<AccountSync | null>(null);
+  if (!accountSyncRef.current) {
+    accountSyncRef.current = createAccountSync({
+      fetchProgress: async (tok) => {
+        try {
+          const resp = await apiFetch('/api/progress', tok);
+          if (!resp.ok) return null;
+          return (await resp.json()) as ServerProgress;
+        } catch {
+          return null;
         }
-        // Primera sincronización tras registrarse: sube lo local.
-        const snapshot = buildSnapshot(store.getState());
-        await apiFetch('/api/progress', tok, { method: 'PUT', body: JSON.stringify(snapshot) });
-        lastSyncedRef.current = JSON.stringify(snapshot);
-      }
-    } catch { /* sin conexión: se sigue en local */ }
-  }, [dispatch, store]);
+      },
+      putProgress: async (tok, snapshot) => {
+        try {
+          const resp = await apiFetch('/api/progress', tok, {
+            method: 'PUT', body: JSON.stringify(snapshot),
+          });
+          if (resp.status === 401) setExpired(true);
+          return resp.ok;
+        } catch {
+          return false;
+        }
+      },
+      dispatch,
+      getState: () => store.getState(),
+      resetLocalEvaluation: () => {
+        dispatch(resetPersonalState());
+        dispatch(resetGameState());
+        dispatch(resetProgressState());
+        clearWhatsAppVerification();
+      },
+    });
+  }
+  const accountSync = accountSyncRef.current;
+
+  const syncFromServer = useCallback(async (tok: string, acc?: Account | null) => {
+    const accountId = getTokenInfo(tok)?.sub || acc?.id;
+    if (!accountId) return;
+    await accountSync.sync(tok, accountId, accountContactKeyOf(acc));
+  }, [accountSync]);
 
   const load = useCallback(async () => {
     const tok = getStoredToken();
     const info = getTokenInfo(tok);
     if (!tok || !info) {
+      accountSync.reset();
       setToken(null); setAccount(null); setLegacy(false); setLoading(false);
       return;
     }
     if (info.expired) {
       clearToken();
+      accountSync.reset();
       setToken(null); setAccount(null); setLegacy(false);
       setExpired(true); setLoading(false);
       return;
@@ -114,17 +163,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const resp = await apiFetch('/api/auth/me', tok);
       if (resp.status === 401) {
         clearToken();
+        accountSync.reset();
         setToken(null); setAccount(null); setExpired(true); setLoading(false);
         return;
       }
       if (resp.ok) {
         const data = await resp.json();
         setAccount(data.account as Account);
-        await syncFromServer(tok);
+        await syncFromServer(tok, data.account as Account);
       }
     } catch { /* sin conexión: se mantiene el token y se reintenta al navegar */ }
     setLoading(false);
-  }, [syncFromServer]);
+  }, [accountSync, syncFromServer]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -141,6 +191,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const onStorage = (e: StorageEvent) => {
       if (e.key !== TOKEN_KEY) return;
       if (!e.newValue) {
+        accountSync.reset();
         dispatch(resetPersonalState());
         dispatch(resetGameState());
         dispatch(resetProgressState());
@@ -148,44 +199,41 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setAccount(null);
         setToken(null);
         setLegacy(false);
-        lastSyncedRef.current = '';
-        try { void persistor.purge(); } catch { /* ignore */ }
-        if (window.location.pathname !== '/acceso') {
-          window.location.assign('/acceso');
-        }
+        void (async () => {
+          try {
+            await persistor.flush();
+            await persistor.purge();
+          } catch { /* ignore */ }
+          clearDeviceEvaluationData();
+          if (persistedEvaluationDataRemains()) {
+            try { localStorage.removeItem('persist:root'); } catch { /* ignore */ }
+          }
+          if (window.location.pathname !== '/acceso') {
+            window.location.assign('/acceso');
+          }
+        })();
       } else if (e.newValue !== e.oldValue) {
         void load();
       }
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [dispatch, load]);
+  }, [accountSync, dispatch, load]);
 
   // Guardado con debounce de los cambios locales en la cuenta.
+  // EV-27: el coordinador aplica la barrera de hidratación y la
+  // guarda estricta de identidad antes de cualquier PUT.
   useEffect(() => {
     if (!token || !account) return;
     let timer: number | undefined;
     const unsubscribe = store.subscribe(() => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(async () => {
-        // EV-23: no guardar en esta cuenta un estado cuya sesión
-        // local pertenece a otra identidad.
-        const localSessionId = store.getState().personal.sessionId;
-        if (localSessionId && localSessionId !== account.id) return;
-        const snapshot = buildSnapshot(store.getState());
-        const serialized = JSON.stringify(snapshot);
-        if (serialized === lastSyncedRef.current) return;
-        try {
-          const resp = await apiFetch('/api/progress', token, {
-            method: 'PUT', body: serialized,
-          });
-          if (resp.ok) lastSyncedRef.current = serialized;
-          if (resp.status === 401) setExpired(true);
-        } catch { /* se reintentará con el siguiente cambio */ }
+      timer = window.setTimeout(() => {
+        void accountSync.uploadIfAllowed(token, account.id);
       }, 2000);
     });
     return () => { window.clearTimeout(timer); unsubscribe(); };
-  }, [token, account, store]);
+  }, [accountSync, token, account, store]);
 
   const signIn = useCallback(async (tok: string, acc: Account) => {
     storeToken(tok, acc.id);
@@ -193,23 +241,36 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setAccount(acc);
     setLegacy(false);
     setExpired(false);
-    await syncFromServer(tok);
+    // storeToken dispara AUTH_CHANGED_EVENT y load() sincroniza en
+    // paralelo; el coordinador deduplica por token (EV-27).
+    await syncFromServer(tok, acc);
   }, [syncFromServer]);
 
   const signOut = useCallback(async () => {
     // Cerrar sesión en un dispositivo compartido no debe dejar datos
-    // de la evaluación: se borra todo lo local (EV-01).
+    // de la evaluación: se borra todo lo local (EV-01). EV-27: se
+    // reinician las refs de sincronización, se vuelca el estado
+    // reiniciado (flush) antes del purge y se comprueba que
+    // persist:root ya no contiene datos de la evaluación.
+    accountSync.reset();
     clearToken();
-    clearDeviceEvaluationData();
     dispatch(resetPersonalState());
     dispatch(resetGameState());
     dispatch(resetProgressState());
+    clearWhatsAppVerification();
     setAccount(null);
     setToken(null);
     setLegacy(false);
-    try { await persistor.purge(); } catch { /* ignore */ }
+    try {
+      await persistor.flush();
+      await persistor.purge();
+    } catch { /* ignore */ }
+    clearDeviceEvaluationData();
+    if (persistedEvaluationDataRemains()) {
+      try { localStorage.removeItem('persist:root'); } catch { /* ignore */ }
+    }
     window.location.assign('/acceso');
-  }, [dispatch]);
+  }, [accountSync, dispatch]);
 
   const value: AuthState = {
     account,
