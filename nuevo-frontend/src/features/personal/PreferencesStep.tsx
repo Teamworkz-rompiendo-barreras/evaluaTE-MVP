@@ -1,5 +1,5 @@
 // src/features/personal/components/PreferencesStep.tsx
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useForm, SubmitHandler } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 
@@ -44,6 +44,7 @@ export default function PreferencesStep() {
     register,
     handleSubmit,
     watch,
+    reset,
     formState: { errors },
   } = useForm<PrefData>({
     mode: 'onChange',
@@ -63,6 +64,30 @@ export default function PreferencesStep() {
       gdprConsent: false,
     },
   })
+
+  // EV-34: si la identidad del estado cambia (otra cuenta en
+  // otra pestaña), el formulario se reinicia con las
+  // preferencias de la identidad actual: los valores capturados
+  // al montar nunca quedan en pantalla bajo otra sesión.
+  const ownerRef = useRef<string | undefined>(current.sessionId);
+  useEffect(() => {
+    if (current.sessionId !== ownerRef.current) {
+      ownerRef.current = current.sessionId;
+      reset({
+        jobPreferences: typeof current.jobPreferences === 'object' && current.jobPreferences?.areas?.[0]
+          ? current.jobPreferences?.areas?.[0]
+          : (typeof current.jobPreferences === 'string' ? current.jobPreferences : ''),
+        workMode: current.workMode || '',
+        availability: current.availability || '',
+        startDate: current.startDate || '',
+        willingToRelocate: '',
+        hasDisabilityCert: '',
+        needsAccommodations: '',
+        specificNeeds: '',
+        gdprConsent: false,
+      });
+    }
+  }, [current.sessionId, current.jobPreferences, current.workMode, current.availability, current.startDate, reset]);
 
   // Lógica de Divulgación Progresiva: Observamos si hay datos de salud
   const watchDisability = watch('hasDisabilityCert');

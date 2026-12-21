@@ -88,6 +88,23 @@
  * muestra error conservando el formulario si no se guardó; y
  * los fallos de subida con debounce dejan de ser silenciosos
  * (saveError en AuthContext).
+ *
+ * EV-34 (datos de A bajo la sesión de C, E2E 2026-12-21 fase
+ * 7.4): tras recuperarse A y reentrar limpiamente, C entró en
+ * recuperación y, tras recargar, mostró los datos de A. La
+ * fila de C guardaba un snapshot de A sellado con el sessionId
+ * de C. Una sincronización sin los canales de C conocidos lo
+ * clasificaba propio por el sello y lo hidrataba; la
+ * deduplicación por token devolvía esa misma promesa a la
+ * sincronización posterior ya informada, que nunca corría; y
+ * las pantallas renderizaban el estado local sin identidad
+ * verificada. Correcciones: ningún snapshot con datos se
+ * hidrata sin coincidencia de contacto probada (progressSync),
+ * una sync informada encadena tras otra sin canales en vuelo,
+ * ninguna subida sale sin identidad probada (salvo la
+ * sustitución de recuperación, que el servidor valida), y
+ * isIdentityVerifiedFor dice a las pantallas cuándo pueden
+ * mostrar datos personales.
  */
 import type { AppDispatch, RootState } from '../app/store';
 import { buildSnapshot, hasMeaningfulLocalData, hydrateFromServer } from './progressSync';
@@ -136,6 +153,14 @@ export interface AccountSync {
    */
   isSyncPendingFor: (accountId: string) => boolean;
   /**
+   * EV-34: la identidad del estado local está probada para esta
+   * cuenta (sincronización completada y estado vacío, propio
+   * probado por contacto, o aceptado por el servidor). Mientras
+   * sea false, ninguna pantalla muestra datos personales,
+   * actividades, CV ni informe de ese estado.
+   */
+  isIdentityVerifiedFor: (accountId: string) => boolean;
+  /**
    * EV-29: descarta el estado local que no pertenece a esta
    * cuenta antes de sincronizar (p. ej. rehidratado de
    * persist:root tras un cierre de sesión cuya limpieza otra
@@ -180,7 +205,25 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
   // almacenamiento, pero una subida con debounce ya programada
   // conserva su referencia y debe seguir bloqueada.
   const invalidatedTokens = new Set<string>();
-  const inFlight = new Map<string, Promise<void>>();
+  // EV-34: la promesa en vuelo recuerda si su sincronización
+  // conocía los canales de la cuenta. Una sync informada que
+  // llega mientras otra sin canales está en vuelo encadena una
+  // segunda pasada informada en vez de heredar la primera: la
+  // deduplicación ciega dejaba sin ejecutar la única sync capaz
+  // de reconocer un snapshot sellado ajeno (fallo 7.4).
+  const inFlight = new Map<string, { promise: Promise<void>; informed: boolean }>();
+  // EV-34: cuenta activa del coordinador. Sincronizar otra
+  // cuenta invalida la anterior (generación) aunque nadie haya
+  // llamado a reset(): un cambio de token sin cierre previo no
+  // debe arrastrar hidratación ni verificación de la cuenta
+  // anterior.
+  let activeAccountId: string | null = null;
+  // EV-34: cuenta cuyo estado local quedó probado (hidratado
+  // con contacto coincidente, sustituido y aceptado por el
+  // servidor, o reiniciado a vacío). Los cambios posteriores de
+  // la propia sesión (actividades, CV) heredan esa prueba
+  // mientras sessionId y contacto sigan siendo los de la cuenta.
+  let verifiedFor: string | null = null;
   const knownContactKeys = new Map<string, string>();
   // EV-30: canales conocidos de cada cuenta (correo y WhatsApp
   // según /me). La coherencia se compara canal a canal: la clave
@@ -246,6 +289,57 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     return localContactKey() === known;
   }
 
+  /** EV-34: ¿se conoce algún canal de contacto de la cuenta? */
+  function contactsKnown(accountId: string, accountContactKey?: string, accountContacts?: AccountContacts): boolean {
+    const contacts = accountContacts ?? knownContacts.get(accountId);
+    return Boolean(
+      (contacts && (contacts.email || contacts.whatsapp)) ||
+      (accountContactKey ?? knownContactKeys.get(accountId)),
+    );
+  }
+
+  /**
+   * EV-34: ¿el estado local trae algún dato de evaluación
+   * (persona, preferencias, actividades, CV o informe)? Más
+   * amplio que hasMeaningfulLocalData: unas preferencias o un
+   * CV sin nombre también son datos de alguien y no deben
+   * renderizarse ni subirse sin identidad probada.
+   */
+  function hasEvaluationData(): boolean {
+    const state = deps.getState();
+    const p = state.personal;
+    return Boolean(
+      hasMeaningfulLocalData(state) ||
+      p.lastName || p.email || p.whatsapp || p.contactKey ||
+      p.jobPreferences || p.cvFile || p.cvAnalysis ||
+      (p.softSkills?.length ?? 0) > 0 || (p.logs?.length ?? 0) > 0 ||
+      state.game.currentGameId || Object.keys(state.game.gameLogs ?? {}).length > 0 ||
+      (state.game.softSkills?.length ?? 0) > 0 || (state.game.adaptations?.length ?? 0) > 0 ||
+      state.progress.completedGames.length > 0,
+    );
+  }
+
+  /**
+   * EV-34: identidad local probada para renderizar o subir:
+   * sessionId exacto, contacto coherente y (coincidencia con un
+   * canal conocido de la cuenta o linaje verificado de esta
+   * sesión: el estado nació de una hidratación probada o de una
+   * subida aceptada por el servidor).
+   */
+  function localStateProvenOwn(accountId: string, accountContactKey?: string, accountContacts?: AccountContacts): boolean {
+    if (deps.getState().personal.sessionId !== accountId) return false;
+    if (!contactCoherent(accountId, accountContactKey, accountContacts)) return false;
+    if (verifiedFor === accountId) return true;
+    return contactMatchesAccount(accountId, accountContactKey, accountContacts);
+  }
+
+  function isIdentityVerifiedFor(accountId: string): boolean {
+    if (activeAccountId !== accountId) return false;
+    if (hydratedFor !== accountId) return false;
+    if (!hasEvaluationData()) return true;
+    return localStateProvenOwn(accountId);
+  }
+
   /**
    * EV-28: ¿el estado local es de esta cuenta y puede sustituir
    * al snapshot ajeno del servidor? Exige sessionId exacto de la
@@ -308,24 +402,40 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     contactKey: string | undefined,
     contacts: AccountContacts | undefined,
     gen: number,
-  ): Promise<void> {
+  ): Promise<boolean> {
     recoveryFor = null;
-    if (!hasMeaningfulLocalData(deps.getState())) {
+    if (!hasEvaluationData()) {
       lastSynced = serializeCurrent();
-      return;
+      verifiedFor = accountId;
+      return true;
     }
-    if (localStateIsOwn(accountId, contactKey, contacts) || localStateAdoptable(accountId, contactKey, contacts)) {
+    if (localStateProvenOwn(accountId, contactKey, contacts) || localStateAdoptable(accountId, contactKey, contacts)) {
       adoptIfNeeded(accountId);
       const snapshot = buildSnapshot(deps.getState());
       const ok = await deps.putProgress(token, snapshot);
-      if (gen !== generation) return;
-      if (ok) lastSynced = JSON.stringify(snapshot);
-    } else {
-      // EV-27: datos con sessionId ausente o de otra identidad
-      // nunca suben a esta cuenta; se reinician.
-      deps.resetLocalEvaluation();
-      lastSynced = serializeCurrent();
+      if (gen !== generation) return false;
+      if (ok) {
+        lastSynced = JSON.stringify(snapshot);
+        verifiedFor = accountId;
+      }
+      return true;
     }
+    if (localStateIsOwn(accountId, contactKey, contacts)) {
+      // EV-34: sessionId exacto pero canales de la cuenta aún
+      // desconocidos: el estado podría ser un snapshot sellado
+      // ajeno rehidratado. No sube ni se reinicia todavía; la
+      // sincronización queda pendiente hasta conocer los
+      // canales (AuthContext reintenta /me). En recuperación
+      // con snapshot ajeno sí se sustituye (rama foreign),
+      // porque el servidor valida el contacto del PUT.
+      return false;
+    }
+    // EV-27: datos con sessionId ausente o de otra identidad
+    // nunca suben a esta cuenta; se reinician.
+    deps.resetLocalEvaluation();
+    lastSynced = serializeCurrent();
+    verifiedFor = accountId;
+    return true;
   }
 
   async function doSync(token: string, accountId: string, accountContactKey?: string, accountContacts?: AccountContacts): Promise<void> {
@@ -354,8 +464,26 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
         // EV-32: snapshot sin identidad (p. ej. el estado
         // reiniciado que un PUT tardío recreó tras un borrado):
         // inicio limpio, nunca recuperación.
-        await handleCleanStart(token, accountId, contactKey, contacts, gen);
-        if (gen !== generation) return;
+        const resolved = await handleCleanStart(token, accountId, contactKey, contacts, gen);
+        if (gen !== generation || !resolved) return;
+      } else if (result.status === 'unverified') {
+        // EV-34: el snapshot trae datos pero los canales de la
+        // cuenta aún no se conocen: no se hidrata. Si la persona
+        // ya guardó su paso 1 con esta sesión, su estado sustituye
+        // y el servidor valida el contacto del PUT (EV-33/EV-34);
+        // si el servidor lo rechaza, la sincronización queda
+        // pendiente sin mostrar ni reiniciar nada.
+        if (localStateIsOwn(accountId, contactKey, contacts)) {
+          const snapshot = buildSnapshot(deps.getState());
+          const ok = await deps.putProgress(token, snapshot);
+          if (gen !== generation) return;
+          if (!ok) return;
+          recoveryFor = null;
+          lastSynced = JSON.stringify(snapshot);
+          verifiedFor = accountId;
+        } else {
+          return;
+        }
       } else if (result.status === 'foreign') {
         // EV-28: recuperación sin bucle. Si la persona ya guardó
         // su paso 1 con esta sesión, su estado propio sustituye
@@ -379,6 +507,7 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
             );
             recoveryFor = null;
             lastSynced = JSON.stringify(snapshot);
+            verifiedFor = accountId;
           } else {
             logIncident(
               'el snapshot del servidor no pertenece a la cuenta de la sesión y no se ' +
@@ -395,15 +524,17 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
           deps.resetLocalEvaluation();
           recoveryFor = accountId;
           lastSynced = serializeCurrent();
+          verifiedFor = accountId;
         }
       } else {
         recoveryFor = null;
         lastSynced = serializeCurrent();
+        verifiedFor = accountId;
       }
     } else {
       // Sin snapshot en el servidor no hay nada ajeno que recuperar.
-      await handleCleanStart(token, accountId, contactKey, contacts, gen);
-      if (gen !== generation) return;
+      const resolved = await handleCleanStart(token, accountId, contactKey, contacts, gen);
+      if (gen !== generation || !resolved) return;
     }
     hydratedFor = accountId;
   }
@@ -412,12 +543,33 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     // EV-32: un token invalidado por un borrado no vuelve a
     // sincronizar (su GET resucitaría en memoria lo borrado).
     if (invalidatedTokens.has(token)) return Promise.resolve();
+    rememberContacts(accountId, accountContactKey, accountContacts);
+    // EV-34: cambiar de cuenta invalida la sincronización de la
+    // anterior aunque no haya habido reset(): su GET tardío se
+    // descarta por generación y su verificación no se hereda.
+    if (activeAccountId !== null && activeAccountId !== accountId) {
+      generation += 1;
+      hydratedFor = null;
+      recoveryFor = null;
+      verifiedFor = null;
+      lastSynced = '';
+      inFlight.clear();
+    }
+    activeAccountId = accountId;
+    const informed = contactsKnown(accountId, accountContactKey, accountContacts);
     const existing = inFlight.get(token);
-    if (existing) return existing;
-    const promise = doSync(token, accountId, accountContactKey, accountContacts)
-      .catch(() => { /* sin conexión: la barrera sigue cerrada */ })
-      .finally(() => { inFlight.delete(token); });
-    inFlight.set(token, promise);
+    if (existing && (existing.informed || !informed)) return existing.promise;
+    const run = (): Promise<void> => doSync(token, accountId, accountContactKey, accountContacts)
+      .catch(() => { /* sin conexión: la barrera sigue cerrada */ });
+    // EV-34: una sync informada no hereda la promesa de otra sin
+    // canales en vuelo: encadena una segunda pasada con los
+    // canales ya conocidos, que es la que puede reconocer un
+    // snapshot sellado ajeno.
+    const promise = (existing ? existing.promise.then(run) : run())
+      .finally(() => {
+        if (inFlight.get(token)?.promise === promise) inFlight.delete(token);
+      });
+    inFlight.set(token, { promise, informed });
     return promise;
   }
 
@@ -427,9 +579,10 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     if (invalidatedTokens.has(token)) return 'blocked-deleted';
     if (hydratedFor !== accountId) {
       // Barrera: antes de subir nada, completar la sincronización.
-      void sync(token, accountId, knownContactKeys.get(accountId));
+      void sync(token, accountId, knownContactKeys.get(accountId), knownContacts.get(accountId));
       return 'blocked-barrier';
     }
+    if (!hasEvaluationData()) return 'unchanged';
     const localSessionId = deps.getState().personal.sessionId;
     // EV-29: el sessionId exacto no basta si el contacto local
     // contradice el de la cuenta (sessionId sellado sobre campos
@@ -442,19 +595,43 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
         localStateAdoptable(accountId)) {
       adoptIfNeeded(accountId);
     }
-    if (deps.getState().personal.sessionId !== accountId || !contactCoherent(accountId)) {
-      if (hasMeaningfulLocalData(deps.getState())) {
+    if (deps.getState().personal.sessionId === accountId && contactCoherent(accountId)) {
+      // EV-34: con sessionId exacto y contacto coherente, la
+      // subida exige identidad probada. Sin canales conocidos y
+      // fuera de recuperación, el estado podría ser un snapshot
+      // sellado ajeno rehidratado: no sube ni se reinicia, la
+      // barrera espera a conocer los canales. Con canales
+      // conocidos y sin coincidencia, es ajeno y se reinicia.
+      const proven = localStateProvenOwn(accountId) ||
+        (recoveryFor === accountId && localStateIsOwn(accountId));
+      if (!proven) {
+        if (contactsKnown(accountId)) {
+          deps.resetLocalEvaluation();
+          lastSynced = serializeCurrent();
+          verifiedFor = accountId;
+          return 'blocked-identity';
+        }
+        void sync(token, accountId, knownContactKeys.get(accountId), knownContacts.get(accountId));
+        return 'blocked-barrier';
+      }
+    } else {
+      if (hasEvaluationData()) {
         deps.resetLocalEvaluation();
         lastSynced = serializeCurrent();
+        verifiedFor = accountId;
       }
       return 'blocked-identity';
     }
     const snapshot = buildSnapshot(deps.getState());
     const serialized = JSON.stringify(snapshot);
-    if (serialized === lastSynced) return 'unchanged';
+    if (serialized === lastSynced) {
+      verifiedFor = accountId;
+      return 'unchanged';
+    }
     const ok = await deps.putProgress(token, snapshot);
     if (ok) {
       lastSynced = serialized;
+      verifiedFor = accountId;
       // EV-28: la subida propia ha sustituido cualquier snapshot
       // ajeno que quedara en el servidor; la recuperación termina.
       if (recoveryFor === accountId) recoveryFor = null;
@@ -470,19 +647,40 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     isSyncPendingFor: (accountId: string) => hydratedFor !== accountId,
     dropForeignLocalState: (accountId: string, accountContactKey?: string, accountContacts?: AccountContacts) => {
       rememberContacts(accountId, accountContactKey, accountContacts);
-      if (!hasMeaningfulLocalData(deps.getState())) return false;
-      const localSessionId = deps.getState().personal.sessionId;
-      if (localSessionId === accountId && contactCoherent(accountId, accountContactKey, accountContacts)) {
+      if (activeAccountId !== null && activeAccountId !== accountId) {
+        generation += 1;
+        hydratedFor = null;
+        recoveryFor = null;
+        verifiedFor = null;
+        lastSynced = '';
+        inFlight.clear();
+      }
+      activeAccountId = accountId;
+      if (!hasEvaluationData()) return false;
+      // EV-34: se conserva solo el estado probado propio
+      // (sessionId exacto + contacto coincidente o linaje
+      // verificado). El sessionId sellado sobre campos de otra
+      // persona ya no conserva el estado cuando los canales de
+      // la cuenta se conocen y no coinciden.
+      if (localStateProvenOwn(accountId, accountContactKey, accountContacts)) {
         return false;
       }
       // EV-30: el estado cuyo contacto coincide con la cuenta no
       // se descarta aunque su sessionId sea temporal, ausente o
       // de una sesión anterior de la misma persona: en
       // recuperación es el paso 1 recién enviado y la
-      // sincronización lo adoptará. Solo se descarta el estado
-      // de otra persona (contacto que contradice el de la
-      // cuenta, o identidad ajena sin contacto coincidente).
+      // sincronización lo adoptará.
       if (localStateAdoptable(accountId, accountContactKey, accountContacts)) {
+        return false;
+      }
+      // EV-33/EV-34: con sessionId exacto, contacto coherente y
+      // canales aún desconocidos, el estado podría ser el paso 1
+      // propio: se conserva sin verificar (ninguna pantalla lo
+      // muestra hasta probarlo) y la sincronización informada
+      // decidirá.
+      if (deps.getState().personal.sessionId === accountId &&
+          contactCoherent(accountId, accountContactKey, accountContacts) &&
+          !contactsKnown(accountId, accountContactKey, accountContacts)) {
         return false;
       }
       logIncident(
@@ -491,8 +689,10 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
       );
       deps.resetLocalEvaluation();
       lastSynced = serializeCurrent();
+      verifiedFor = null;
       return true;
     },
+    isIdentityVerifiedFor,
     isRecoveryFor: (accountId: string) => recoveryFor === accountId,
     invalidateToken: (token: string) => {
       if (token) invalidatedTokens.add(token);
@@ -506,6 +706,8 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
       hydratedFor = null;
       lastSynced = '';
       recoveryFor = null;
+      activeAccountId = null;
+      verifiedFor = null;
       inFlight.clear();
       knownContactKeys.clear();
       knownContacts.clear();

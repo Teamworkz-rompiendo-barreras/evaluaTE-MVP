@@ -5,9 +5,11 @@ import {
   markWhatsAppSent,
   readStoredWhatsAppCode,
   resolveInitialWhatsAppPhase,
+  serverVerificationMatches,
   storeWhatsAppCode,
   wasWhatsAppConfirmed,
   wasWhatsAppSent,
+  whatsappNumbersMatch,
   type WhatsAppPhase,
 } from '../utils/whatsappVerificationState';
 
@@ -41,14 +43,19 @@ import {
 export default function WhatsAppVerification({ whatsapp }: { whatsapp: string }) {
   const teamNumber = (import.meta.env['VITE_TEAMWORKZ_WHATSAPP'] as string | undefined)?.replace(/\D/g, '');
   const normalized = whatsapp.replace(/[\s-]/g, '');
-  const [code, setCode] = useState<string | null>(() => readStoredWhatsAppCode(normalized));
+  // EV-34: las marcas y códigos de la pestaña se ligan a la
+  // cuenta de la sesión, y el número confirmado que se muestra
+  // es el que devuelve el servidor para esa cuenta.
+  const accountId = getTokenInfo(getStoredToken())?.sub;
+  const [code, setCode] = useState<string | null>(() => readStoredWhatsAppCode(normalized, undefined, accountId));
   const [phase, setPhase] = useState<WhatsAppPhase>(() => resolveInitialWhatsAppPhase({
-    confirmed: wasWhatsAppConfirmed(normalized),
-    sent: wasWhatsAppSent(normalized),
-    hasStoredCode: Boolean(readStoredWhatsAppCode(normalized)),
+    confirmed: wasWhatsAppConfirmed(normalized, undefined, accountId),
+    sent: wasWhatsAppSent(normalized, undefined, accountId),
+    hasStoredCode: Boolean(readStoredWhatsAppCode(normalized, undefined, accountId)),
   }));
+  const [confirmedNumber, setConfirmedNumber] = useState<string | null>(null);
   const [message, setMessage] = useState('');
-  const requestedRef = useRef(false);
+  const requestedForRef = useRef<string | null>(null);
 
   /**
    * EV-31: consulta la marca persistente de la cuenta. Devuelve
@@ -64,11 +71,18 @@ export default function WhatsAppVerification({ whatsapp }: { whatsapp: string })
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!resp.ok) return false;
-      const payload = await resp.json().catch(() => ({})) as { verified?: boolean };
-      if (payload.verified) {
-        markWhatsAppConfirmed(normalized);
+      const payload = await resp.json().catch(() => ({})) as { verified?: boolean; whatsapp?: string | null };
+      // EV-34: solo confirma si el número del servidor es el de
+      // esta cuenta; el número mostrado es el del servidor.
+      if (serverVerificationMatches(payload, normalized)) {
+        markWhatsAppConfirmed(normalized, undefined, info.sub);
+        setConfirmedNumber(payload.whatsapp ?? normalized);
         setPhase('confirmed');
         return true;
+      }
+      if (payload.verified) {
+        setPhase('unavailable');
+        setMessage('No hemos podido confirmar tu WhatsApp ahora. Puedes seguir con tu evaluación.');
       }
     } catch { /* la comprobación manual sigue disponible */ }
     return false;
@@ -92,10 +106,13 @@ export default function WhatsAppVerification({ whatsapp }: { whatsapp: string })
       });
       const payload = await resp.json().catch(() => ({})) as {
         code?: string;
+        whatsapp?: string | null;
         detail?: { errors?: { contact?: string; whatsapp?: string } };
       };
-      if (resp.ok && payload.code) {
-        storeWhatsAppCode(payload.code, normalized);
+      // EV-34: el código solo se guarda y se muestra si el
+      // servidor lo emitió para el número de esta cuenta.
+      if (resp.ok && payload.code && payload.whatsapp && whatsappNumbersMatch(payload.whatsapp, normalized)) {
+        storeWhatsAppCode(payload.code, normalized, undefined, info.sub);
         setCode(payload.code);
         setPhase('ready');
         return;
@@ -123,33 +140,44 @@ export default function WhatsAppVerification({ whatsapp }: { whatsapp: string })
   }, [checkPersistentVerification, requestCode]);
 
   useEffect(() => {
-    if (!whatsapp || !teamNumber || requestedRef.current) return;
-    requestedRef.current = true;
+    if (!whatsapp || !teamNumber) return;
+    // EV-34: al cambiar de cuenta o de número se empieza de
+    // nuevo con las marcas de esa cuenta; el código guardado de
+    // esta pestaña se reutiliza solo para la misma cuenta.
+    const requestKey = `${accountId ?? ''}:${normalized}`;
+    if (requestedForRef.current === requestKey) return;
+    requestedForRef.current = requestKey;
+    setCode(readStoredWhatsAppCode(normalized, undefined, accountId));
+    setConfirmedNumber(null);
+    setPhase(resolveInitialWhatsAppPhase({
+      confirmed: wasWhatsAppConfirmed(normalized, undefined, accountId),
+      sent: wasWhatsAppSent(normalized, undefined, accountId),
+      hasStoredCode: Boolean(readStoredWhatsAppCode(normalized, undefined, accountId)),
+    }));
     void (async () => {
       // EV-31: primero la marca persistente de la cuenta; si ya
       // está confirmado no se pide código. Si la pestaña ya marcó
       // «ya lo he enviado», comprobar una vez al montar para
       // reflejar confirmaciones hechas mientras no se miraba.
       if (await checkPersistentVerification()) return;
-      if (wasWhatsAppSent(normalized)) {
+      if (wasWhatsAppSent(normalized, undefined, accountId)) {
         setPhase('pending');
         return;
       }
-      if (!readStoredWhatsAppCode(normalized)) {
+      if (!readStoredWhatsAppCode(normalized, undefined, accountId)) {
         await requestCode();
       }
     })();
-    // Solo al montar: el código guardado de esta pestaña se reutiliza.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [normalized, accountId, teamNumber]);
 
   const checkStatus = useCallback(async () => {
     setPhase('checking');
     setMessage('');
-    markWhatsAppSent(normalized);
+    markWhatsAppSent(normalized, undefined, accountId);
     if (await checkPersistentVerification()) return;
     setPhase('pending');
-  }, [checkPersistentVerification, normalized]);
+  }, [checkPersistentVerification, normalized, accountId]);
 
   if (!whatsapp || !teamNumber) return null;
 
@@ -157,7 +185,7 @@ export default function WhatsAppVerification({ whatsapp }: { whatsapp: string })
     return (
       <div className="bg-emerald-50 dark:bg-slate-800 border border-emerald-200 dark:border-emerald-700 rounded-lg p-4" role="status">
         <p className="text-sm text-emerald-900 dark:text-emerald-100">
-          <strong>WhatsApp confirmado.</strong> Tu número {whatsapp} está verificado. Puedes seguir con tu evaluación.
+          <strong>WhatsApp confirmado.</strong> Tu número {confirmedNumber ?? whatsapp} está verificado. Puedes seguir con tu evaluación.
         </p>
       </div>
     );

@@ -19,8 +19,15 @@ from datetime import datetime
 from io import BytesIO
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
+
+try:
+    from backend.auth import get_current_user
+    from backend import accounts as acc
+except ImportError:  # pragma: no cover
+    from auth import get_current_user
+    import accounts as acc
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.pagesizes import A4
@@ -514,7 +521,7 @@ def build_report_pdf(report: dict, candidate_name: str = "Candidato") -> bytes:
 
 
 @router.post("/api/export-pdf")
-async def export_pdf(request: Request):
+async def export_pdf(request: Request, user_id: str = Depends(get_current_user)):
     try:
         body = await request.json()
     except Exception as json_err:
@@ -526,6 +533,41 @@ async def export_pdf(request: Request):
 
     if not report or not isinstance(report, dict):
         raise HTTPException(status_code=400, detail="No se proporcionó el informe a exportar")
+
+    # EV-34: exportar exige sesión y, con cuenta, que la
+    # identidad del informe sea la de la cuenta. Antes el
+    # endpoint no comprobaba el token que el frontend enviaba:
+    # cualquier informe podía descargarse bajo cualquier sesión.
+    if user_id.startswith("acc_"):
+        engine = acc.get_engine()
+        account = acc.find_account_by_id(engine, user_id) if engine is not None else None
+        if not account:
+            raise HTTPException(status_code=401, detail="Sesión no válida. Accede con tu código.")
+
+        def _digits(value: str) -> str:
+            digits = "".join(ch for ch in (value or "") if ch.isdigit())
+            return digits[2:] if digits.startswith("00") else digits
+
+        datos = report.get("datos_personales") if isinstance(report.get("datos_personales"), dict) else {}
+        lowered = {str(k).lower(): str(v or "") for k, v in datos.items()}
+        report_email = acc.normalize_email(lowered.get("email", ""))
+        report_phone = _digits(lowered.get("whatsapp") or lowered.get("telefono") or lowered.get("teléfono") or "")
+        account_email = acc.normalize_email(str(account.get("email") or ""))
+        account_phone = _digits(str(account.get("phone") or ""))
+        contradicts = (report_email and account_email and report_email != account_email) or (
+            report_phone and account_phone and report_phone != account_phone
+        )
+        contact_matches = (report_email and account_email and report_email == account_email) or (
+            report_phone and account_phone and report_phone == account_phone
+        )
+        account_name = " ".join(
+            part for part in [str(account.get("first_name") or "").strip(), str(account.get("last_name") or "").strip()] if part
+        )
+        report_name = " ".join((lowered.get("nombre") or str(candidate_name or "")).split())
+        name_matches = bool(account_name and report_name and report_name.lower() == account_name.lower())
+        name_contradicts = bool(account_name and report_name and report_name.lower() != account_name.lower())
+        if contradicts or name_contradicts or not (contact_matches or name_matches):
+            raise HTTPException(status_code=422, detail="El informe no pertenece a esta cuenta.")
 
     # EV-12: PDF accesible (etiquetado, idioma es) con WeasyPrint;
     # el generador ReportLab queda como fallback si no está disponible.

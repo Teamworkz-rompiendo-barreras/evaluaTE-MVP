@@ -5,6 +5,7 @@ import {
   markWhatsAppSent,
   readStoredWhatsAppCode,
   resolveInitialWhatsAppPhase,
+  serverVerificationMatches,
   storeWhatsAppCode,
   wasWhatsAppConfirmed,
   wasWhatsAppSent,
@@ -60,6 +61,25 @@ test('EV-31 sin confirmado, «ya lo he enviado» arranca en pendiente y con cód
     sent: wasWhatsAppSent(NUMBER, storage),
     hasStoredCode: Boolean(readStoredWhatsAppCode(NUMBER, storage)),
   }), 'pending');
+});
+
+test('EV-34 la verificación del servidor solo confirma el número de la sesión', () => {
+  assert.equal(serverVerificationMatches({ verified: true, whatsapp: '+34600000004' }, '+34600000004'), true);
+  assert.equal(serverVerificationMatches({ verified: true, whatsapp: '0034600000004' }, '+34600000004'), true);
+  // Fallo 7.4: «verificado» con el número de A no confirma el de C.
+  assert.equal(serverVerificationMatches({ verified: true, whatsapp: '+34600000002' }, '+34600000004'), false);
+  assert.equal(serverVerificationMatches({ verified: true, whatsapp: null }, '+34600000004'), false);
+  assert.equal(serverVerificationMatches({ verified: false, whatsapp: '+34600000004' }, '+34600000004'), false);
+});
+
+test('EV-34 las marcas de la pestaña se ligan a la cuenta, no solo al número', () => {
+  const storage = fakeStorage();
+  markWhatsAppConfirmed(NUMBER, storage, 'acc_c');
+  storeWhatsAppCode('EV-ABC123', NUMBER, storage, 'acc_c');
+  assert.equal(wasWhatsAppConfirmed(NUMBER, storage, 'acc_c'), true);
+  assert.equal(wasWhatsAppConfirmed(NUMBER, storage, 'acc_a'), false, 'otra cuenta no hereda el confirmado');
+  assert.equal(readStoredWhatsAppCode(NUMBER, storage, 'acc_c'), 'EV-ABC123');
+  assert.equal(readStoredWhatsAppCode(NUMBER, storage, 'acc_a'), null, 'otra cuenta no hereda el código');
 });
 
 test('EV-31 el código guardado sigue ligado a su número (EV-23)', () => {
