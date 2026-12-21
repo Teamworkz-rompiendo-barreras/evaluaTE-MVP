@@ -1,42 +1,128 @@
 /**
- * EV-35: reintentos acotados de la sincronización de sesión.
+ * EV-35/EV-36: reintentos acotados de la sincronización de sesión
+ * con estado terminal garantizado por construcción.
  *
- * En la E2E 2026-12-21 (vista previa EV-34), la sesión de C se
- * quedó en «Comprobando tu sesión…» para siempre: el efecto de
- * reintento de AuthContext dependía de [syncPending, token,
- * load], y cuando un pase de sincronización terminaba sin
- * verificar, syncPending ya valía true y no cambiaba: el efecto
- * no se re-ejecutaba, el temporizador no se reprogramaba y el
- * contador de reintentos (10) era inalcanzable. Un solo pase
- * transitorio sin verificar (GET sin resolver por función en
- * frío, /me fallido tras recargar, PUT de sustitución
- * rechazado) bastaba para colgar la sesión sin salida ni error.
+ * EV-35 (E2E 2026-12-21, cuenta C): el reintento dependía de que
+ * syncPending cambiara de valor y se programaba una sola vez; un
+ * segundo pase transitorio sin verificar colgaba la sesión en
+ * «Comprobando tu sesión…» para siempre. La corrección contó 15
+ * intentos de un temporizador de 4 s.
  *
- * La política es ahora explícita y acotada: mientras la sesión
- * esté pendiente se reintenta cada SYNC_RETRY_DELAY_MS hasta
- * SYNC_MAX_ATTEMPTS veces; agotados, la sesión pasa a un estado
- * terminal honesto (syncFailed) con reintento manual. Ninguna
- * pantalla muestra datos sin verificar en ningún caso.
+ * EV-36 (E2E 2026-12-21, cuenta A): contar ticks no garantiza el
+ * terminal. En una pestaña en segundo plano Chrome limita los
+ * temporizadores a ~1 por minuto (intensive throttling, incluido
+ * el abort de las peticiones), así que 15 ticks se estiran a
+ * ~15 minutos y una recarga reinicia la cuenta. Además, el
+ * contador se reiniciaba con cualquier parpadeo de syncPending:
+ * una load() tardía volvía a poner pendiente una sesión ya
+ * verificada y la racha empezaba de cero. Y la puerta podía
+ * bloquear con syncPending=false (identidad sin verificar o
+ * cuenta sin cargar) con la maquinaria de reintentos apagada.
+ *
+ * La política EV-36 gobierna la racha de «sesión sin resolver»
+ * (sesión de cuenta sin identidad verificada con su cuenta
+ * cargada), no syncPending:
+ *
+ * - Plazo de reloj: la racha recuerda cuándo la sesión quedó sin
+ *   resolver. Al cumplirse SYNC_DEADLINE_MS o SYNC_MAX_PASSES
+ *   pases completados sin verificar, la sesión pasa a terminal
+ *   (error honesto con reintento manual). Date.now() no sufre
+ *   throttling: el plazo se comprueba al completar cada pase, en
+ *   cada tick y al volver la pestaña a visible, así que el
+ *   terminal llega como tarde plazo + un pase, aunque los ticks
+ *   lleguen cada minuto.
+ * - Intentos por pases completados: cada pase de sincronización
+ *   que termina sin verificar suma uno. La racha solo se
+ *   reinicia con verificación probada, reintento manual o cambio
+ *   de cuenta; un parpadeo de syncPending nunca la reinicia.
+ *
+ * Ninguna pantalla muestra datos sin verificar en ningún caso.
  */
 
 export const SYNC_RETRY_DELAY_MS = 4000;
-export const SYNC_MAX_ATTEMPTS = 15;
+export const SYNC_MAX_PASSES = 15;
+export const SYNC_DEADLINE_MS = 40000;
 
-export interface SyncRetryState {
-  /** Hay sesión de cuenta cuya identidad aún no está verificada. */
-  pending: boolean;
-  /** Se agotaron los reintentos automáticos. */
+/** Racha de sesión sin resolver de una cuenta. */
+export interface SyncStreak {
+  /** sub de la cuenta de la racha; null sin sesión de cuenta. */
+  sub: string | null;
+  /** Instante (Date.now) en que la sesión quedó sin resolver. */
+  unresolvedSince: number | null;
+  /** Pases de sincronización completados sin verificar. */
+  passes: number;
+  /** Racha agotada: estado terminal con reintento manual. */
   failed: boolean;
-  /** Reintentos automáticos ya programados en esta racha. */
-  attempts: number;
+}
+
+export function emptyStreak(): SyncStreak {
+  return { sub: null, unresolvedSince: null, passes: 0, failed: false };
+}
+
+/**
+ * EV-36: ¿la sesión de cuenta sigue sin resolver? Es el estado
+ * que bloquea la puerta de ProtectedRoute: sin identidad
+ * verificada con la cuenta del token cargada no se renderiza
+ * nada de la evaluación, y ese estado debe entrar siempre en la
+ * maquinaria de reintentos/terminal, también cuando syncPending
+ * vale false.
+ */
+export function isSessionUnresolved(input: {
+  isAccountSession: boolean;
+  identityVerified: boolean;
+  accountMatches: boolean;
+}): boolean {
+  return input.isAccountSession && !(input.identityVerified && input.accountMatches);
+}
+
+/** La racha de otra cuenta no se hereda: cambiar de cuenta la reinicia. */
+export function streakForSub(streak: SyncStreak, sub: string | null): SyncStreak {
+  if (streak.sub === sub) return streak;
+  return { sub, unresolvedSince: null, passes: 0, failed: false };
+}
+
+/** Marca el inicio de la racha si aún no estaba marcada para esta cuenta. */
+export function markUnresolved(streak: SyncStreak, sub: string, now: number): SyncStreak {
+  const current = streakForSub(streak, sub);
+  if (current.unresolvedSince !== null) return current;
+  return { ...current, unresolvedSince: now };
+}
+
+/** ¿La racha cumplió el plazo de reloj o el máximo de pases? */
+export function isStreakExhausted(streak: SyncStreak, now: number): boolean {
+  if (streak.passes >= SYNC_MAX_PASSES) return true;
+  return streak.unresolvedSince !== null && now - streak.unresolvedSince >= SYNC_DEADLINE_MS;
+}
+
+/**
+ * Registra un pase de sincronización completado sin verificar.
+ * El pase suma aunque syncPending parpadeara entre pases: la
+ * racha solo la reinician la verificación, el reintento manual
+ * o el cambio de cuenta.
+ */
+export function recordUnresolvedPass(streak: SyncStreak, sub: string, now: number): SyncStreak {
+  const current = markUnresolved(streak, sub, now);
+  const next: SyncStreak = { ...current, passes: current.passes + 1 };
+  return { ...next, failed: next.failed || isStreakExhausted(next, now) };
+}
+
+/** Comprueba el plazo sin registrar pase (ticks, vuelta a visible). */
+export function checkStreakDeadline(streak: SyncStreak, now: number): SyncStreak {
+  if (streak.failed || streak.unresolvedSince === null) return streak;
+  return isStreakExhausted(streak, now) ? { ...streak, failed: true } : streak;
+}
+
+/** Verificación probada: la racha se cierra. */
+export function recordVerified(_streak: SyncStreak, sub: string): SyncStreak {
+  return { sub, unresolvedSince: null, passes: 0, failed: false };
+}
+
+/** Reintento manual tras el terminal: racha nueva para la misma cuenta. */
+export function resetStreakForRetry(sub: string, now: number): SyncStreak {
+  return { sub, unresolvedSince: now, passes: 0, failed: false };
 }
 
 /** ¿Debe programarse otro reintento automático? */
-export function shouldScheduleSyncRetry(state: SyncRetryState): boolean {
-  return state.pending && !state.failed && state.attempts < SYNC_MAX_ATTEMPTS;
-}
-
-/** ¿La racha de reintentos automáticos se agotó sin verificar? */
-export function isSyncRetryExhausted(state: SyncRetryState): boolean {
-  return state.pending && state.attempts >= SYNC_MAX_ATTEMPTS;
+export function shouldScheduleSyncRetry(streak: SyncStreak, unresolved: boolean): boolean {
+  return unresolved && !streak.failed;
 }
