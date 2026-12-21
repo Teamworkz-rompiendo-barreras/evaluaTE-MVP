@@ -131,6 +131,12 @@ def _ensure_tables(engine) -> None:
         # nuevo de una finalidad no deje huérfano el de la otra.
         _add_column_if_missing(conn, "accounts", "whatsapp_verified_at", "VARCHAR(40)")
         _add_column_if_missing(conn, "login_codes", "purpose", "VARCHAR(16)")
+        # EV-32: tumba del borrado. Al borrar los datos se guarda el
+        # hash del token usado: un PUT tardío con ese token (debounce
+        # o pestaña que aún no procesó el cierre) no recrea el
+        # snapshot borrado. Un acceso nuevo emite otro token.
+        _add_column_if_missing(conn, "accounts", "deleted_token_hash", "VARCHAR(128)")
+        _add_column_if_missing(conn, "accounts", "data_deleted_at", "VARCHAR(40)")
 
 
 def _add_column_if_missing(conn, table: str, column: str, definition: str) -> None:
@@ -599,8 +605,33 @@ def save_progress(engine, account_id: str, progress=None, cv=None, report=None) 
             )
 
 
-def delete_account_data(engine, account_id: str) -> None:
-    """Borra progreso, CV, informe y códigos. La cuenta queda vacía."""
+def token_hash(token: str) -> str:
+    """Hash de un token de sesión (nunca se guarda el token)."""
+    import hashlib
+
+    return hashlib.sha256((token or "").encode()).hexdigest()
+
+
+def delete_account_data(engine, account_id: str, deleted_token: str = "") -> None:
+    """Borra progreso, CV, informe y códigos. La cuenta queda vacía.
+
+    EV-32: guarda la tumba del borrado (hash del token usado) para
+    que un PUT tardío con ese token no recree el snapshot borrado.
+    """
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM account_progress WHERE account_id = :id"), {"id": account_id})
         conn.execute(text("DELETE FROM login_codes WHERE account_id = :id"), {"id": account_id})
+        conn.execute(
+            text("UPDATE accounts SET deleted_token_hash = :h, data_deleted_at = :now WHERE id = :id"),
+            {"h": token_hash(deleted_token) if deleted_token else None,
+             "now": _iso(_now()), "id": account_id},
+        )
+
+
+def is_deleted_token(engine, account_id: str, token: str) -> bool:
+    """¿Este token es el que borró los datos de la cuenta? (EV-32)"""
+    if not token:
+        return False
+    account = find_account_by_id(engine, account_id)
+    stored = (account or {}).get("deleted_token_hash")
+    return bool(stored) and hmac.compare_digest(str(stored), token_hash(token))

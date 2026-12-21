@@ -35,9 +35,16 @@ export interface AccountContacts {
 }
 
 export function normalizeContacts(email: string, whatsapp: string): AccountContacts {
+  // EV-32: el WhatsApp se compara por dígitos canónicos. El mismo
+  // número puede venir como +34600000003, 34600000003 o
+  // 0034600000003 según el canal que lo guardó; tratarlos como
+  // números distintos marcaba el estado propio como contradictorio
+  // y lo descartaba en bucle tras el borrado.
+  let digits = (whatsapp ?? '').replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
   return {
     email: (email ?? '').trim().toLowerCase(),
-    whatsapp: (whatsapp ?? '').replace(/[\s-]/g, ''),
+    whatsapp: digits,
   };
 }
 

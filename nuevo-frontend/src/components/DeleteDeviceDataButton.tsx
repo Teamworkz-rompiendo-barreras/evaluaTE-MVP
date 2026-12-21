@@ -6,6 +6,7 @@ import { resetGameState } from '../features/games/gameSlice';
 import { resetProgressState } from '../features/progress/progressSlice';
 import { persistor } from '../app/store';
 import { clearDeviceEvaluationData, clearToken, getStoredToken, getTokenInfo } from '../utils/session';
+import { useAuth } from '../context/AuthContext';
 
 /**
  * EV-01: «Borrar mis datos de este dispositivo».
@@ -18,19 +19,40 @@ import { clearDeviceEvaluationData, clearToken, getStoredToken, getTokenInfo } f
 export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () => void }) {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
+  const { invalidateSyncToken } = useAuth();
   const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const handleDelete = async () => {
+    setDeleteError('');
+    setDeleting(true);
     // EV-15: con cuenta, el borrado alcanza también al servidor
     // (progreso, CV e informe de la cuenta; la cuenta queda vacía).
+    // EV-32: la respuesta se comprueba. Antes un DELETE fallido se
+    // ignoraba y la limpieza local seguía: la cuenta conservaba su
+    // snapshot en el servidor y al volver renacía en falsa
+    // recuperación. Si el servidor no borra, no se limpia nada y
+    // la persona lo ve con opción de reintentar.
     const token = getStoredToken();
     if (token && getTokenInfo(token)?.isAccount) {
+      let deleted = false;
       try {
-        await fetch('/api/account/data', {
+        const resp = await fetch('/api/account/data', {
           method: 'DELETE',
           headers: { Authorization: `Bearer ${token}` },
         });
-      } catch { /* el borrado local continúa igualmente */ }
+        deleted = resp.ok;
+      } catch { deleted = false; }
+      if (!deleted) {
+        setDeleting(false);
+        setDeleteError('No hemos podido borrar tus datos de tu cuenta. Inténtalo de nuevo: no se ha borrado nada todavía.');
+        return;
+      }
+      // EV-32: barrera de sincronización. El token borrado queda
+      // invalidado antes de limpiar el estado: ninguna subida con
+      // debounce ni sincronización en vuelo recrea el snapshot.
+      invalidateSyncToken(token);
     }
     dispatch(resetPersonalState());
     dispatch(resetGameState());
@@ -39,7 +61,8 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
     // EV-25: la salida es completa también en memoria: sin token,
     // el contexto de sesión deja de mostrar la cuenta borrada.
     clearToken();
-    try { await persistor.purge(); } catch { /* ignore */ }
+    try { await persistor.purge(); persistor.pause(); } catch { /* ignore */ }
+    setDeleting(false);
     onDeleted?.();
     navigate('/register/contact');
   };
@@ -62,17 +85,23 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
         Se borrarán tu borrador, tu progreso, tu CV y tu informe, tanto en este dispositivo
         como en tu cuenta. Esta acción no se puede deshacer.
       </p>
+      {deleteError && (
+        <p className="text-sm font-medium text-red-800 dark:text-red-200 mb-3">{deleteError}</p>
+      )}
       <div className="flex flex-wrap gap-3">
         <button
           type="button"
           onClick={handleDelete}
-          className="bg-red-700 hover:bg-red-800 text-white font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-red-300 min-h-[44px]"
+          disabled={deleting}
+          aria-busy={deleting}
+          className="bg-red-700 hover:bg-red-800 disabled:opacity-60 text-white font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-red-300 min-h-[44px]"
         >
-          Sí, borrar mis datos
+          {deleting ? 'Borrando…' : 'Sí, borrar mis datos'}
         </button>
         <button
           type="button"
           onClick={() => setConfirming(false)}
+          disabled={deleting}
           className="border border-gray-300 dark:border-gray-500 font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100 min-h-[44px]"
         >
           Cancelar

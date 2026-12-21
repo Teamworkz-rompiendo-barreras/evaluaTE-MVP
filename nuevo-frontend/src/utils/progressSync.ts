@@ -93,6 +93,41 @@ function derivedContactKey(personal: Record<string, unknown>): string {
   return contactKeyFor(email, whatsapp);
 }
 
+/**
+ * EV-32: canales de contacto de un snapshot. Los snapshots legacy
+ * pueden guardar el contacto solo en `contactKey` (sin rellenar
+ * email/whatsapp): ignorarlo clasificaba como ajeno un snapshot
+ * propio heredado y disparaba una falsa recuperación tras el
+ * borrado.
+ */
+export function snapshotContacts(personal: Record<string, unknown>): AccountContacts {
+  const email = asString(personal['email']);
+  const whatsapp = asString(personal['whatsapp']);
+  if (email.trim() || whatsapp.trim()) return { email, whatsapp };
+  const key = asString(personal['contactKey']);
+  if (key.startsWith('email:')) return { email: key.slice('email:'.length), whatsapp: '' };
+  if (key.startsWith('whatsapp:')) return { email: '', whatsapp: key.slice('whatsapp:'.length) };
+  return { email: '', whatsapp: '' };
+}
+
+/**
+ * EV-32: ¿el snapshot trae identidad de alguien (nombre o
+ * contacto)? Un snapshot sin identidad —el estado reiniciado tras
+ * un borrado, o un fantasma con juegos pero sin persona— no es de
+ * nadie: es un inicio limpio, nunca una recuperación. El registro
+ * exige contacto antes de cualquier actividad, así que juegos sin
+ * identidad no pueden ser progreso real de la cuenta.
+ */
+export function snapshotHasIdentity(personal: Record<string, unknown>): boolean {
+  const contacts = snapshotContacts(personal);
+  return Boolean(
+    asString(personal['firstName']).trim() ||
+    asString(personal['lastName']).trim() ||
+    contacts.email.trim() ||
+    contacts.whatsapp.trim(),
+  );
+}
+
 export type SnapshotIdentity = 'own' | 'legacy-own' | 'foreign';
 
 /**
@@ -124,10 +159,9 @@ export function assessSnapshotIdentity(
   // EV-29); uno que coincide en algún canal sin contradecir
   // ninguno es de esta cuenta aunque solo traiga un canal.
   if (accountContacts && (accountContacts.email || accountContacts.whatsapp)) {
-    const snapContacts: AccountContacts = {
-      email: asString(personal['email']),
-      whatsapp: asString(personal['whatsapp']),
-    };
+    // EV-32: los canales del snapshot incluyen el contactKey
+    // heredado cuando email/whatsapp vienen vacíos.
+    const snapContacts = snapshotContacts(personal);
     if (contactsContradict(snapContacts, accountContacts)) return 'foreign';
     if (contactsMatch(snapContacts, accountContacts)) {
       return snapSessionId === accountId ? 'own' : 'legacy-own';
@@ -161,6 +195,31 @@ export function hydrateFromServer(
   const { accountId, accountContactKey, accountContacts, localPersonal } = options;
 
   if (accountId) {
+    // EV-32: un snapshot sin identidad no es de nadie: inicio
+    // limpio, nunca recuperación, aunque su sessionId sea de otra
+    // cuenta. Solo si el estado local propio puede rellenarlo
+    // (paso 1 recién guardado) se continúa con la hidratación.
+    if (!snapshotHasIdentity(personal)) {
+      const localContacts0: AccountContacts = {
+        email: localPersonal?.email ?? '',
+        whatsapp: localPersonal?.whatsapp ?? '',
+      };
+      const localKey0 = localPersonal
+        ? derivedContactKey(localPersonal as unknown as Record<string, unknown>)
+        : '';
+      const hasContacts0 = Boolean(accountContacts && (accountContacts.email || accountContacts.whatsapp));
+      const coherent0 = hasContacts0
+        ? !contactsContradict(localContacts0, accountContacts as AccountContacts)
+        : (!accountContactKey || !localKey0 || localKey0 === accountContactKey);
+      const matches0 = hasContacts0
+        ? contactsMatch(localContacts0, accountContacts as AccountContacts)
+        : Boolean(localKey0 && accountContactKey && localKey0 === accountContactKey);
+      const localCanFill = Boolean(localPersonal) && coherent0 &&
+        (localPersonal?.sessionId === accountId || matches0) &&
+        Boolean(localPersonal?.firstName?.trim() || localPersonal?.email?.trim() || localPersonal?.whatsapp?.trim());
+      if (!localCanFill) return { status: 'empty' };
+    }
+
     // EV-27: el sello de identidad solo se aplica con coherencia.
     // Un snapshot ajeno no se hidrata: quien sincroniza reinicia el
     // estado local y registra el incidente, porque un snapshot del
@@ -216,6 +275,12 @@ export function hydrateFromServer(
         personal['dataConsent'] = true;
       }
     }
+    // EV-32: tras el relleno, un snapshot que sigue sin identidad
+    // (estado reiniciado tras un borrado o fantasma sin persona)
+    // es un inicio limpio: no se hidrata ni dispara recuperación.
+    // La recuperación EV-28 queda solo para snapshots con datos
+    // de otra persona (detectados arriba como ajenos).
+    if (!snapshotHasIdentity(personal)) return { status: 'empty' };
     personal['sessionId'] = accountId;
     const email = typeof personal['email'] === 'string' ? personal['email'] : '';
     const whatsapp = typeof personal['whatsapp'] === 'string' ? personal['whatsapp'] : '';

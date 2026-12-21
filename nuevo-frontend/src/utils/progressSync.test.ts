@@ -76,7 +76,7 @@ test('EV-25 hydrateFromServer conserva el contacto recién guardado si el snapsh
 
 test('EV-25 hydrateFromServer no rellena desde otra identidad local (EV-23 intacto)', () => {
   const { actions, dispatch } = captureDispatch();
-  hydrateFromServer(dispatch, serverData({
+  const result = hydrateFromServer(dispatch, serverData({
     sessionId: 'sesion-temporal-anterior',
     firstName: '',
     lastName: '',
@@ -94,10 +94,10 @@ test('EV-25 hydrateFromServer no rellena desde otra identidad local (EV-23 intac
       dataConsent: true,
     },
   });
-  const payload = personalPayload(actions);
-  assert.equal(payload['firstName'], '');
-  assert.equal(payload['whatsapp'], '');
-  assert.equal(payload['sessionId'], 'acc_b');
+  // EV-32: el snapshot sin identidad no se hidrata ni se rellena
+  // desde otra identidad: inicio limpio sin despachar nada.
+  assert.equal(result.status, 'empty');
+  assert.equal(actions.length, 0);
 });
 
 test('EV-25 hydrateFromServer sin accountId no toca la identidad guardada', () => {
@@ -175,7 +175,7 @@ test('EV-27 el relleno de huecos acepta contactKey coincidente con sessionId leg
 
 test('EV-27 el relleno de huecos rechaza contactKey de otra cuenta', () => {
   const { actions, dispatch } = captureDispatch();
-  hydrateFromServer(dispatch, serverData({
+  const result = hydrateFromServer(dispatch, serverData({
     sessionId: 'usr_temporal_123',
     firstName: '',
     lastName: '',
@@ -194,9 +194,10 @@ test('EV-27 el relleno de huecos rechaza contactKey de otra cuenta', () => {
       dataConsent: true,
     },
   });
-  const payload = personalPayload(actions);
-  assert.equal(payload['firstName'], '');
-  assert.equal(payload['whatsapp'], '');
+  // EV-32: el snapshot sin identidad no se hidrata ni se rellena
+  // con datos de otra cuenta: inicio limpio sin despachar nada.
+  assert.equal(result.status, 'empty');
+  assert.equal(actions.length, 0);
 });
 
 // EV-25: el snapshot que sube el paso 1 (PUT awaited antes de
@@ -223,7 +224,7 @@ test('EV-25 buildSnapshot tras el paso 1 contiene contacto e identidad de la cue
 
 test('EV-29 el relleno de huecos rechaza sessionId propio sellado sobre campos de otra cuenta', () => {
   const { actions, dispatch } = captureDispatch();
-  hydrateFromServer(dispatch, serverData({
+  const result = hydrateFromServer(dispatch, serverData({
     sessionId: 'acc_c',
     firstName: '',
     lastName: '',
@@ -244,8 +245,47 @@ test('EV-29 el relleno de huecos rechaza sessionId propio sellado sobre campos d
       dataConsent: true,
     },
   });
-  const payload = personalPayload(actions);
-  assert.equal(payload['firstName'], '', 'los campos de A no rellenan el snapshot de C');
-  assert.equal(payload['whatsapp'], '');
-  assert.equal(payload['sessionId'], 'acc_c');
+  // EV-32: sin relleno válido, el snapshot sin identidad es
+  // inicio limpio: los campos de A nunca entran en la cuenta de C.
+  assert.equal(result.status, 'empty');
+  assert.equal(actions.length, 0, 'los campos de A no rellenan el snapshot de C');
+});
+
+// EV-32: renacer tras el borrado sin falsa recuperación.
+
+test('EV-32 assessSnapshotIdentity: contactKey propio sin campos es legacy propio', () => {
+  const legacy = { sessionId: 'acc_a', contactKey: 'whatsapp:+34600000003', email: '', whatsapp: '' };
+  assert.equal(
+    assessSnapshotIdentity(legacy, 'acc_b', 'whatsapp:+34600000003', { email: '', whatsapp: '+34600000003' }),
+    'legacy-own',
+  );
+  const foreignKeyOnly = { sessionId: 'acc_a', contactKey: 'whatsapp:+34600000002', email: '', whatsapp: '' };
+  assert.equal(
+    assessSnapshotIdentity(foreignKeyOnly, 'acc_b', 'whatsapp:+34600000003', { email: '', whatsapp: '+34600000003' }),
+    'foreign',
+  );
+});
+
+test('EV-32 hydrateFromServer con snapshot sin identidad devuelve empty sin despachar', () => {
+  const { actions, dispatch } = captureDispatch();
+  const result = hydrateFromServer(dispatch, serverData({
+    sessionId: 'acc_b',
+    firstName: '',
+    lastName: '',
+    email: '',
+    whatsapp: '',
+    completed: false,
+  }), { accountId: 'acc_b', accountContactKey: 'whatsapp:+34600000003', accountContacts: { email: '', whatsapp: '+34600000003' } });
+  assert.equal(result.status, 'empty');
+  assert.equal(actions.length, 0);
+});
+
+test('EV-32 el WhatsApp se compara por dígitos canónicos', async () => {
+  const { contactsMatch, contactsContradict } = await import('./session.ts');
+  const account = { email: '', whatsapp: '+34600000003' };
+  assert.equal(contactsMatch({ email: '', whatsapp: '34600000003' }, account), true);
+  assert.equal(contactsMatch({ email: '', whatsapp: '+34 600 000 003' }, account), true);
+  assert.equal(contactsMatch({ email: '', whatsapp: '0034600000003' }, account), true);
+  assert.equal(contactsContradict({ email: '', whatsapp: '34600000003' }, account), false);
+  assert.equal(contactsContradict({ email: '', whatsapp: '+34600000004' }, account), true);
 });
