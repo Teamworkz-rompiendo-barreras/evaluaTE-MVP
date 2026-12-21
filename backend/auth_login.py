@@ -13,6 +13,7 @@ Canales:
 Anti-enumeración: request-code responde siempre igual exista o no la
 cuenta.
 """
+import hmac
 import logging
 import os
 import re
@@ -265,7 +266,7 @@ async def whatsapp_confirm(request: Request):
     """Confirmación manual del equipo (MVP sin Cloud API automática)."""
     engine = _engine_or_503()
     admin_token = os.getenv("ADMIN_TOKEN", "")
-    if not admin_token or request.headers.get("x-admin-token") != admin_token:
+    if not admin_token or not hmac.compare_digest(request.headers.get("x-admin-token", ""), admin_token):
         raise HTTPException(status_code=403, detail="No autorizado.")
     body = await _json_body(request)
     phone = acc.normalize_phone(str(body.get("whatsapp", "")))

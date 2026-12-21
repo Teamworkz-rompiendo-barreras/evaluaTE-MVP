@@ -11,6 +11,7 @@ import { AuthProvider } from './context/AuthContext';
 import DatosPersonalesPage from './pages/DatosPersonalesPage';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
+import EquipoConfirmarPage from './pages/EquipoConfirmarPage';
 import PreferencesStep from './features/personal/PreferencesStep';
 import GameDashboardPage from './pages/GameDashboardPage';
 import GameScenePage from './pages/GameScenePage';
@@ -146,6 +147,10 @@ root.render(
 
                   {/* EV-15: acceso sin contraseña por código */}
                   <Route path="/acceso" element={<LoginPage />} />
+
+                  {/* EV-24: confirmación manual de códigos por el equipo
+                      (interna, sin enlace público; exige la clave del equipo) */}
+                  <Route path="/equipo/confirmar" element={<EquipoConfirmarPage />} />
 
                   {/* Política de privacidad */}
                   <Route path="/privacidad" element={<PrivacidadPage />} />
