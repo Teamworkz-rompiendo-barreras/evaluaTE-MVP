@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import logo from '../assets/Logo_teamworkz.png';
 import {
+  normalizeConfirmCode,
   normalizeWhatsapp,
   outcomeForResponse,
   validateEquipoForm,
@@ -8,7 +9,8 @@ import {
 } from '../utils/equipoConfirmar';
 
 // EV-24: página interna del equipo para confirmar códigos de acceso por
-// WhatsApp. Reutiliza POST /api/auth/whatsapp-confirm (EV-15); sustituye el
+// WhatsApp. EV-26: también los códigos de registro «EV-XXXXXX».
+// Reutiliza POST /api/auth/whatsapp-confirm (EV-15); sustituye el
 // pegado de comandos en la consola del navegador usado durante las pruebas.
 // La clave del equipo vive solo en memoria de esta pestaña: no se guarda en
 // almacenamiento del navegador, no viaja en la URL y desaparece al recargar
@@ -63,7 +65,7 @@ export default function EquipoConfirmarPage() {
       const resp = await fetch('/api/auth/whatsapp-confirm', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token.trim() },
-        body: JSON.stringify({ whatsapp: normalizeWhatsapp(whatsapp), code: code.trim() }),
+        body: JSON.stringify({ whatsapp: normalizeWhatsapp(whatsapp), code: normalizeConfirmCode(code) ?? code.trim() }),
       });
       const payload = await resp.json().catch(() => ({}));
       const outcome = outcomeForResponse(resp.status, payload);
@@ -104,8 +106,9 @@ export default function EquipoConfirmarPage() {
         </h1>
         <p className="text-sm text-gray-600 dark:text-gray-400">
           Página interna de Teamworkz. Cuando una persona envíe su código por
-          WhatsApp, escribe aquí su número y el código de su mensaje para
-          confirmar su acceso. El código caduca en 10 minutos.
+          WhatsApp —de acceso (6 números) o de registro (EV-…)—, escribe aquí
+          su número y el código de su mensaje para confirmarlo. El código
+          caduca en 10 minutos.
         </p>
 
         {(errorEntries.length > 0 || serverError) && (
@@ -205,18 +208,21 @@ export default function EquipoConfirmarPage() {
             <input
               id="code"
               type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9]{6}"
-              maxLength={6}
+              inputMode="text"
+              autoComplete="off"
+              autoCapitalize="characters"
+              maxLength={12}
+              placeholder="123456 o EV-ABC123"
               value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-              className={`input mt-1 w-full text-center text-2xl tracking-widest dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.code ? 'border-red-500' : ''}`}
+              onChange={(e) => setCode(e.target.value)}
+              className={`input mt-1 w-full text-center text-2xl tracking-widest uppercase dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.code ? 'border-red-500' : ''}`}
               aria-invalid={errors.code ? 'true' : 'false'}
               aria-describedby={errors.code ? 'code-error' : 'code-help'}
             />
             <p id="code-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-              Los 6 dígitos que aparecen en el mensaje de WhatsApp recibido.
+              Código de acceso (6 números) o código de registro (EV-…), tal
+              como aparece en el mensaje de WhatsApp recibido. Puedes pegarlo
+              tal cual: aceptamos espacios y minúsculas.
             </p>
             {errors.code && (
               <p id="code-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">
@@ -243,8 +249,8 @@ export default function EquipoConfirmarPage() {
             Borrar la clave de esta pantalla
           </button>
           <p className="text-sm text-gray-600 dark:text-gray-400 mt-2">
-            Si el código ha caducado, pide a la persona que pulse «Pedir otro
-            código» en su pantalla de acceso y te envíe el nuevo.
+            Si el código ha caducado, pide a la persona que solicite uno
+            nuevo en su pantalla de acceso o de registro y te envíe el nuevo.
           </p>
         </div>
       </main>
