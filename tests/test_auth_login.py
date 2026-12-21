@@ -388,3 +388,119 @@ def test_ddl_compatible_mysql_tidb():
     assert "TEXT UNIQUE" not in ddl
     assert "VARCHAR(64) PRIMARY KEY" in ddl
     assert "LONGTEXT" in ddl
+
+
+# EV-27: defensa en servidor contra snapshots de otra cuenta y
+# tiempo real de espera del límite de códigos.
+
+
+def _account_id_of(token):
+    import jwt as pyjwt
+
+    return pyjwt.decode(token, options={"verify_signature": False})["sub"]
+
+
+def test_put_progreso_con_session_id_ajeno_422_y_fila_intacta():
+    ana = register("ana@correo.com")
+    luis = register("luis@correo.com")
+    ana_id = _account_id_of(ana["access_token"])
+    luis_id = _account_id_of(luis["access_token"])
+    ok = client.put(
+        "/api/progress", headers=auth_headers(ana["access_token"]),
+        json={"progress": {"personal": {"sessionId": ana_id, "firstName": "Ana"},
+                           "completedGames": ["g1"]}},
+    )
+    assert ok.status_code == 200
+    # Snapshot de Luis con el token de Ana: nunca se guarda.
+    foreign = client.put(
+        "/api/progress", headers=auth_headers(ana["access_token"]),
+        json={"progress": {"personal": {"sessionId": luis_id, "firstName": "Luis"},
+                           "completedGames": []}},
+    )
+    assert foreign.status_code == 422
+    mine = client.get("/api/progress", headers=auth_headers(ana["access_token"]))
+    assert mine.json()["progress"]["personal"]["firstName"] == "Ana"
+    assert mine.json()["progress"]["completedGames"] == ["g1"]
+
+
+def test_put_progreso_con_session_id_propio_o_ausente_ok():
+    ana = register("ana@correo.com")
+    ana_id = _account_id_of(ana["access_token"])
+    own = client.put(
+        "/api/progress", headers=auth_headers(ana["access_token"]),
+        json={"progress": {"personal": {"sessionId": ana_id, "firstName": "Ana"}}},
+    )
+    assert own.status_code == 200
+    absent = client.put(
+        "/api/progress", headers=auth_headers(ana["access_token"]),
+        json={"progress": {"personal": {"firstName": "Ana"}, "completedGames": ["g1"]}},
+    )
+    assert absent.status_code == 200
+    empty = client.put(
+        "/api/progress", headers=auth_headers(ana["access_token"]),
+        json={"progress": {"personal": {"sessionId": "", "firstName": "Ana"}}},
+    )
+    assert empty.status_code == 200
+
+
+def _seed_login_codes(engine, contact_key, minutes_ago_list):
+    now = acc._now()
+    with engine.begin() as conn:
+        for i, minutes in enumerate(minutes_ago_list):
+            created = acc._iso(now - timedelta(minutes=minutes))
+            conn.execute(
+                text(
+                    "INSERT INTO login_codes (id, contact_key, account_id, channel, "
+                    "code_hash, expires_at, attempts, used_at, verified_at, created_at, ip) "
+                    "VALUES (:id, :ck, 'acc_seed', 'email', 'hash', :exp, 0, NULL, NULL, :created, NULL)"
+                ),
+                {"id": f"seed-{i}-{minutes}", "ck": contact_key,
+                 "exp": acc._iso(now + timedelta(minutes=10)), "created": created},
+            )
+
+
+def _engine():
+    return acc._engine  # motor de pruebas instalado por la fixture
+
+
+def test_limite_codigos_retry_after_real_decrece():
+    register("ana@correo.com")
+    engine = _engine()
+    contact_key = acc.contact_key_for("ana@correo.com", "")
+    # 5 códigos en la ventana; el más antiguo hace 50 minutos.
+    _seed_login_codes(engine, contact_key, [50, 40, 30, 20, 10])
+    blocked = request_code({"email": "ana@correo.com"})
+    assert blocked.status_code == 429
+    message = blocked.json()["detail"]["errors"]["contact"]
+    assert message == "Espera 10 minutos antes de pedir otro código."
+    # Al envejecer el más antiguo a 58 minutos, la espera baja a 2.
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE login_codes SET created_at = :c WHERE id = 'seed-0-50'"),
+            {"c": acc._iso(acc._now() - timedelta(minutes=58))},
+        )
+    blocked2 = request_code({"email": "ana@correo.com"})
+    assert blocked2.status_code == 429
+    message2 = blocked2.json()["detail"]["errors"]["contact"]
+    assert message2 == "Espera 2 minutos antes de pedir otro código."
+
+
+def test_limite_codigos_retry_after_directo():
+    register("ana@correo.com")
+    engine = _engine()
+    contact_key = acc.contact_key_for("ana@correo.com", "")
+    _seed_login_codes(engine, contact_key, [45, 35, 25, 15, 5])
+    retry_after = None
+    try:
+        acc.create_login_code(engine, "acc_seed", contact_key, "email", "")
+    except acc.RateLimitError as rl:
+        retry_after = rl.retry_after
+    assert retry_after is not None, "debe alcanzar el límite"
+    # El más antiguo sale de la ventana dentro de ~15 minutos.
+    assert 14 * 60 < retry_after <= 15 * 60
+    assert auth_login._rate_limit_message(retry_after) == (
+        "Espera 15 minutos antes de pedir otro código."
+    )
+    assert auth_login._rate_limit_message(30) == (
+        "Espera 30 segundos antes de pedir otro código."
+    )
