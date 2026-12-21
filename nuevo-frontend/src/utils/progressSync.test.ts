@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSnapshot, hydrateFromServer } from './progressSync.ts';
+import { assessSnapshotIdentity, buildSnapshot, hydrateFromServer } from './progressSync.ts';
 import type { ServerProgress } from './progressSync.ts';
 import { personalSlice, saveContact, startSession } from '../features/personal/personalSlice.ts';
 
@@ -109,6 +109,94 @@ test('EV-25 hydrateFromServer sin accountId no toca la identidad guardada', () =
   }));
   const payload = personalPayload(actions);
   assert.equal(payload['sessionId'], 'sesion-temporal-anterior');
+});
+
+// EV-27: el sello de identidad solo se aplica con coherencia.
+
+test('EV-27 assessSnapshotIdentity: propio, legacy propio y ajeno', () => {
+  const own = { sessionId: 'acc_a', contactKey: 'whatsapp:+34600000002', whatsapp: '+34600000002', email: '' };
+  assert.equal(assessSnapshotIdentity(own, 'acc_a', 'whatsapp:+34600000002'), 'own');
+  // Caso B: sessionId ajeno pero contactKey propio → legacy propio.
+  const legacyB = { sessionId: 'usr_temporal_123', contactKey: 'whatsapp:+34600000003', whatsapp: '+34600000003', email: '' };
+  assert.equal(assessSnapshotIdentity(legacyB, 'acc_b', 'whatsapp:+34600000003'), 'legacy-own');
+  const legacyB2 = { sessionId: 'acc_a', contactKey: 'whatsapp:+34600000003', whatsapp: '+34600000003', email: '' };
+  assert.equal(assessSnapshotIdentity(legacyB2, 'acc_b', 'whatsapp:+34600000003'), 'legacy-own');
+  // Snapshot de C en la cuenta de A → ajeno.
+  const foreign = { sessionId: 'acc_c', contactKey: 'whatsapp:+34600000004', whatsapp: '+34600000004', email: '' };
+  assert.equal(assessSnapshotIdentity(foreign, 'acc_a', 'whatsapp:+34600000002'), 'foreign');
+  // Sin contacto comparable, un sessionId de otra cuenta es ajeno.
+  assert.equal(assessSnapshotIdentity({ sessionId: 'acc_c' }, 'acc_a'), 'foreign');
+  // Sin contacto comparable, sessionId temporal o ausente es legacy.
+  assert.equal(assessSnapshotIdentity({ sessionId: 'sesion-temporal' }, 'acc_a'), 'legacy-own');
+  assert.equal(assessSnapshotIdentity({}, 'acc_a'), 'legacy-own');
+});
+
+test('EV-27 hydrateFromServer con snapshot ajeno no despacha nada', () => {
+  const { actions, dispatch } = captureDispatch();
+  const result = hydrateFromServer(dispatch, serverData({
+    sessionId: 'acc_c',
+    contactKey: 'whatsapp:+34600000004',
+    firstName: 'Prueba Tres',
+    lastName: 'E2E',
+    email: '',
+    whatsapp: '+34600000004',
+    completed: true,
+  }), { accountId: 'acc_a', accountContactKey: 'whatsapp:+34600000002' });
+  assert.equal(result.status, 'foreign');
+  assert.equal(actions.length, 0);
+});
+
+test('EV-27 el relleno de huecos acepta contactKey coincidente con sessionId legacy', () => {
+  const { actions, dispatch } = captureDispatch();
+  hydrateFromServer(dispatch, serverData({
+    sessionId: 'usr_temporal_123',
+    firstName: '',
+    lastName: '',
+    email: '',
+    whatsapp: '',
+    completed: false,
+  }), {
+    accountId: 'acc_b',
+    accountContactKey: 'whatsapp:+34600000003',
+    localPersonal: {
+      sessionId: 'usr_temporal_123',
+      firstName: 'Prueba',
+      lastName: 'Dos',
+      email: '',
+      whatsapp: '+34600000003',
+      dataConsent: true,
+    },
+  });
+  const payload = personalPayload(actions);
+  assert.equal(payload['firstName'], 'Prueba');
+  assert.equal(payload['whatsapp'], '+34600000003');
+  assert.equal(payload['sessionId'], 'acc_b');
+});
+
+test('EV-27 el relleno de huecos rechaza contactKey de otra cuenta', () => {
+  const { actions, dispatch } = captureDispatch();
+  hydrateFromServer(dispatch, serverData({
+    sessionId: 'usr_temporal_123',
+    firstName: '',
+    lastName: '',
+    email: '',
+    whatsapp: '',
+    completed: false,
+  }), {
+    accountId: 'acc_b',
+    accountContactKey: 'whatsapp:+34600000003',
+    localPersonal: {
+      sessionId: 'usr_temporal_999',
+      firstName: 'Prueba',
+      lastName: 'Login',
+      email: '',
+      whatsapp: '+34600000002',
+      dataConsent: true,
+    },
+  });
+  const payload = personalPayload(actions);
+  assert.equal(payload['firstName'], '');
+  assert.equal(payload['whatsapp'], '');
 });
 
 // EV-25: el snapshot que sube el paso 1 (PUT awaited antes de

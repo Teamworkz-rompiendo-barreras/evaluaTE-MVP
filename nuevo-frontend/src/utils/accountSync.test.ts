@@ -1,0 +1,331 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createAccountSync } from './accountSync.ts';
+import type { ServerProgress } from './progressSync.ts';
+import {
+  personalSlice, saveContact, savePreferences, startSession, hydratePersonalState, resetPersonalState,
+} from '../features/personal/personalSlice.ts';
+import gameReducer, { resetGameState } from '../features/games/gameSlice.ts';
+import progressReducer, { markGameComplete, resetProgressState } from '../features/progress/progressSlice.ts';
+
+// EV-27: secuencias de aislamiento entre cuentas con los reducers
+// reales y un servidor falso por cuenta. Reproduce el agujero de la
+// E2E EV-25 (datos de C con sesión de A) y verifica que la barrera
+// de hidratación, las guardas estrictas y el sello con coherencia
+// lo cierran sin romper la reanudación legacy de la cuenta B.
+
+interface Harness {
+  state: {
+    personal: ReturnType<typeof personalSlice.getInitialState>;
+    game: ReturnType<typeof gameReducer>;
+    progress: ReturnType<typeof progressReducer>;
+  };
+  dispatch: (action: { type: string; payload?: unknown }) => unknown;
+  server: Map<string, ServerProgress>;
+  puts: Array<{ accountId: string; personal: Record<string, unknown> }>;
+  incidents: string[];
+  fetchCalls: number;
+  sync: ReturnType<typeof createAccountSync>;
+  setFetchDelay: (promise: Promise<void> | null) => void;
+}
+
+function tokenFor(accountId: string): string {
+  return `tok-${accountId}`;
+}
+
+function accountIdOf(token: string): string {
+  return token.replace('tok-', '');
+}
+
+function emptyServer(): ServerProgress {
+  return { progress: null, cv: null, report: null, updated_at: null };
+}
+
+function makeHarness(): Harness {
+  const state = {
+    personal: personalSlice.getInitialState(),
+    game: gameReducer(undefined, { type: '@@init' }),
+    progress: progressReducer(undefined, { type: '@@init' }),
+  } as Harness['state'];
+  const dispatch = (action: { type: string; payload?: unknown }) => {
+    const slice = action.type.split('/')[0];
+    if (slice === 'personal') state.personal = personalSlice.reducer(state.personal, action as never);
+    if (slice === 'game') state.game = gameReducer(state.game as never, action as never);
+    if (slice === 'progress') state.progress = progressReducer(state.progress, action as never);
+    return action;
+  };
+  const server = new Map<string, ServerProgress>();
+  const puts: Harness['puts'] = [];
+  const incidents: string[] = [];
+  let fetchDelay: Promise<void> | null = null;
+  const harness: Harness = {
+    state,
+    dispatch: dispatch as never,
+    server,
+    puts,
+    incidents,
+    fetchCalls: 0,
+    setFetchDelay: (p) => { fetchDelay = p; },
+    sync: createAccountSync({
+      fetchProgress: async (token) => {
+        harness.fetchCalls += 1;
+        if (fetchDelay) await fetchDelay;
+        const data = server.get(accountIdOf(token));
+        return data ? structuredClone(data) : emptyServer();
+      },
+      putProgress: async (token, snapshot) => {
+        const accountId = accountIdOf(token);
+        puts.push({
+          accountId,
+          personal: structuredClone(snapshot.progress.personal) as Record<string, unknown>,
+        });
+        server.set(accountId, {
+          progress: structuredClone(snapshot.progress) as unknown as ServerProgress['progress'],
+          cv: structuredClone(snapshot.cv),
+          report: structuredClone(snapshot.report),
+          updated_at: 'test',
+        });
+        return true;
+      },
+      dispatch: dispatch as never,
+      getState: () => state as never,
+      resetLocalEvaluation: () => {
+        dispatch(resetPersonalState());
+        dispatch(resetGameState());
+        dispatch(resetProgressState());
+      },
+      logIncident: (message) => { incidents.push(message); },
+    }),
+  };
+  return harness;
+}
+
+function seedServerAccount(
+  h: Harness,
+  accountId: string,
+  personal: Record<string, unknown>,
+  completedGames: string[] = [],
+): void {
+  h.server.set(accountId, {
+    progress: { personal, completedGames },
+    cv: null,
+    report: null,
+    updated_at: 'test',
+  });
+}
+
+function registerLocal(
+  h: Harness,
+  accountId: string,
+  firstName: string,
+  whatsapp: string,
+  completedGames: string[] = [],
+): void {
+  h.dispatch(saveContact({ firstName, lastName: 'E2E', email: '', whatsapp, dataConsent: true }));
+  h.dispatch(startSession({ sessionId: accountId, contactKey: `whatsapp:${whatsapp}` }));
+  h.dispatch(savePreferences({
+    jobPreferences: 'Administración', workMode: 'remoto', availability: 'completa',
+    startDate: 'inmediata', willingToRelocate: false, hasDisabilityCert: false,
+  }));
+  for (const game of completedGames) h.dispatch(markGameComplete(game));
+}
+
+function logout(h: Harness): void {
+  h.dispatch(resetPersonalState());
+  h.dispatch(resetGameState());
+  h.dispatch(resetProgressState());
+  h.sync.reset();
+}
+
+const A = { id: 'acc_a', firstName: 'Prueba Login', whatsapp: '+34600000002', contactKey: 'whatsapp:+34600000002' };
+const C = { id: 'acc_c', firstName: 'Prueba Tres', whatsapp: '+34600000004', contactKey: 'whatsapp:+34600000004' };
+const B = { id: 'acc_b', firstName: 'Prueba Dos', whatsapp: '+34600000003', contactKey: 'whatsapp:+34600000003' };
+
+test('EV-27 C→logout→login A: A recupera sus datos y ningún PUT lleva datos de C', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, A.id, {
+    sessionId: A.id, contactKey: A.contactKey, firstName: A.firstName, lastName: 'E2E',
+    email: '', whatsapp: A.whatsapp, jobPreferences: 'Administración', completed: true,
+  }, ['toma-decisiones']);
+  // Sesión de C: se registra y sincroniza (sube su snapshot vacío).
+  registerLocal(h, C.id, C.firstName, C.whatsapp);
+  await h.sync.sync(tokenFor(C.id), C.id, C.contactKey);
+  assert.equal(h.state.personal.firstName, C.firstName);
+  logout(h);
+  // Login de A.
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.equal(h.state.personal.firstName, A.firstName);
+  assert.equal(h.state.personal.sessionId, A.id);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones']);
+  // Ningún PUT a la cuenta de A con datos de C; la fila de A intacta.
+  for (const put of h.puts.filter((p) => p.accountId === A.id)) {
+    assert.equal(put.personal['sessionId'], A.id);
+    assert.notEqual(put.personal['firstName'], C.firstName);
+  }
+  assert.equal(h.server.get(A.id)?.progress?.personal?.['firstName'], A.firstName);
+});
+
+test('EV-27 C sin sessionId + GET de A nulo: reinicio y ningún PUT (S4)', async () => {
+  const h = makeHarness();
+  // Estado local de C con sessionId ausente (el agujero S4).
+  h.dispatch(hydratePersonalState({
+    firstName: C.firstName, lastName: 'E2E', email: '', whatsapp: C.whatsapp,
+    contactKey: C.contactKey, jobPreferences: 'Administración',
+  } as never));
+  assert.equal(h.state.personal.sessionId, undefined);
+  // La cuenta de A no tiene progreso en el servidor.
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.equal(h.puts.length, 0, 'ningún PUT debe salir');
+  assert.equal(h.state.personal.firstName, '', 'el estado ajeno se reinicia');
+  assert.equal(h.server.get(A.id), undefined, 'la fila de A queda intacta');
+});
+
+test('EV-27 C sin sessionId + GET de A con snapshot: manda el servidor', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, A.id, {
+    sessionId: A.id, contactKey: A.contactKey, firstName: A.firstName, lastName: 'E2E',
+    email: '', whatsapp: A.whatsapp, jobPreferences: 'Administración', completed: true,
+  }, ['toma-decisiones']);
+  h.dispatch(hydratePersonalState({
+    firstName: C.firstName, lastName: 'E2E', email: '', whatsapp: C.whatsapp,
+    contactKey: C.contactKey, jobPreferences: 'Administración',
+  } as never));
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.equal(h.state.personal.firstName, A.firstName);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones']);
+  assert.equal(h.puts.length, 0);
+});
+
+test('EV-27 A→logout→login C: simétrico, sin mezcla en ningún sentido', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, C.id, {
+    sessionId: C.id, contactKey: C.contactKey, firstName: C.firstName, lastName: 'E2E',
+    email: '', whatsapp: C.whatsapp, jobPreferences: 'Administración', completed: true,
+  });
+  registerLocal(h, A.id, A.firstName, A.whatsapp, ['toma-decisiones']);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  logout(h);
+  await h.sync.sync(tokenFor(C.id), C.id, C.contactKey);
+  assert.equal(h.state.personal.firstName, C.firstName);
+  assert.deepEqual(h.state.progress.completedGames, []);
+  for (const put of h.puts.filter((p) => p.accountId === C.id)) {
+    assert.equal(put.personal['sessionId'], C.id);
+    assert.notEqual(put.personal['firstName'], A.firstName);
+  }
+  assert.equal(h.server.get(C.id)?.progress?.personal?.['firstName'], C.firstName);
+});
+
+test('EV-27 debounce antes de hidratar no sube nada (S6)', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, A.id, {
+    sessionId: A.id, contactKey: A.contactKey, firstName: A.firstName, lastName: 'E2E',
+    email: '', whatsapp: A.whatsapp, jobPreferences: 'Administración', completed: true,
+  }, ['toma-decisiones']);
+  // Estado local de C sin sessionId y GET lento (función en frío).
+  h.dispatch(hydratePersonalState({
+    firstName: C.firstName, lastName: 'E2E', email: '', whatsapp: C.whatsapp,
+    contactKey: C.contactKey, jobPreferences: 'Administración',
+  } as never));
+  let releaseFetch: () => void = () => {};
+  h.setFetchDelay(new Promise<void>((resolve) => { releaseFetch = resolve; }));
+  const syncing = h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  const outcome = await h.sync.uploadIfAllowed(tokenFor(A.id), A.id);
+  assert.equal(outcome, 'blocked-barrier');
+  assert.equal(h.puts.length, 0, 'ningún PUT antes de completar la hidratación');
+  releaseFetch();
+  await syncing;
+  assert.equal(h.state.personal.firstName, A.firstName);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones']);
+  assert.equal(h.puts.length, 0);
+});
+
+test('EV-27 snapshot ajeno del servidor no se sella: reinicio e incidente', async () => {
+  const h = makeHarness();
+  // La fila de A contiene (por la sobrescritura anterior a EV-27)
+  // el snapshot de C.
+  seedServerAccount(h, A.id, {
+    sessionId: C.id, contactKey: C.contactKey, firstName: C.firstName, lastName: 'E2E',
+    email: '', whatsapp: C.whatsapp, jobPreferences: 'Administración', completed: true,
+  });
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.equal(h.incidents.length, 1);
+  assert.equal(h.state.personal.firstName, '', 'los datos ajenos no se aplican');
+  assert.equal(h.state.personal.sessionId, undefined);
+  assert.equal(h.puts.length, 0, 'no se re-sube ni se cementa');
+  assert.equal(h.sync.isHydratedFor(A.id), true);
+});
+
+test('EV-27 snapshot legacy de la misma cuenta (caso B) se normaliza y completa', async () => {
+  const h = makeHarness();
+  // B: sessionId heredado de sesión temporal, contactKey propio,
+  // flag completed a false pese a tener nombre y preferencias.
+  seedServerAccount(h, B.id, {
+    sessionId: 'usr_temporal_123', contactKey: B.contactKey, firstName: 'Prueba', lastName: 'Dos',
+    email: '', whatsapp: B.whatsapp, jobPreferences: 'Administración', completed: false,
+  }, ['toma-decisiones']);
+  await h.sync.sync(tokenFor(B.id), B.id, B.contactKey);
+  assert.equal(h.incidents.length, 0);
+  assert.equal(h.state.personal.sessionId, B.id);
+  assert.equal(h.state.personal.firstName, 'Prueba');
+  assert.equal(h.state.personal.completed, true, 'completed recalculado: sin bucle');
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones']);
+  // Un cambio posterior sube con la identidad propia.
+  h.dispatch(markGameComplete('pensamiento-analitico'));
+  const outcome = await h.sync.uploadIfAllowed(tokenFor(B.id), B.id);
+  assert.equal(outcome, 'uploaded');
+  assert.equal(h.puts[h.puts.length - 1]?.personal['sessionId'], B.id);
+});
+
+test('EV-27 snapshot legacy con sessionId de otra cuenta pero contacto propio se normaliza', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, B.id, {
+    sessionId: A.id, contactKey: B.contactKey, firstName: 'Prueba', lastName: 'Dos',
+    email: '', whatsapp: B.whatsapp, jobPreferences: 'Administración', completed: false,
+  });
+  await h.sync.sync(tokenFor(B.id), B.id, B.contactKey);
+  assert.equal(h.incidents.length, 0);
+  assert.equal(h.state.personal.sessionId, B.id);
+  assert.equal(h.state.personal.completed, true);
+});
+
+test('EV-27 dos sincronizaciones concurrentes por token hacen un solo GET', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, A.id, {
+    sessionId: A.id, contactKey: A.contactKey, firstName: A.firstName, lastName: 'E2E',
+    email: '', whatsapp: A.whatsapp, jobPreferences: 'Administración', completed: true,
+  });
+  await Promise.all([
+    h.sync.sync(tokenFor(A.id), A.id, A.contactKey),
+    h.sync.sync(tokenFor(A.id), A.id, A.contactKey),
+  ]);
+  assert.equal(h.fetchCalls, 1);
+  assert.equal(h.state.personal.firstName, A.firstName);
+});
+
+test('EV-27 primera sincronización con sesión propia sí sube (registro)', async () => {
+  const h = makeHarness();
+  registerLocal(h, C.id, C.firstName, C.whatsapp);
+  await h.sync.sync(tokenFor(C.id), C.id, C.contactKey);
+  assert.equal(h.puts.length, 1);
+  assert.equal(h.puts[0]?.personal['sessionId'], C.id);
+  assert.equal(h.server.get(C.id)?.progress?.personal?.['firstName'], C.firstName);
+});
+
+test('EV-27 tras hidratar, datos sin sessionId no suben: reinicio', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, A.id, {
+    sessionId: A.id, contactKey: A.contactKey, firstName: A.firstName, lastName: 'E2E',
+    email: '', whatsapp: A.whatsapp, jobPreferences: 'Administración', completed: true,
+  }, ['toma-decisiones']);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  // Corrupción posterior: estado ajeno sin sessionId en memoria.
+  h.dispatch(hydratePersonalState({
+    firstName: C.firstName, lastName: 'E2E', email: '', whatsapp: C.whatsapp,
+    contactKey: C.contactKey, jobPreferences: 'Administración',
+  } as never));
+  const outcome = await h.sync.uploadIfAllowed(tokenFor(A.id), A.id);
+  assert.equal(outcome, 'blocked-identity');
+  assert.equal(h.puts.length, 0);
+  assert.equal(h.state.personal.firstName, '', 'el estado ajeno se reinicia');
+  assert.equal(h.server.get(A.id)?.progress?.personal?.['firstName'], A.firstName);
+});

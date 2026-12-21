@@ -119,6 +119,16 @@ def send_login_code_email(to_email: str, code: str) -> None:
         smtp.send_message(msg)
 
 
+def _rate_limit_message(retry_after: int) -> str:
+    """EV-27: mensaje con el tiempo real de espera (minutos si >= 60 s)."""
+    if retry_after < 60:
+        noun = "segundo" if retry_after == 1 else "segundos"
+        return f"Espera {retry_after} {noun} antes de pedir otro código."
+    minutes = -(-retry_after // 60)
+    noun = "minuto" if minutes == 1 else "minutos"
+    return f"Espera {minutes} {noun} antes de pedir otro código."
+
+
 def _teamworkz_whatsapp() -> str:
     raw = os.getenv("WHATSAPP_TEAMWORKZ_NUMBER", "") or os.getenv("VITE_TEAMWORKZ_WHATSAPP", "")
     return re.sub(r"\D", "", raw)
@@ -159,7 +169,7 @@ async def request_code(request: Request):
             except acc.RateLimitError as rl:
                 raise HTTPException(
                     status_code=429,
-                    detail={"errors": {"contact": f"Espera {rl.retry_after} segundos antes de pedir otro código."}},
+                    detail={"errors": {"contact": _rate_limit_message(rl.retry_after)}},
                 )
         text = quote(f"Mi código EvaluaTE es {code}")
         response["wa_link"] = f"https://wa.me/{_teamworkz_whatsapp()}?text={text}"
@@ -172,7 +182,7 @@ async def request_code(request: Request):
         except acc.RateLimitError as rl:
             raise HTTPException(
                 status_code=429,
-                detail={"errors": {"contact": f"Espera {rl.retry_after} segundos antes de pedir otro código."}},
+                detail={"errors": {"contact": _rate_limit_message(rl.retry_after)}},
             )
         if smtp_configured():
             try:
@@ -331,7 +341,7 @@ async def whatsapp_registration_code(request: Request, account_id: str = Depends
     except acc.RateLimitError as rl:
         raise HTTPException(
             status_code=429,
-            detail={"errors": {"contact": f"Espera {rl.retry_after} segundos antes de pedir otro código."}},
+            detail={"errors": {"contact": _rate_limit_message(rl.retry_after)}},
         )
     return {"code": code, "whatsapp": account["phone"]}
 
@@ -396,6 +406,20 @@ async def put_progress(request: Request, account_id: str = Depends(_require_acco
                     detail={"errors": {key: "Formato de datos no válido."}},
                 )
             updates[key] = body[key]
+    # EV-27 (defensa en profundidad): un snapshot cuyo sessionId
+    # pertenece a otra cuenta nunca se guarda en esta, aunque el
+    # frontend falle. Sin sessionId se acepta: la barrera de
+    # hidratación del frontend cubre ese caso.
+    progress = updates.get("progress")
+    if isinstance(progress, dict):
+        personal = progress.get("personal")
+        if isinstance(personal, dict):
+            session_id = personal.get("sessionId")
+            if isinstance(session_id, str) and session_id and session_id != account_id:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"errors": {"progress": "Los datos no pertenecen a esta cuenta."}},
+                )
     acc.save_progress(
         engine, account_id,
         progress=updates.get("progress"), cv=updates.get("cv"), report=updates.get("report"),
