@@ -42,6 +42,21 @@ interface AuthState {
    * estado de carga en vez de estado local sin verificar.
    */
   syncPending: boolean;
+  /**
+   * EV-33: la última subida de progreso falló (red o servidor).
+   * Las pantallas lo muestran: ningún fallo de guardado puede
+   * quedar silencioso mientras la persona cree que su
+   * evaluación se guardó.
+   */
+  saveError: boolean;
+  /**
+   * EV-33: sincroniza ahora con la cuenta (refresca /me para
+   * conocer sus canales) y devuelve true si la recuperación
+   * quedó completada (el servidor ya guarda el estado propio).
+   * El paso 1 lo usa para no avanzar al paso 2 hasta verificar
+   * que la sustitución del snapshot ajeno se guardó.
+   */
+  syncNow: () => Promise<boolean>;
   signIn: (token: string, account: Account) => Promise<void>;
   signOut: () => Promise<void>;
   /**
@@ -125,6 +140,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [expired, setExpired] = useState(false);
   const [recoveryNeeded, setRecoveryNeeded] = useState(false);
   const [syncPending, setSyncPending] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   const syncRetriesRef = useRef(0);
 
   // EV-27: la sincronización vive en un coordinador con barrera de
@@ -319,13 +335,57 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const unsubscribe = store.subscribe(() => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        void accountSync.uploadIfAllowed(token, account.id).then(() => {
+        void accountSync.uploadIfAllowed(token, account.id).then((outcome) => {
           setRecoveryNeeded(accountSync.isRecoveryFor(account.id));
+          // EV-33: un fallo de subida se muestra; antes quedaba
+          // en silencio y la persona solo lo descubría al volver
+          // y encontrar su evaluación sin guardar.
+          if (outcome === 'failed') setSaveError(true);
+          else if (outcome === 'uploaded' || outcome === 'unchanged') setSaveError(false);
         });
       }, 2000);
     });
     return () => { window.clearTimeout(timer); unsubscribe(); };
   }, [accountSync, token, account, store]);
+
+  // EV-33: sincronización verificada para el paso 1 en
+  // recuperación. Refresca /me (los canales de la cuenta deben
+  // conocerse para juzgar el estado propio) y sincroniza; el
+  // resultado dice si el servidor ya guarda el estado propio.
+  const syncNow = useCallback(async (): Promise<boolean> => {
+    const tok = getStoredToken();
+    const info = getTokenInfo(tok);
+    if (!tok || !info?.isAccount || info.expired) return false;
+    let acc: Account | null = account?.id === info.sub ? account : null;
+    try {
+      const resp = await apiFetch('/api/auth/me', tok);
+      if (resp.ok) {
+        const data = await resp.json();
+        const fresh = data.account as Account;
+        if (fresh?.id === info.sub) {
+          acc = fresh;
+          setAccount(acc);
+        }
+      }
+    } catch { /* se sincroniza con lo conocido de esta cuenta */ }
+    await syncFromServer(tok, acc);
+    // Verificado = la barrera de hidratación completó, no queda
+    // recuperación pendiente y el estado local actual está
+    // guardado en el servidor (subido ahora o ya sincronizado).
+    // Sin esta última comprobación, una sincronización que
+    // hidrata un snapshot propio anterior podría dar por bueno
+    // un paso 1 cuya subida inmediata falló.
+    if (!accountSync.isHydratedFor(info.sub)) {
+      setSaveError(true);
+      return false;
+    }
+    const outcome = await accountSync.uploadIfAllowed(tok, info.sub);
+    const recovered = !accountSync.isRecoveryFor(info.sub) &&
+      (outcome === 'uploaded' || outcome === 'unchanged');
+    setRecoveryNeeded(accountSync.isRecoveryFor(info.sub));
+    setSaveError(!recovered);
+    return recovered;
+  }, [account, accountSync, syncFromServer]);
 
   const signIn = useCallback(async (tok: string, acc: Account) => {
     storeToken(tok, acc.id);
@@ -355,6 +415,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setLegacy(false);
     setRecoveryNeeded(false);
     setSyncPending(false);
+    setSaveError(false);
     try {
       await persistor.flush();
       await persistor.purge();
@@ -382,6 +443,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     expired,
     recoveryNeeded,
     syncPending,
+    saveError,
+    syncNow,
     signIn,
     signOut,
     invalidateSyncToken,

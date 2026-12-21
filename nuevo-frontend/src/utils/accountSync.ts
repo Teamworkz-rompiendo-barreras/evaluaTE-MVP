@@ -73,6 +73,21 @@
  * borrado queda invalidado (invalidateToken), un snapshot sin
  * identidad es inicio limpio (handleCleanStart) y el servidor
  * rechaza PUT con el token del borrado.
+ *
+ * EV-33 (recuperación de A en bucle silencioso, E2E 2026-12-21):
+ * con el snapshot ajeno en su fila, A completaba el paso 1 y
+ * volvía al paso 1 en blanco sin error. El juicio de estado
+ * propio exigía coincidir con el contacto de la cuenta incluso
+ * cuando ese contacto aún no se conocía en la sincronización
+ * (/me sin resolver): el paso 1 propio se juzgaba ajeno, la
+ * rama de recuperación lo reiniciaba sin subir nada y el
+ * servidor conservaba el snapshot ajeno. Correcciones: con el
+ * contacto desconocido, el sessionId exacto basta para
+ * sustituir (localStateIsOwn); la página del paso 1 verifica
+ * la sustitución con una sincronización antes de avanzar y
+ * muestra error conservando el formulario si no se guardó; y
+ * los fallos de subida con debounce dejan de ser silenciosos
+ * (saveError en AuthContext).
  */
 import type { AppDispatch, RootState } from '../app/store';
 import { buildSnapshot, hasMeaningfulLocalData, hydrateFromServer } from './progressSync';
@@ -238,13 +253,27 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
    * la cuenta, que el contacto local sea ese mismo.
    * EV-30: «ese mismo» es canal a canal (coincidir en un canal
    * sin contradecir ninguno), no igualdad de la clave única.
+   * EV-33: si el contacto de la cuenta aún no se conoce (p. ej.
+   * /me no resolvió en esta sincronización), el sessionId exacto
+   * basta: exigir coincidencia con un contacto desconocido
+   * juzgaba ajeno el paso 1 propio, la rama de recuperación lo
+   * reiniciaba sin subir nada y la persona volvía al paso 1 en
+   * blanco sin error (bucle silencioso de la E2E 2026-12-21).
+   * Un contacto desconocido no puede contradecir: la coherencia
+   * ya devuelve true en ese caso.
    */
   function localStateIsOwn(accountId: string, accountContactKey?: string, accountContacts?: AccountContacts): boolean {
     const state = deps.getState();
     if (state.personal.sessionId !== accountId) return false;
     if (!hasMeaningfulLocalData(state)) return false;
-    return contactCoherent(accountId, accountContactKey, accountContacts) &&
-      (contactMatchesAccount(accountId, accountContactKey, accountContacts) || !localContactKey());
+    if (!contactCoherent(accountId, accountContactKey, accountContacts)) return false;
+    const contacts = accountContacts ?? knownContacts.get(accountId);
+    const contactKnown = Boolean(
+      (contacts && (contacts.email || contacts.whatsapp)) ||
+      (accountContactKey ?? knownContactKeys.get(accountId)),
+    );
+    if (!contactKnown) return true;
+    return contactMatchesAccount(accountId, accountContactKey, accountContacts) || !localContactKey();
   }
 
   /**
