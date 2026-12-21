@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getStoredToken, getTokenInfo, storeToken } from '../utils/session';
+import { getStoredToken, getTokenInfo } from '../utils/session';
+import {
+  markWhatsAppConfirmed,
+  markWhatsAppSent,
+  readStoredWhatsAppCode,
+  resolveInitialWhatsAppPhase,
+  storeWhatsAppCode,
+  wasWhatsAppConfirmed,
+  wasWhatsAppSent,
+  type WhatsAppPhase,
+} from '../utils/whatsappVerificationState';
 
 /**
  * Verificación gratuita de WhatsApp sin servicios de pago (EV-02).
@@ -10,58 +20,66 @@ import { getStoredToken, getTokenInfo, storeToken } from '../utils/session';
  *
  * EV-26: el código «EV-XXXXXX» lo emite el servidor para la cuenta con
  * sesión (antes nacía en el navegador y el equipo no podía verificarlo).
- * El equipo lo confirma en /equipo/confirmar o llega por webhook, y este
- * componente comprueba la confirmación real con /api/auth/whatsapp-status.
+ * El equipo lo confirma en /equipo/confirmar o llega por webhook.
  * El código caduca en 10 minutos; se puede pedir uno nuevo. El paso sigue
  * siendo opcional y nunca bloquea la evaluación.
+ *
+ * EV-31: la confirmación se consulta en la marca persistente de la
+ * cuenta (GET /api/auth/whatsapp-verification), sin renovar la
+ * sesión ni consumir códigos. Antes la comprobación canjeaba el
+ * código, renovaba el token y la resincronización remontaba este
+ * componente en «pendiente», borrando el «confirmado» de pantalla.
+ * La marca de confirmado de la pestaña y la consulta al montar
+ * hacen que el estado sobreviva a remontajes y recargas, y el
+ * estado «no disponible» es reintentable.
  *
  * Configuración: VITE_TEAMWORKZ_WHATSAPP con el número en formato
  * internacional sin '+' (p. ej. 34600000000). Si no está definido, el
  * componente no se muestra.
  */
 
-type Phase = 'loading' | 'ready' | 'checking' | 'pending' | 'confirmed' | 'unavailable';
-
-const CODE_KEY = 'whatsapp-verification-code';
-const SENT_KEY = 'whatsapp-verification-sent';
-
-function readStoredCode(normalized: string): string | null {
-  try {
-    const raw = sessionStorage.getItem(CODE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { code?: string; whatsapp?: string };
-    // EV-23: el código pertenece a un número concreto; si el número
-    // cambia, no se reutiliza.
-    return parsed.code && parsed.whatsapp === normalized ? parsed.code : null;
-  } catch {
-    return null;
-  }
-}
-
-function storeCode(code: string, normalized: string): void {
-  try {
-    sessionStorage.setItem(CODE_KEY, JSON.stringify({ code, whatsapp: normalized }));
-  } catch { /* ignore */ }
-}
-
 export default function WhatsAppVerification({ whatsapp }: { whatsapp: string }) {
   const teamNumber = (import.meta.env['VITE_TEAMWORKZ_WHATSAPP'] as string | undefined)?.replace(/\D/g, '');
   const normalized = whatsapp.replace(/[\s-]/g, '');
-  const [code, setCode] = useState<string | null>(() => readStoredCode(normalized));
-  const [phase, setPhase] = useState<Phase>(() => {
-    try {
-      if (sessionStorage.getItem(SENT_KEY) === normalized) return 'pending';
-    } catch { /* ignore */ }
-    return readStoredCode(normalized) ? 'ready' : 'loading';
-  });
+  const [code, setCode] = useState<string | null>(() => readStoredWhatsAppCode(normalized));
+  const [phase, setPhase] = useState<WhatsAppPhase>(() => resolveInitialWhatsAppPhase({
+    confirmed: wasWhatsAppConfirmed(normalized),
+    sent: wasWhatsAppSent(normalized),
+    hasStoredCode: Boolean(readStoredWhatsAppCode(normalized)),
+  }));
   const [message, setMessage] = useState('');
   const requestedRef = useRef(false);
+
+  /**
+   * EV-31: consulta la marca persistente de la cuenta. Devuelve
+   * true si el WhatsApp ya consta confirmado (y deja la marca de
+   * pestaña puesta antes de cualquier otra cosa).
+   */
+  const checkPersistentVerification = useCallback(async (): Promise<boolean> => {
+    const token = getStoredToken();
+    const info = getTokenInfo(token);
+    if (!token || !info?.isAccount || info.expired) return false;
+    try {
+      const resp = await fetch('/api/auth/whatsapp-verification', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!resp.ok) return false;
+      const payload = await resp.json().catch(() => ({})) as { verified?: boolean };
+      if (payload.verified) {
+        markWhatsAppConfirmed(normalized);
+        setPhase('confirmed');
+        return true;
+      }
+    } catch { /* la comprobación manual sigue disponible */ }
+    return false;
+  }, [normalized]);
 
   const requestCode = useCallback(async () => {
     const token = getStoredToken();
     const info = getTokenInfo(token);
     if (!token || !info?.isAccount || info.expired) {
       setPhase('unavailable');
+      setMessage('Necesitas una sesión activa para confirmar tu WhatsApp. Puedes seguir con tu evaluación.');
       return;
     }
     setPhase('loading');
@@ -77,28 +95,50 @@ export default function WhatsAppVerification({ whatsapp }: { whatsapp: string })
         detail?: { errors?: { contact?: string; whatsapp?: string } };
       };
       if (resp.ok && payload.code) {
-        storeCode(payload.code, normalized);
+        storeWhatsAppCode(payload.code, normalized);
         setCode(payload.code);
         setPhase('ready');
         return;
       }
       if (resp.status === 429) {
+        // EV-31: el 429 ya no es un callejón: se muestra la espera
+        // y el estado no disponible ofrece reintentar.
         setPhase(code ? 'ready' : 'unavailable');
         setMessage(payload.detail?.errors?.contact ?? 'Espera un minuto antes de pedir otro código.');
         return;
       }
       setPhase('unavailable');
+      setMessage('No hemos podido preparar tu código ahora. Inténtalo de nuevo en unos segundos.');
     } catch {
       setPhase('unavailable');
+      setMessage('No hemos podido preparar tu código ahora. Inténtalo de nuevo en unos segundos.');
     }
   }, [normalized, code]);
+
+  /** EV-31: reintento del estado no disponible (verificación y código). */
+  const retry = useCallback(async () => {
+    setMessage('');
+    if (await checkPersistentVerification()) return;
+    await requestCode();
+  }, [checkPersistentVerification, requestCode]);
 
   useEffect(() => {
     if (!whatsapp || !teamNumber || requestedRef.current) return;
     requestedRef.current = true;
-    if (!readStoredCode(normalized)) {
-      void requestCode();
-    }
+    void (async () => {
+      // EV-31: primero la marca persistente de la cuenta; si ya
+      // está confirmado no se pide código. Si la pestaña ya marcó
+      // «ya lo he enviado», comprobar una vez al montar para
+      // reflejar confirmaciones hechas mientras no se miraba.
+      if (await checkPersistentVerification()) return;
+      if (wasWhatsAppSent(normalized)) {
+        setPhase('pending');
+        return;
+      }
+      if (!readStoredWhatsAppCode(normalized)) {
+        await requestCode();
+      }
+    })();
     // Solo al montar: el código guardado de esta pestaña se reutiliza.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -106,34 +146,10 @@ export default function WhatsAppVerification({ whatsapp }: { whatsapp: string })
   const checkStatus = useCallback(async () => {
     setPhase('checking');
     setMessage('');
-    try {
-      const resp = await fetch('/api/auth/whatsapp-status', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ whatsapp: normalized }),
-      });
-      const payload = await resp.json().catch(() => ({})) as {
-        verified?: boolean;
-        access_token?: string;
-        account?: { id?: string };
-      };
-      if (resp.ok && payload.verified) {
-        // La confirmación canjea el código y renueva la sesión de la
-        // misma cuenta; guardarla mantiene la sesión fresca.
-        if (payload.access_token && payload.account?.id) {
-          storeToken(payload.access_token, payload.account.id);
-        }
-        try { sessionStorage.setItem(SENT_KEY, normalized); } catch { /* ignore */ }
-        setPhase('confirmed');
-        return;
-      }
-      try { sessionStorage.setItem(SENT_KEY, normalized); } catch { /* ignore */ }
-      setPhase('pending');
-    } catch {
-      setPhase('pending');
-      setMessage('No hemos podido comprobarlo ahora. Vuelve a intentarlo en unos segundos.');
-    }
-  }, [normalized]);
+    markWhatsAppSent(normalized);
+    if (await checkPersistentVerification()) return;
+    setPhase('pending');
+  }, [checkPersistentVerification, normalized]);
 
   if (!whatsapp || !teamNumber) return null;
 
@@ -151,9 +167,21 @@ export default function WhatsAppVerification({ whatsapp }: { whatsapp: string })
     return (
       <div className="bg-blue-50 dark:bg-slate-800 border border-blue-200 dark:border-slate-600 rounded-lg p-4" role="status">
         <h2 className="font-semibold dark:text-gray-100 mb-1">Confirma tu WhatsApp (opcional)</h2>
-        <p className="text-sm text-gray-700 dark:text-gray-300">
+        <p className="text-sm text-gray-700 dark:text-gray-300 mb-3">
           La confirmación por WhatsApp no está disponible en este momento. No pasa nada: puedes seguir con tu evaluación y te contactaremos por el canal que dejaste.
         </p>
+        <div aria-live="polite">
+          {message && (
+            <p className="text-sm text-gray-700 dark:text-gray-300 mb-3">{message}</p>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => void retry()}
+          className="border border-gray-300 dark:border-gray-500 font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100"
+        >
+          Reintentar
+        </button>
       </div>
     );
   }
