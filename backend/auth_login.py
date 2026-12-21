@@ -348,6 +348,13 @@ async def whatsapp_registration_code(request: Request, account_id: str = Depends
 
 @router.post("/api/auth/whatsapp-status")
 async def whatsapp_status(request: Request):
+    """Canje del acceso por WhatsApp (EV-31: solo códigos de acceso).
+
+    Un código de registro verificado confirma el número (marca
+    persistente en la cuenta) pero no emite sesión: la sesión ya
+    existe cuando se pide el EV- y su estado se consulta con
+    GET /api/auth/whatsapp-verification.
+    """
     engine = _engine_or_503()
     body = await _json_body(request)
     whatsapp = str(body.get("whatsapp", ""))
@@ -355,18 +362,43 @@ async def whatsapp_status(request: Request):
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
     contact_key = acc.contact_key_for("", whatsapp)
-    row = acc.find_verified_code(engine, contact_key)
-    if not row:
-        return {"verified": False}
-    acc.consume_code(engine, row["id"])
-    account = acc.find_account_by_id(engine, row["account_id"])
+    row = acc.find_verified_code(engine, contact_key, acc.PURPOSE_LOGIN)
+    if row:
+        acc.consume_code(engine, row["id"])
+        account = acc.find_account_by_id(engine, row["account_id"])
+        if not account:
+            return {"verified": False}
+        return {
+            "verified": True,
+            "access_token": _account_token(account["id"]),
+            "token_type": "bearer",
+            "account": acc.public_account(account),
+        }
+    registration = acc.find_verified_code(engine, contact_key, acc.PURPOSE_REGISTRATION)
+    if registration:
+        acc.consume_code(engine, registration["id"])
+        account = acc.find_account_by_id(engine, registration["account_id"])
+        if account:
+            return {"verified": True, "account": acc.public_account(account)}
+    return {"verified": False}
+
+
+@router.get("/api/auth/whatsapp-verification")
+async def whatsapp_verification(account_id: str = Depends(_require_account)):
+    """EV-31: ¿consta confirmado el WhatsApp de la cuenta con sesión?
+
+    Lee la marca persistente de la cuenta: no emite token, no
+    consume códigos y no depende de que el código siga vigente.
+    """
+    engine = _engine_or_503()
+    account = acc.find_account_by_id(engine, account_id)
     if not account:
-        return {"verified": False}
+        raise HTTPException(status_code=401, detail="Sesión no válida. Accede con tu código.")
+    verified_at = account.get("whatsapp_verified_at") if account.get("phone") else None
     return {
-        "verified": True,
-        "access_token": _account_token(account["id"]),
-        "token_type": "bearer",
-        "account": acc.public_account(account),
+        "verified": bool(verified_at),
+        "whatsapp": account.get("phone"),
+        "verified_at": verified_at,
     }
 
 

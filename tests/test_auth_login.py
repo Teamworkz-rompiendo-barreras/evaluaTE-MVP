@@ -351,6 +351,110 @@ def test_codigo_registro_requiere_sesion_y_whatsapp():
     assert resp.status_code == 422
 
 
+def _confirm_whatsapp(whatsapp, code):
+    resp = client.post(
+        "/api/auth/whatsapp-confirm",
+        headers={"X-Admin-Token": "test-admin-token"},
+        json={"whatsapp": whatsapp, "code": code},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp
+
+
+def _login_code_from_link(whatsapp):
+    resp = request_code({"whatsapp": whatsapp})
+    assert resp.status_code == 200, resp.text
+    return "".join(ch for ch in resp.json()["wa_link"] if ch.isdigit())[-6:]
+
+
+def test_ev31_marca_persistente_tras_confirmar_ev():
+    """EV-31: confirmar el EV- deja la marca en la cuenta; el
+    endpoint autenticado la devuelve sin consumir códigos y sigue
+    confirmada tras el canje por whatsapp-status."""
+    ana = register(email="", whatsapp="+34666666666")
+    token = ana["access_token"]
+    before = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
+    assert before.json()["verified"] is False
+    code = _registration_code(token)
+    _confirm_whatsapp("+34666666666", code)
+    after = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
+    assert after.json()["verified"] is True
+    assert after.json()["whatsapp"] == "+34666666666"
+    assert after.json()["verified_at"]
+    # Consultar no consume: el canje sigue disponible una vez.
+    again = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
+    assert again.json()["verified"] is True
+    status = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34666666666"})
+    assert status.json()["verified"] is True
+    assert "access_token" not in status.json()
+    # Tras el canje, la marca persistente sigue confirmada.
+    final = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
+    assert final.json()["verified"] is True
+    me = client.get("/api/auth/me", headers=auth_headers(token))
+    assert me.json()["account"]["whatsappVerified"] is True
+
+
+def test_ev31_verification_requiere_sesion():
+    denied = client.get("/api/auth/whatsapp-verification")
+    assert denied.status_code == 401
+
+
+def test_ev31_codigo_acceso_no_deja_huerfano_ev_verificado():
+    """EV-31: emitir un código de acceso después de verificar el
+    EV- no borra la verificación del registro (finalidades
+    separadas), y el acceso sigue canjeándose con su código."""
+    ana = register(email="", whatsapp="+34677777777")
+    token = ana["access_token"]
+    ev_code = _registration_code(token)
+    _confirm_whatsapp("+34677777777", ev_code)
+    # Código de acceso nuevo: no sustituye al EV- verificado.
+    login_code = _login_code_from_link("+34677777777")
+    verification = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
+    assert verification.json()["verified"] is True
+    status = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34677777777"})
+    assert status.json()["verified"] is True
+    assert "access_token" not in status.json()
+    # El código de acceso sigue vigente tras canjear el EV-.
+    _confirm_whatsapp("+34677777777", login_code)
+    login_status = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34677777777"})
+    assert login_status.json()["verified"] is True
+    assert login_status.json()["access_token"]
+
+
+def test_ev31_espera_reenvio_por_finalidad():
+    """EV-31: la espera de 60 s no bloquea el EV- tras un código de
+    acceso (antes el 429 dejaba la pantalla en «no disponible»)."""
+    ana = register(email="", whatsapp="+34688888888")
+    _login_code_from_link("+34688888888")
+    # Sin esperar 60 s, el EV- se emite porque es otra finalidad.
+    code = _registration_code(ana["access_token"])
+    assert code.startswith("EV-")
+    # La espera sí aplica dentro de la misma finalidad.
+    resp = client.post("/api/auth/whatsapp-registration-code",
+                       headers=auth_headers(ana["access_token"]))
+    assert resp.status_code == 429
+
+
+def test_ev31_cambio_de_numero_reinicia_marca():
+    """EV-31: si la cuenta cambia su WhatsApp, la marca del número
+    anterior no se hereda."""
+    ana = register(email="ana@correo.com", whatsapp="+34699999998")
+    token = ana["access_token"]
+    code = _registration_code(token)
+    _confirm_whatsapp("+34699999998", code)
+    before = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
+    assert before.json()["verified"] is True
+    # La propia cuenta corrige su número desde el registro con sesión.
+    resp = client.post("/api/register/contact", headers=auth_headers(token), json={
+        "firstName": "Ana", "lastName": "Prueba", "email": "ana@correo.com",
+        "whatsapp": "+34699999997", "dataConsent": True,
+    })
+    assert resp.status_code == 200, resp.text
+    after = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
+    assert after.json()["whatsapp"] == "+34699999997"
+    assert after.json()["verified"] is False
+
+
 def test_sin_smtp_en_produccion_503(monkeypatch):
     register()
     monkeypatch.setattr(auth_login, "smtp_configured", lambda: False)

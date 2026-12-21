@@ -137,6 +137,9 @@ export function clearWhatsAppVerification(): void {
   try {
     sessionStorage.removeItem('whatsapp-verification-code');
     sessionStorage.removeItem('whatsapp-verification-sent');
+    // EV-31: la marca de confirmado también se limpia al cerrar
+    // sesión; otra cuenta en esta pestaña no la hereda.
+    sessionStorage.removeItem('whatsapp-verification-confirmed');
   } catch { /* ignore */ }
 }
 
@@ -159,5 +162,6 @@ export function clearDeviceEvaluationData(): void {
     sessionStorage.removeItem(USER_ID_KEY);
     sessionStorage.removeItem('whatsapp-verification-code');
     sessionStorage.removeItem('whatsapp-verification-sent');
+    sessionStorage.removeItem('whatsapp-verification-confirmed');
   } catch { /* ignore */ }
 }
