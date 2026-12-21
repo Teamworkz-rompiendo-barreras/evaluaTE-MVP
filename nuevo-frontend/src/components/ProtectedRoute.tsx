@@ -5,6 +5,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import type { RootState } from '@/app/store';
 import { useSentry } from '../hooks/useSentry';
 import { useAuth } from '../context/AuthContext';
+import { hasRegistrationContact, registrationResumePath } from '../utils/registrationResume';
 
 interface Props {
   step: 'contact' | 'preferences' | 'games' | 'uploadCV' | 'resultados';
@@ -20,7 +21,7 @@ export default function ProtectedRoute({ step, children }: Props) {
 
   // Memoizar las verificaciones para evitar recálculos innecesarios
   const routeChecks = useMemo(() => {
-    const hasContactData = Boolean(personal.firstName && personal.lastName);
+    const hasContactData = hasRegistrationContact(personal);
     const hasPreferences = Boolean(
       personal.jobPreferences &&
       (
@@ -95,13 +96,15 @@ export default function ProtectedRoute({ step, children }: Props) {
 
     case 'games':
       if (!routeChecks.hasPersonalData) {
-        return redirectTo('/register/contact');
+        // EV-25: con sesión y contacto guardado, la reanudación es
+        // el paso 2; el paso 1 solo cuando faltan los datos.
+        return redirectTo(registrationResumePath(personal));
       }
       return <>{children}</>;
 
     case 'uploadCV':
       if (!routeChecks.hasPersonalData) {
-        return redirectTo('/register/contact');
+        return redirectTo(registrationResumePath(personal));
       }
       if (!routeChecks.hasCompletedAllGames) {
         return redirectTo('/games');
@@ -113,7 +116,7 @@ export default function ProtectedRoute({ step, children }: Props) {
 
     case 'resultados':
       if (!routeChecks.hasPersonalData) {
-        return redirectTo('/register/contact');
+        return redirectTo(registrationResumePath(personal));
       }
       if (!routeChecks.hasCompletedAllGames) {
         return redirectTo('/games');

@@ -59,8 +59,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (!resp.ok) return;
       const data = await resp.json();
       if (data.progress) {
-        // El servidor manda si tiene datos de la cuenta.
-        hydrateFromServer(dispatch, data);
+        // El servidor manda si tiene datos de la cuenta. EV-25: la
+        // hidratación normaliza la identidad al titular del token y
+        // no pisa el contacto recién guardado de la misma cuenta.
+        hydrateFromServer(dispatch, data, {
+          accountId: getTokenInfo(tok)?.sub,
+          localPersonal: store.getState().personal,
+        });
         lastSyncedRef.current = JSON.stringify(buildSnapshot(store.getState()));
       } else if (hasMeaningfulLocalData(store.getState())) {
         // EV-23: nunca subir el estado local de otra identidad a una
