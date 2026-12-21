@@ -50,11 +50,25 @@
  * contacto además de sessionId exacto, y las pantallas esperan
  * a la sincronización (isSyncPendingFor) en vez de mostrar
  * estado sin verificar.
+ *
+ * EV-30 (bucle de recuperación, E2E 2026-12-21): la cuenta C
+ * tiene correo y WhatsApp; su fila guardaba un snapshot ajeno y
+ * la recuperación EV-28 entró en bucle: el paso 1 se enviaba y
+ * volvía vacío con el aviso de recuperación. La coherencia de
+ * EV-29 comparaba la clave única de contacto, que prefiere el
+ * correo (email:… según /me), con la del estado local enviado
+ * solo por WhatsApp (whatsapp:…): el estado propio se
+ * descartaba antes de sincronizar y la sustitución nunca
+ * ocurría. Corrección: coherencia canal a canal (coincidir en
+ * un canal sin contradecir ninguno), adopción del estado con
+ * el contacto de la cuenta en recuperación, y descarte solo
+ * del estado realmente ajeno.
  */
 import type { AppDispatch, RootState } from '../app/store';
 import { buildSnapshot, hasMeaningfulLocalData, hydrateFromServer } from './progressSync';
 import type { ServerProgress } from './progressSync';
-import { contactKeyFor } from './session';
+import { contactKeyFor, contactsContradict, contactsMatch } from './session';
+import type { AccountContacts } from './session';
 
 export interface AccountSyncDeps {
   /** GET /api/progress; null si no se resolvió (red o error HTTP). */
@@ -65,6 +79,15 @@ export interface AccountSyncDeps {
   getState: () => RootState;
   /** Reinicia los slices de la evaluación y olvida la verificación de WhatsApp. */
   resetLocalEvaluation: () => void;
+  /**
+   * EV-30: adopta el estado local como de esta cuenta (sessionId
+   * = id de la cuenta). Solo se invoca cuando el contacto local
+   * coincide con un canal de la cuenta y no contradice ninguno:
+   * en recuperación, el paso 1 recién enviado puede traer un
+   * sessionId temporal o de una sesión anterior y debe poder
+   * sustituir al snapshot ajeno en vez de descartarse.
+   */
+  adoptLocalIdentity?: (accountId: string) => void;
   /** Registro de incidentes de aislamiento (por defecto, consola). */
   logIncident?: (message: string) => void;
 }
@@ -77,7 +100,7 @@ export type UploadOutcome =
   | 'failed';
 
 export interface AccountSync {
-  sync: (token: string, accountId: string, accountContactKey?: string) => Promise<void>;
+  sync: (token: string, accountId: string, accountContactKey?: string, accountContacts?: AccountContacts) => Promise<void>;
   uploadIfAllowed: (token: string, accountId: string) => Promise<UploadOutcome>;
   isHydratedFor: (accountId: string) => boolean;
   /**
@@ -93,7 +116,7 @@ export interface AccountSync {
    * pestaña deshizo con una hidratación tardía). Devuelve true
    * si descartó datos.
    */
-  dropForeignLocalState: (accountId: string, accountContactKey?: string) => boolean;
+  dropForeignLocalState: (accountId: string, accountContactKey?: string, accountContacts?: AccountContacts) => boolean;
   /** EV-28: el servidor guarda un snapshot ajeno y la cuenta debe recuperarse completando su registro. */
   isRecoveryFor: (accountId: string) => boolean;
   reset: () => void;
@@ -119,6 +142,11 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
   let generation = 0;
   const inFlight = new Map<string, Promise<void>>();
   const knownContactKeys = new Map<string, string>();
+  // EV-30: canales conocidos de cada cuenta (correo y WhatsApp
+  // según /me). La coherencia se compara canal a canal: la clave
+  // única prefiere el correo y rechazaba el estado propio de una
+  // cuenta dual enviado solo por WhatsApp.
+  const knownContacts = new Map<string, AccountContacts>();
 
   function serializeCurrent(): string {
     return JSON.stringify(buildSnapshot(deps.getState()));
@@ -133,17 +161,49 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     return contactKeyFor(email, whatsapp);
   }
 
+  /** Canales de contacto del estado local. */
+  function localContacts(): AccountContacts {
+    const p = deps.getState().personal;
+    return { email: p.email ?? '', whatsapp: p.whatsapp ?? '' };
+  }
+
+  function rememberContacts(accountId: string, accountContactKey?: string, accountContacts?: AccountContacts): void {
+    if (accountContactKey) knownContactKeys.set(accountId, accountContactKey);
+    if (accountContacts && (accountContacts.email || accountContacts.whatsapp)) {
+      knownContacts.set(accountId, accountContacts);
+    }
+  }
+
   /**
    * EV-29: coherencia de contacto del estado local con la cuenta.
    * Un sessionId sellado sobre campos de otra persona (p. ej. por
    * una hidratación anterior defectuosa) no basta: si el contacto
    * local contradice el de la cuenta, el estado es ajeno.
+   * EV-30: la comparación es canal a canal cuando se conocen los
+   * canales de la cuenta; la clave única (que prefiere el
+   * correo) rechazaba el estado propio de una cuenta con correo
+   * y WhatsApp enviado solo por WhatsApp.
    */
-  function contactCoherent(accountId: string, accountContactKey?: string): boolean {
+  function contactCoherent(accountId: string, accountContactKey?: string, accountContacts?: AccountContacts): boolean {
+    const contacts = accountContacts ?? knownContacts.get(accountId);
+    if (contacts && (contacts.email || contacts.whatsapp)) {
+      return !contactsContradict(localContacts(), contacts);
+    }
     const known = accountContactKey ?? knownContactKeys.get(accountId);
     if (!known) return true;
     const local = localContactKey();
     return !local || local === known;
+  }
+
+  /** ¿El contacto local coincide con algún canal de la cuenta sin contradecir ninguno? */
+  function contactMatchesAccount(accountId: string, accountContactKey?: string, accountContacts?: AccountContacts): boolean {
+    const contacts = accountContacts ?? knownContacts.get(accountId);
+    if (contacts && (contacts.email || contacts.whatsapp)) {
+      return contactsMatch(localContacts(), contacts) && !contactsContradict(localContacts(), contacts);
+    }
+    const known = accountContactKey ?? knownContactKeys.get(accountId);
+    if (!known) return false;
+    return localContactKey() === known;
   }
 
   /**
@@ -151,22 +211,42 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
    * al snapshot ajeno del servidor? Exige sessionId exacto de la
    * cuenta, datos significativos y, si se conoce el contacto de
    * la cuenta, que el contacto local sea ese mismo.
+   * EV-30: «ese mismo» es canal a canal (coincidir en un canal
+   * sin contradecir ninguno), no igualdad de la clave única.
    */
-  function localStateIsOwn(accountId: string, accountContactKey?: string): boolean {
+  function localStateIsOwn(accountId: string, accountContactKey?: string, accountContacts?: AccountContacts): boolean {
     const state = deps.getState();
     if (state.personal.sessionId !== accountId) return false;
     if (!hasMeaningfulLocalData(state)) return false;
-    if (accountContactKey) {
-      const localKey = contactKeyFor(state.personal.email ?? '', state.personal.whatsapp ?? '');
-      if (localKey !== accountContactKey) return false;
-    }
-    return true;
+    return contactCoherent(accountId, accountContactKey, accountContacts) &&
+      (contactMatchesAccount(accountId, accountContactKey, accountContacts) || !localContactKey());
   }
 
-  async function doSync(token: string, accountId: string, accountContactKey?: string): Promise<void> {
+  /**
+   * EV-30: ¿puede el estado local adoptarse como de esta cuenta?
+   * En recuperación, el paso 1 recién enviado puede traer un
+   * sessionId temporal, ausente o de una sesión anterior de la
+   * misma persona: si su contacto coincide con un canal de la
+   * cuenta y no contradice ninguno, es suyo y debe sustituir al
+   * snapshot ajeno en vez de descartarse. Un estado cuyo
+   * contacto contradice el de la cuenta nunca se adopta.
+   */
+  function localStateAdoptable(accountId: string, accountContactKey?: string, accountContacts?: AccountContacts): boolean {
+    if (!hasMeaningfulLocalData(deps.getState())) return false;
+    return contactMatchesAccount(accountId, accountContactKey, accountContacts);
+  }
+
+  function adoptIfNeeded(accountId: string): void {
+    if (deps.getState().personal.sessionId !== accountId) {
+      deps.adoptLocalIdentity?.(accountId);
+    }
+  }
+
+  async function doSync(token: string, accountId: string, accountContactKey?: string, accountContacts?: AccountContacts): Promise<void> {
     const gen = generation;
-    if (accountContactKey) knownContactKeys.set(accountId, accountContactKey);
+    rememberContacts(accountId, accountContactKey, accountContacts);
     const contactKey = accountContactKey ?? knownContactKeys.get(accountId);
+    const contacts = accountContacts ?? knownContacts.get(accountId);
     const data = await deps.fetchProgress(token);
     // EV-29: si la sesión se cerró (reset) mientras el GET estaba
     // en vuelo, su resultado ya no pertenece a ninguna sesión
@@ -181,6 +261,7 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
       const result = hydrateFromServer(deps.dispatch, data, {
         accountId,
         accountContactKey: contactKey,
+        accountContacts: contacts,
         localPersonal: deps.getState().personal,
       });
       if (result.status === 'foreign') {
@@ -190,7 +271,12 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
         // devolvía al paso 1 vacío una y otra vez. Si la subida
         // falla, el estado propio se conserva y la subida con
         // debounce reintentará: nunca se descarta.
-        if (localStateIsOwn(accountId, contactKey)) {
+        // EV-30: el estado propio incluye el adoptable (contacto
+        // de la cuenta con sessionId aún no adoptado): se adopta
+        // antes de sustituir, para que el PUT lleve el sessionId
+        // de la cuenta y el servidor lo acepte.
+        if (localStateIsOwn(accountId, contactKey, contacts) || localStateAdoptable(accountId, contactKey, contacts)) {
+          adoptIfNeeded(accountId);
           const snapshot = buildSnapshot(deps.getState());
           const ok = await deps.putProgress(token, snapshot);
           if (gen !== generation) return;
@@ -225,10 +311,11 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     } else if (hasMeaningfulLocalData(deps.getState())) {
       // Sin snapshot en el servidor no hay nada ajeno que recuperar.
       recoveryFor = null;
-      if (localStateIsOwn(accountId, contactKey)) {
+      if (localStateIsOwn(accountId, contactKey, contacts) || localStateAdoptable(accountId, contactKey, contacts)) {
         // Primera sincronización tras registrarse: sube lo local,
         // solo porque la sesión local es exactamente esta cuenta
         // y su contacto no contradice el de la cuenta (EV-29).
+        adoptIfNeeded(accountId);
         const snapshot = buildSnapshot(deps.getState());
         const ok = await deps.putProgress(token, snapshot);
         if (gen !== generation) return;
@@ -246,10 +333,10 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     hydratedFor = accountId;
   }
 
-  function sync(token: string, accountId: string, accountContactKey?: string): Promise<void> {
+  function sync(token: string, accountId: string, accountContactKey?: string, accountContacts?: AccountContacts): Promise<void> {
     const existing = inFlight.get(token);
     if (existing) return existing;
-    const promise = doSync(token, accountId, accountContactKey)
+    const promise = doSync(token, accountId, accountContactKey, accountContacts)
       .catch(() => { /* sin conexión: la barrera sigue cerrada */ })
       .finally(() => { inFlight.delete(token); });
     inFlight.set(token, promise);
@@ -266,7 +353,15 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     // EV-29: el sessionId exacto no basta si el contacto local
     // contradice el de la cuenta (sessionId sellado sobre campos
     // de otra persona): ese estado nunca sube a esta cuenta.
-    if (localSessionId !== accountId || !contactCoherent(accountId)) {
+    // EV-30: en recuperación, un estado cuyo contacto coincide
+    // con la cuenta pero cuyo sessionId aún no es el suyo se
+    // adopta y sube (sustituye al snapshot ajeno); sin adopción,
+    // la guarda lo reiniciaba y el paso 1 se perdía en bucle.
+    if (localSessionId !== accountId && recoveryFor === accountId &&
+        localStateAdoptable(accountId)) {
+      adoptIfNeeded(accountId);
+    }
+    if (deps.getState().personal.sessionId !== accountId || !contactCoherent(accountId)) {
       if (hasMeaningfulLocalData(deps.getState())) {
         deps.resetLocalEvaluation();
         lastSynced = serializeCurrent();
@@ -292,11 +387,21 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     uploadIfAllowed,
     isHydratedFor: (accountId: string) => hydratedFor === accountId,
     isSyncPendingFor: (accountId: string) => hydratedFor !== accountId,
-    dropForeignLocalState: (accountId: string, accountContactKey?: string) => {
-      if (accountContactKey) knownContactKeys.set(accountId, accountContactKey);
+    dropForeignLocalState: (accountId: string, accountContactKey?: string, accountContacts?: AccountContacts) => {
+      rememberContacts(accountId, accountContactKey, accountContacts);
       if (!hasMeaningfulLocalData(deps.getState())) return false;
       const localSessionId = deps.getState().personal.sessionId;
-      if (localSessionId === accountId && contactCoherent(accountId, accountContactKey)) {
+      if (localSessionId === accountId && contactCoherent(accountId, accountContactKey, accountContacts)) {
+        return false;
+      }
+      // EV-30: el estado cuyo contacto coincide con la cuenta no
+      // se descarta aunque su sessionId sea temporal, ausente o
+      // de una sesión anterior de la misma persona: en
+      // recuperación es el paso 1 recién enviado y la
+      // sincronización lo adoptará. Solo se descarta el estado
+      // de otra persona (contacto que contradice el de la
+      // cuenta, o identidad ajena sin contacto coincidente).
+      if (localStateAdoptable(accountId, accountContactKey, accountContacts)) {
         return false;
       }
       logIncident(
@@ -315,6 +420,7 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
       recoveryFor = null;
       inFlight.clear();
       knownContactKeys.clear();
+      knownContacts.clear();
     },
   };
 }

@@ -11,7 +11,7 @@ import { resetProgressState } from '../features/progress/progressSlice';
 import { useNavigate, Link } from 'react-router-dom';
 import ProgressBar from '../components/ProgressBar';
 import { API_CONFIG } from '../config/api';
-import { contactKeyFor, newSessionId, markSessionActive, storeToken, getStoredToken, getTokenInfo, clearDeviceEvaluationData, clearWhatsAppVerification, clearToken } from '../utils/session';
+import { contactKeyFor, contactsContradict, newSessionId, markSessionActive, storeToken, getStoredToken, getTokenInfo, clearDeviceEvaluationData, clearWhatsAppVerification, clearToken } from '../utils/session';
 import { persistor } from '../app/store';
 import { buildSnapshot } from '../utils/progressSync';
 import { isOwnSessionResubmit, shouldResetForNewIdentity, shouldShowPreviousSessionBanner } from '../utils/registrationIdentity';
@@ -53,14 +53,14 @@ const DatosPersonalesPage: React.FC = () => {
   // no convierte esos campos en propios.
   const tokenInfo = getTokenInfo(getStoredToken());
   const { recoveryNeeded, syncPending, account } = useAuth();
-  const accountContactKey = account
-    ? contactKeyFor(account.email ?? '', account.whatsapp ?? '')
-    : '';
-  const currentContactKey = (current.email?.trim() || current.whatsapp?.trim())
-    ? contactKeyFor(current.email ?? '', current.whatsapp ?? '')
-    : '';
-  const contactCoherent = !accountContactKey || !currentContactKey ||
-    currentContactKey === accountContactKey;
+  // EV-30: coherencia canal a canal. Una cuenta con correo y
+  // WhatsApp no rechaza su propio estado enviado solo por un
+  // canal (la clave única prefiere el correo y atrapaba la
+  // recuperación en bucle).
+  const contactCoherent = !account || !contactsContradict(
+    { email: current.email ?? '', whatsapp: current.whatsapp ?? '' },
+    { email: account.email ?? '', whatsapp: account.whatsapp ?? '' },
+  );
   const hasValidIdentity = Boolean(
     tokenInfo && !tokenInfo.expired && current.sessionId && tokenInfo.sub === current.sessionId &&
     contactCoherent,
@@ -253,6 +253,7 @@ const DatosPersonalesPage: React.FC = () => {
         dataConsent: data.dataConsent,
       }));
       dispatch(startSession({ sessionId: newUserId, contactKey }));
+      let immediateSaveFailed = false;
       if (result?.access_token) {
         // EV-25: el snapshot con el contacto recién guardado sube
         // antes de guardar el token. storeToken dispara la
@@ -274,11 +275,26 @@ const DatosPersonalesPage: React.FC = () => {
             body: JSON.stringify(buildSnapshot(store.getState())),
           });
           if (!putResp.ok) {
+            immediateSaveFailed = true;
             // eslint-disable-next-line no-console
             console.error('[EvaluaTE] La subida inmediata del paso 1 no se guardó; la sincronización de recuperación lo reintentará.');
           }
-        } catch { /* sin conexión: la sincronización de recuperación lo reintentará */ }
+        } catch {
+          immediateSaveFailed = true;
+        }
         storeToken(result.access_token, result.user_id ?? '');
+        // EV-30: si la subida inmediata no se guardó, la persona
+        // lo ve y conserva lo escrito en el formulario, con
+        // reintento al volver a enviar. Antes el fallo solo
+        // quedaba en consola y, combinado con la sincronización,
+        // el paso 1 volvía vacío sin explicación (bucle
+        // silencioso). La sincronización de recuperación también
+        // reintentará la sustitución con el estado propio.
+        if (immediateSaveFailed) {
+          setServerError('No hemos podido guardar tus datos. Inténtalo de nuevo: tus datos siguen en el formulario.');
+          focusSummary();
+          return;
+        }
       }
       markSessionActive();
       navigate('/register/preferences');
