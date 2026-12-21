@@ -36,6 +36,12 @@ interface AuthState {
    * evaluación completando su registro (ver accountSync).
    */
   recoveryNeeded: boolean;
+  /**
+   * EV-29: hay sesión de cuenta pero su sincronización aún no ha
+   * completado. Las pantallas de la evaluación muestran un
+   * estado de carga en vez de estado local sin verificar.
+   */
+  syncPending: boolean;
   signIn: (token: string, account: Account) => Promise<void>;
   signOut: () => Promise<void>;
   // Compatibilidad con código anterior.
@@ -98,6 +104,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [loading, setLoading] = useState(true);
   const [expired, setExpired] = useState(false);
   const [recoveryNeeded, setRecoveryNeeded] = useState(false);
+  const [syncPending, setSyncPending] = useState(false);
+  const syncRetriesRef = useRef(0);
 
   // EV-27: la sincronización vive en un coordinador con barrera de
   // hidratación, una sola sync por token y guardas estrictas de
@@ -140,8 +148,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const syncFromServer = useCallback(async (tok: string, acc?: Account | null) => {
     const accountId = getTokenInfo(tok)?.sub || acc?.id;
     if (!accountId) return;
+    // EV-29: antes de sincronizar, el estado local que no
+    // pertenece a esta cuenta se descarta (p. ej. rehidratado de
+    // persist:root tras un logout cuya limpieza otra pestaña
+    // deshizo): nunca debe verse bajo esta sesión.
+    accountSync.dropForeignLocalState(accountId, accountContactKeyOf(acc));
+    setSyncPending(true);
     await accountSync.sync(tok, accountId, accountContactKeyOf(acc));
     setRecoveryNeeded(accountSync.isRecoveryFor(accountId));
+    setSyncPending(accountSync.isSyncPendingFor(accountId));
   }, [accountSync]);
 
   const load = useCallback(async () => {
@@ -149,13 +164,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const info = getTokenInfo(tok);
     if (!tok || !info) {
       accountSync.reset();
-      setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false); setLoading(false);
+      setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false); setSyncPending(false); setLoading(false);
       return;
     }
     if (info.expired) {
       clearToken();
       accountSync.reset();
-      setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false);
+      setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false); setSyncPending(false);
       setExpired(true); setLoading(false);
       return;
     }
@@ -172,19 +187,47 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (resp.status === 401) {
         clearToken();
         accountSync.reset();
-        setToken(null); setAccount(null); setRecoveryNeeded(false); setExpired(true); setLoading(false);
+        setToken(null); setAccount(null); setRecoveryNeeded(false); setSyncPending(false); setExpired(true); setLoading(false);
         return;
       }
       if (resp.ok) {
         const data = await resp.json();
         setAccount(data.account as Account);
         await syncFromServer(tok, data.account as Account);
+      } else {
+        // EV-29: /me no resolvió (p. ej. 503 en frío). Se
+        // sincroniza igualmente por el sub del token para no
+        // dejar estado sin verificar en pantalla; el reintento
+        // completará la cuenta cuando el servicio responda.
+        await syncFromServer(tok, null);
       }
-    } catch { /* sin conexión: se mantiene el token y se reintenta al navegar */ }
+    } catch {
+      // Sin conexión: se mantiene el token, el estado local ajeno
+      // se descarta y la sincronización queda pendiente.
+      await syncFromServer(tok, null).catch(() => { /* sigue pendiente */ });
+    }
     setLoading(false);
   }, [accountSync, syncFromServer]);
 
   useEffect(() => { void load(); }, [load]);
+
+  // EV-29: si la sincronización no completó (GET sin resolver,
+  // p. ej. función en frío), se reintenta unas veces mientras las
+  // pantallas muestran el estado de carga; la barrera de subida
+  // sigue cerrada hasta que complete.
+  useEffect(() => {
+    if (!syncPending || !token) return;
+    if (syncRetriesRef.current >= 10) return;
+    const t = window.setTimeout(() => {
+      syncRetriesRef.current += 1;
+      void syncFromServer(token, account);
+    }, 4000);
+    return () => window.clearTimeout(t);
+  }, [syncPending, token, account, syncFromServer]);
+
+  useEffect(() => {
+    if (!syncPending) syncRetriesRef.current = 0;
+  }, [syncPending]);
 
   useEffect(() => {
     const onChange = () => { void load(); };
@@ -208,10 +251,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setToken(null);
         setLegacy(false);
         setRecoveryNeeded(false);
+        setSyncPending(false);
         void (async () => {
           try {
             await persistor.flush();
             await persistor.purge();
+            // EV-29: sin más escrituras de persistencia en esta
+            // pestaña hasta la recarga (una hidratación tardía no
+            // debe reescribir persist:root tras el purge).
+            persistor.pause();
           } catch { /* ignore */ }
           clearDeviceEvaluationData();
           if (persistedEvaluationDataRemains()) {
@@ -273,9 +321,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setToken(null);
     setLegacy(false);
     setRecoveryNeeded(false);
+    setSyncPending(false);
     try {
       await persistor.flush();
       await persistor.purge();
+      persistor.pause();
     } catch { /* ignore */ }
     clearDeviceEvaluationData();
     if (persistedEvaluationDataRemains()) {
@@ -291,6 +341,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     loading,
     expired,
     recoveryNeeded,
+    syncPending,
     signIn,
     signOut,
     session: account ? { user: { email: account.email ?? account.whatsapp ?? '' } } : null,

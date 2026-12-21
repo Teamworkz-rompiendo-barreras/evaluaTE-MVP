@@ -35,6 +35,21 @@
  * cuenta) sustituye al snapshot ajeno en el servidor —en la
  * propia sincronización o en la subida con debounce— y ningún
  * reinicio descarta datos propios ya guardados.
+ *
+ * EV-29 (estado tras el cierre de sesión, E2E 2026-12-21): con
+ * la sesión de C, Datos Personales mostró los datos de A tras
+ * recargar. La simulación con redux-persist real reprodujo la
+ * supervivencia: una pestaña con un GET lento de la cuenta
+ * anterior hidrató su estado después del purge del logout y lo
+ * reescribió en persist:root; al arrancar, ese estado se
+ * rehidrató y, con el GET de la nueva cuenta sin resolver, las
+ * pantallas lo mostraron bajo la sesión nueva. Correcciones:
+ * reset() invalida las sincronizaciones en vuelo (generación),
+ * el estado local ajeno se descarta antes de sincronizar
+ * (dropForeignLocalState), las guardas exigen coherencia de
+ * contacto además de sessionId exacto, y las pantallas esperan
+ * a la sincronización (isSyncPendingFor) en vez de mostrar
+ * estado sin verificar.
  */
 import type { AppDispatch, RootState } from '../app/store';
 import { buildSnapshot, hasMeaningfulLocalData, hydrateFromServer } from './progressSync';
@@ -65,6 +80,20 @@ export interface AccountSync {
   sync: (token: string, accountId: string, accountContactKey?: string) => Promise<void>;
   uploadIfAllowed: (token: string, accountId: string) => Promise<UploadOutcome>;
   isHydratedFor: (accountId: string) => boolean;
+  /**
+   * EV-29: hay sesión de cuenta pero su sincronización aún no ha
+   * completado (GET sin resolver o fallido). Mientras dure, las
+   * pantallas no deben mostrar estado local sin verificar.
+   */
+  isSyncPendingFor: (accountId: string) => boolean;
+  /**
+   * EV-29: descarta el estado local que no pertenece a esta
+   * cuenta antes de sincronizar (p. ej. rehidratado de
+   * persist:root tras un cierre de sesión cuya limpieza otra
+   * pestaña deshizo con una hidratación tardía). Devuelve true
+   * si descartó datos.
+   */
+  dropForeignLocalState: (accountId: string, accountContactKey?: string) => boolean;
   /** EV-28: el servidor guarda un snapshot ajeno y la cuenta debe recuperarse completando su registro. */
   isRecoveryFor: (accountId: string) => boolean;
   reset: () => void;
@@ -81,11 +110,40 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
   // dure, el estado local propio sustituye al del servidor en
   // cuanto exista (paso 1 completado) y nunca se reinicia.
   let recoveryFor: string | null = null;
+  // EV-29: generación de sincronización. reset() la incrementa y
+  // cualquier sincronización en vuelo de la generación anterior
+  // se descarta al resolver su GET: en la E2E, una pestaña con un
+  // GET lento de la cuenta anterior hidrató su estado después del
+  // purge del logout y lo reescribió en persist:root, resucitando
+  // los datos de la cuenta cerrada bajo la sesión siguiente.
+  let generation = 0;
   const inFlight = new Map<string, Promise<void>>();
   const knownContactKeys = new Map<string, string>();
 
   function serializeCurrent(): string {
     return JSON.stringify(buildSnapshot(deps.getState()));
+  }
+
+  /** contactKey derivado de los campos de contacto locales; '' si no hay contacto. */
+  function localContactKey(): string {
+    const p = deps.getState().personal;
+    const email = p.email ?? '';
+    const whatsapp = p.whatsapp ?? '';
+    if (!email.trim() && !whatsapp.trim()) return '';
+    return contactKeyFor(email, whatsapp);
+  }
+
+  /**
+   * EV-29: coherencia de contacto del estado local con la cuenta.
+   * Un sessionId sellado sobre campos de otra persona (p. ej. por
+   * una hidratación anterior defectuosa) no basta: si el contacto
+   * local contradice el de la cuenta, el estado es ajeno.
+   */
+  function contactCoherent(accountId: string, accountContactKey?: string): boolean {
+    const known = accountContactKey ?? knownContactKeys.get(accountId);
+    if (!known) return true;
+    const local = localContactKey();
+    return !local || local === known;
   }
 
   /**
@@ -106,9 +164,14 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
   }
 
   async function doSync(token: string, accountId: string, accountContactKey?: string): Promise<void> {
+    const gen = generation;
     if (accountContactKey) knownContactKeys.set(accountId, accountContactKey);
     const contactKey = accountContactKey ?? knownContactKeys.get(accountId);
     const data = await deps.fetchProgress(token);
+    // EV-29: si la sesión se cerró (reset) mientras el GET estaba
+    // en vuelo, su resultado ya no pertenece a ninguna sesión
+    // viva: se descarta sin hidratar ni persistir nada.
+    if (gen !== generation) return;
     if (!data) {
       // GET no resuelto: la barrera sigue cerrada y se reintentará
       // en la próxima sincronización o subida programada.
@@ -130,6 +193,7 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
         if (localStateIsOwn(accountId, contactKey)) {
           const snapshot = buildSnapshot(deps.getState());
           const ok = await deps.putProgress(token, snapshot);
+          if (gen !== generation) return;
           if (ok) {
             logIncident(
               'el snapshot del servidor no pertenecía a la cuenta de la sesión; ' +
@@ -161,12 +225,13 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     } else if (hasMeaningfulLocalData(deps.getState())) {
       // Sin snapshot en el servidor no hay nada ajeno que recuperar.
       recoveryFor = null;
-      const localSessionId = deps.getState().personal.sessionId;
-      if (localSessionId === accountId) {
+      if (localStateIsOwn(accountId, contactKey)) {
         // Primera sincronización tras registrarse: sube lo local,
-        // solo porque la sesión local es exactamente esta cuenta.
+        // solo porque la sesión local es exactamente esta cuenta
+        // y su contacto no contradice el de la cuenta (EV-29).
         const snapshot = buildSnapshot(deps.getState());
         const ok = await deps.putProgress(token, snapshot);
+        if (gen !== generation) return;
         if (ok) lastSynced = JSON.stringify(snapshot);
       } else {
         // EV-27: datos con sessionId ausente o de otra identidad
@@ -198,7 +263,10 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
       return 'blocked-barrier';
     }
     const localSessionId = deps.getState().personal.sessionId;
-    if (localSessionId !== accountId) {
+    // EV-29: el sessionId exacto no basta si el contacto local
+    // contradice el de la cuenta (sessionId sellado sobre campos
+    // de otra persona): ese estado nunca sube a esta cuenta.
+    if (localSessionId !== accountId || !contactCoherent(accountId)) {
       if (hasMeaningfulLocalData(deps.getState())) {
         deps.resetLocalEvaluation();
         lastSynced = serializeCurrent();
@@ -223,8 +291,25 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     sync,
     uploadIfAllowed,
     isHydratedFor: (accountId: string) => hydratedFor === accountId,
+    isSyncPendingFor: (accountId: string) => hydratedFor !== accountId,
+    dropForeignLocalState: (accountId: string, accountContactKey?: string) => {
+      if (accountContactKey) knownContactKeys.set(accountId, accountContactKey);
+      if (!hasMeaningfulLocalData(deps.getState())) return false;
+      const localSessionId = deps.getState().personal.sessionId;
+      if (localSessionId === accountId && contactCoherent(accountId, accountContactKey)) {
+        return false;
+      }
+      logIncident(
+        'el estado local guardado no pertenece a la cuenta de la sesión; ' +
+        'se descarta antes de sincronizar.',
+      );
+      deps.resetLocalEvaluation();
+      lastSynced = serializeCurrent();
+      return true;
+    },
     isRecoveryFor: (accountId: string) => recoveryFor === accountId,
     reset: () => {
+      generation += 1;
       hydratedFor = null;
       lastSynced = '';
       recoveryFor = null;

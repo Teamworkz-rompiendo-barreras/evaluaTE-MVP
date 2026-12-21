@@ -27,6 +27,8 @@ interface Harness {
   fetchCalls: number;
   sync: ReturnType<typeof createAccountSync>;
   setFetchDelay: (promise: Promise<void> | null) => void;
+  /** EV-29: hace que los GET devuelvan null (función en frío). */
+  setFetchFails: (fails: boolean) => void;
   /** EV-28: hace fallar los próximos N PUT (servidor no disponible). */
   failNextPuts: (n: number) => void;
 }
@@ -60,6 +62,7 @@ function makeHarness(): Harness {
   const puts: Harness['puts'] = [];
   const incidents: string[] = [];
   let fetchDelay: Promise<void> | null = null;
+  let fetchFails = false;
   let putsToFail = 0;
   const harness: Harness = {
     state,
@@ -69,11 +72,13 @@ function makeHarness(): Harness {
     incidents,
     fetchCalls: 0,
     setFetchDelay: (p) => { fetchDelay = p; },
+    setFetchFails: (f) => { fetchFails = f; },
     failNextPuts: (n) => { putsToFail = n; },
     sync: createAccountSync({
       fetchProgress: async (token) => {
         harness.fetchCalls += 1;
         if (fetchDelay) await fetchDelay;
+        if (fetchFails) return null;
         const data = server.get(accountIdOf(token));
         return data ? structuredClone(data) : emptyServer();
       },
@@ -439,4 +444,112 @@ test('EV-28 en recuperación, un estado local ajeno nunca sustituye al servidor'
   assert.equal(h.puts.length, 0, 'ningún PUT con datos ajenos');
   assert.equal(h.state.personal.firstName, '', 'el estado ajeno se reinicia');
   assert.equal(h.sync.isRecoveryFor(A.id), true, 'la recuperación sigue pendiente del paso 1 propio');
+});
+
+// EV-29: el estado de una cuenta no sobrevive a su cierre de
+// sesión ni se ve bajo la sesión siguiente (E2E 2026-12-21: con
+// sesión de C, Datos Personales mostró los datos de A tras
+// recargar; una hidratación tardía de otra pestaña reescribió
+// persist:root tras el purge del logout).
+
+test('EV-29 reset invalida la sincronización en vuelo: su GET tardío no hidrata ni persiste', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, A.id, {
+    sessionId: A.id, contactKey: A.contactKey, firstName: A.firstName, lastName: 'E2E',
+    email: '', whatsapp: A.whatsapp, jobPreferences: 'Administración', completed: true,
+  });
+  let releaseFetch: () => void = () => {};
+  h.setFetchDelay(new Promise<void>((resolve) => { releaseFetch = resolve; }));
+  const syncing = h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  // Logout mientras el GET sigue en vuelo (la otra pestaña de la E2E).
+  logout(h);
+  releaseFetch();
+  await syncing;
+  assert.equal(h.state.personal.firstName, '', 'la hidratación tardía no resucita la cuenta cerrada');
+  assert.equal(h.state.personal.sessionId, undefined);
+  assert.equal(h.puts.length, 0);
+});
+
+test('EV-29 dropForeignLocalState descarta el estado de A antes de sincronizar C', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, C.id, {
+    sessionId: C.id, contactKey: C.contactKey, firstName: C.firstName, lastName: 'E2E',
+    email: '', whatsapp: C.whatsapp, jobPreferences: 'Administración', completed: true,
+  });
+  // Estado de A rehidratado de persist:root (supervivió al logout).
+  registerLocal(h, A.id, A.firstName, A.whatsapp);
+  const dropped = h.sync.dropForeignLocalState(C.id, C.contactKey);
+  assert.equal(dropped, true);
+  assert.equal(h.state.personal.firstName, '', 'ningún dato de A queda visible bajo la sesión de C');
+  await h.sync.sync(tokenFor(C.id), C.id, C.contactKey);
+  assert.equal(h.state.personal.firstName, C.firstName);
+  assert.equal(h.puts.length, 0, 'ningún PUT con datos de A');
+  assert.equal(h.server.get(C.id)?.progress?.personal?.['firstName'], C.firstName, 'la fila de C intacta');
+});
+
+test('EV-29 dropForeignLocalState conserva el estado propio de la cuenta', () => {
+  const h = makeHarness();
+  registerLocal(h, C.id, C.firstName, C.whatsapp);
+  assert.equal(h.sync.dropForeignLocalState(C.id, C.contactKey), false);
+  assert.equal(h.state.personal.firstName, C.firstName);
+});
+
+test('EV-29 GET sin resolver deja la sincronización pendiente y el reintento hidrata C', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, C.id, {
+    sessionId: C.id, contactKey: C.contactKey, firstName: C.firstName, lastName: 'E2E',
+    email: '', whatsapp: C.whatsapp, jobPreferences: 'Administración', completed: true,
+  });
+  registerLocal(h, A.id, A.firstName, A.whatsapp);
+  h.sync.dropForeignLocalState(C.id, C.contactKey);
+  // GET fallido (función en frío): pendiente, sin datos de A.
+  h.setFetchFails(true);
+  await h.sync.sync(tokenFor(C.id), C.id, C.contactKey);
+  assert.equal(h.sync.isSyncPendingFor(C.id), true, 'sin GET resuelto la sincronización sigue pendiente');
+  assert.equal(h.state.personal.firstName, '', 'ningún dato de A visible mientras sincroniza');
+  assert.equal(h.puts.length, 0);
+  // Reintento con el servicio ya respondiendo: hidrata C.
+  h.setFetchFails(false);
+  await h.sync.sync(tokenFor(C.id), C.id, C.contactKey);
+  assert.equal(h.sync.isSyncPendingFor(C.id), false);
+  assert.equal(h.state.personal.firstName, C.firstName);
+});
+
+test('EV-29 sessionId propio sellado sobre campos de otra cuenta no sube: reinicio', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, C.id, {
+    sessionId: C.id, contactKey: C.contactKey, firstName: C.firstName, lastName: 'E2E',
+    email: '', whatsapp: C.whatsapp, jobPreferences: 'Administración', completed: true,
+  });
+  await h.sync.sync(tokenFor(C.id), C.id, C.contactKey);
+  // Estado local con sessionId de C pero campos de A.
+  h.dispatch(hydratePersonalState({
+    sessionId: C.id, contactKey: A.contactKey, firstName: A.firstName, lastName: 'E2E',
+    email: '', whatsapp: A.whatsapp, jobPreferences: 'Administración',
+  } as never));
+  const outcome = await h.sync.uploadIfAllowed(tokenFor(C.id), C.id);
+  assert.equal(outcome, 'blocked-identity');
+  assert.equal(h.puts.length, 0, 'ningún PUT lleva campos de A a la fila de C');
+  assert.equal(h.state.personal.firstName, '', 'el estado incoherente se reinicia');
+  assert.equal(h.server.get(C.id)?.progress?.personal?.['firstName'], C.firstName, 'la fila de C intacta');
+});
+
+test('EV-29 secuencia A→logout→C con GET fallido: pendiente sin datos de A y reintento limpio', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, C.id, {
+    sessionId: C.id, contactKey: C.contactKey, firstName: C.firstName, lastName: 'E2E',
+    email: '', whatsapp: C.whatsapp, jobPreferences: 'Administración', completed: true,
+  });
+  registerLocal(h, A.id, A.firstName, A.whatsapp);
+  logout(h);
+  // El estado de A sobrevive en persist y se rehidrata al arrancar.
+  registerLocal(h, A.id, A.firstName, A.whatsapp);
+  h.sync.dropForeignLocalState(C.id, C.contactKey);
+  assert.equal(h.state.personal.firstName, '');
+  assert.equal(h.sync.isSyncPendingFor(C.id), true, 'pendiente hasta que la sincronización complete');
+  await h.sync.sync(tokenFor(C.id), C.id, C.contactKey);
+  assert.equal(h.sync.isSyncPendingFor(C.id), false);
+  assert.equal(h.state.personal.firstName, C.firstName);
+  assert.equal(h.state.personal.whatsapp, C.whatsapp);
+  assert.equal(h.puts.length, 0);
 });
