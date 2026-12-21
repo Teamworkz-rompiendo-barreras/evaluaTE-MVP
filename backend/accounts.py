@@ -124,6 +124,29 @@ def _ensure_tables(engine) -> None:
             f"cv_json {json_type}, report_json {json_type}, "
             "updated_at VARCHAR(40))"
         ))
+        # EV-31: migración tolerante para bases ya creadas. La marca
+        # persistente de WhatsApp confirmado vive en la cuenta (antes
+        # la verificación moría al consumirse el código) y cada código
+        # guarda su finalidad (acceso o registro) para que un código
+        # nuevo de una finalidad no deje huérfano el de la otra.
+        _add_column_if_missing(conn, "accounts", "whatsapp_verified_at", "VARCHAR(40)")
+        _add_column_if_missing(conn, "login_codes", "purpose", "VARCHAR(16)")
+
+
+def _add_column_if_missing(conn, table: str, column: str, definition: str) -> None:
+    from sqlalchemy import inspect as sa_inspect
+
+    try:
+        existing = {c["name"] for c in sa_inspect(conn).get_columns(table)}
+    except Exception:
+        existing = set()
+    if column in existing:
+        return
+    try:
+        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
+    except Exception as exc:  # columna ya presente (carrera entre instancias)
+        if "exist" not in str(exc).lower() and "duplicate" not in str(exc).lower():
+            raise
 
 
 def _now() -> datetime:
@@ -233,8 +256,15 @@ def create_or_link_account(engine, first_name: str, last_name: str,
         updates = {}
         if email_n and not account.get("email"):
             updates["email"] = email_n
-        if phone_n and not account.get("phone"):
-            updates["phone"] = phone_n
+        if phone_n and phone_n != account.get("phone"):
+            # EV-31: la propia cuenta (sesión válida de esta cuenta)
+            # puede corregir su WhatsApp; la marca de confirmado era
+            # del número anterior y se reinicia. Nunca se toma el
+            # número de otra cuenta.
+            owner = find_account_by_contact(engine, "", phone_n)
+            if not owner or owner["id"] == account["id"]:
+                updates["phone"] = phone_n
+                updates["whatsapp_verified_at"] = None
         if first_name:
             updates["first_name"] = first_name
         if last_name:
@@ -267,6 +297,8 @@ def public_account(account: Dict[str, Any]) -> Dict[str, Any]:
         "whatsapp": account.get("phone"),
         "firstName": account.get("first_name"),
         "lastName": account.get("last_name"),
+        # EV-31: marca persistente de WhatsApp confirmado.
+        "whatsappVerified": bool(account.get("phone") and account.get("whatsapp_verified_at")),
     }
 
 
@@ -315,15 +347,40 @@ class RateLimitError(Exception):
         self.retry_after = retry_after
 
 
+# EV-31: finalidades de código. Acceso (6 dígitos) y registro
+# («EV-XXXXXX») comparten tabla y límites horarios, pero la espera
+# de reenvío y la búsqueda del código vigente son por finalidad:
+# emitir un código de acceso no debe dejar huérfano un EV- ya
+# verificado, ni al revés. Las filas anteriores a EV-31 no tienen
+# finalidad guardada y cuentan como acceso.
+PURPOSE_LOGIN = "login"
+PURPOSE_REGISTRATION = "registration"
+
+
+def purpose_for_code(code: str) -> str:
+    return PURPOSE_REGISTRATION if normalize_code(code).startswith("EV-") else PURPOSE_LOGIN
+
+
+def _purpose_filter(purpose: str) -> str:
+    if purpose == PURPOSE_REGISTRATION:
+        return "purpose = :purpose"
+    return "(purpose IS NULL OR purpose = :purpose)"
+
+
 def _create_code(engine, account_id: str, contact_key: str,
-                 channel: str, ip: str, code: str) -> str:
-    """Crea un código aplicando espera de reenvío y límites por hora."""
+                 channel: str, ip: str, code: str, purpose: str) -> str:
+    """Crea un código aplicando espera de reenvío y límites por hora.
+
+    EV-31: la espera de reenvío se aplica por finalidad; el límite
+    de códigos por hora y contacto (y por IP) sigue compartido.
+    """
     now = _now()
     with engine.connect() as conn:
         last = conn.execute(
             text("SELECT created_at FROM login_codes WHERE contact_key = :ck "
+                 f"AND {_purpose_filter(purpose)} "
                  "ORDER BY created_at DESC LIMIT 1"),
-            {"ck": contact_key},
+            {"ck": contact_key, "purpose": purpose},
         ).fetchone()
         if last:
             last_dt = _parse_iso(dict(last._mapping).get("created_at"))
@@ -363,12 +420,12 @@ def _create_code(engine, account_id: str, contact_key: str,
     with engine.begin() as conn:
         conn.execute(
             text("INSERT INTO login_codes (id, contact_key, account_id, channel, code_hash, "
-                 "expires_at, attempts, used_at, verified_at, created_at, ip) "
-                 "VALUES (:id, :ck, :acc, :ch, :hash, :exp, 0, NULL, NULL, :created, :ip)"),
+                 "expires_at, attempts, used_at, verified_at, created_at, ip, purpose) "
+                 "VALUES (:id, :ck, :acc, :ch, :hash, :exp, 0, NULL, NULL, :created, :ip, :purpose)"),
             {"id": uuid.uuid4().hex, "ck": contact_key, "acc": account_id, "ch": channel,
              "hash": hash_code(contact_key, code),
              "exp": _iso(now + timedelta(minutes=CODE_TTL_MINUTES)),
-             "created": _iso(now), "ip": ip or None},
+             "created": _iso(now), "ip": ip or None, "purpose": purpose},
         )
     return code
 
@@ -376,7 +433,7 @@ def _create_code(engine, account_id: str, contact_key: str,
 def create_login_code(engine, account_id: str, contact_key: str,
                       channel: str, ip: str) -> str:
     """Código de acceso de 6 dígitos (correo o WhatsApp)."""
-    return _create_code(engine, account_id, contact_key, channel, ip, generate_code())
+    return _create_code(engine, account_id, contact_key, channel, ip, generate_code(), PURPOSE_LOGIN)
 
 
 def create_registration_code(engine, account_id: str, contact_key: str,
@@ -384,17 +441,20 @@ def create_registration_code(engine, account_id: str, contact_key: str,
     """EV-26: código de registro «EV-XXXXXX» para confirmar el WhatsApp.
 
     Mismos límites que el código de acceso: caducidad de 10 minutos,
-    5 intentos y límites de emisión por hora.
+    5 intentos y límites de emisión por hora (EV-31: la espera de
+    reenvío es por finalidad).
     """
-    return _create_code(engine, account_id, contact_key, channel, ip, generate_registration_code())
+    return _create_code(engine, account_id, contact_key, channel, ip, generate_registration_code(), PURPOSE_REGISTRATION)
 
 
-def _latest_code(engine, contact_key: str) -> Optional[Dict[str, Any]]:
+def _latest_code(engine, contact_key: str, purpose: str = PURPOSE_LOGIN) -> Optional[Dict[str, Any]]:
+    # EV-31: el código vigente se busca dentro de su finalidad.
     with engine.connect() as conn:
         row = conn.execute(
             text("SELECT * FROM login_codes WHERE contact_key = :ck AND used_at IS NULL "
+                 f"AND {_purpose_filter(purpose)} "
                  "ORDER BY created_at DESC LIMIT 1"),
-            {"ck": contact_key},
+            {"ck": contact_key, "purpose": purpose},
         ).fetchone()
     return dict(row._mapping) if row else None
 
@@ -404,8 +464,11 @@ def check_code(engine, contact_key: str, code: str) -> Optional[Dict[str, Any]]:
 
     Cuenta intentos y respeta caducidad. No marca el código como usado:
     eso lo hace consume_code (email) o mark_verified (WhatsApp).
+    EV-31: la finalidad se deduce del formato (EV- → registro;
+    6 dígitos → acceso) y solo se compara con el código vigente de
+    esa finalidad.
     """
-    row = _latest_code(engine, contact_key)
+    row = _latest_code(engine, contact_key, purpose_for_code(code))
     if not row:
         return None
     now = _now()
@@ -435,17 +498,38 @@ def consume_code(engine, code_id: str) -> None:
 
 
 def mark_verified(engine, code_id: str) -> None:
-    """WhatsApp: el código llegó desde el número; válido 10 min para canjear."""
+    """WhatsApp: el código llegó desde el número; válido 10 min para canjear.
+
+    EV-31: además de marcar el código, guarda la marca persistente
+    de WhatsApp confirmado en la cuenta cuyo teléfono es el del
+    código. La marca sobrevive al canje del código: tras recargar o
+    en otra sesión la cuenta sigue constando como confirmada.
+    """
     now = _now()
     with engine.begin() as conn:
         conn.execute(
             text("UPDATE login_codes SET verified_at = :now, expires_at = :exp WHERE id = :id"),
             {"now": _iso(now), "exp": _iso(now + timedelta(minutes=CODE_TTL_MINUTES)), "id": code_id},
         )
+        row = conn.execute(
+            text("SELECT account_id, contact_key, channel FROM login_codes WHERE id = :id"),
+            {"id": code_id},
+        ).fetchone()
+        if row:
+            data = dict(row._mapping)
+            contact_key = data.get("contact_key") or ""
+            if data.get("channel") == "whatsapp" and contact_key.startswith("whatsapp:"):
+                phone = contact_key.split(":", 1)[1]
+                conn.execute(
+                    text("UPDATE accounts SET whatsapp_verified_at = :now "
+                         "WHERE id = :id AND phone = :phone"),
+                    {"now": _iso(now), "id": data.get("account_id"), "phone": phone},
+                )
 
 
-def find_verified_code(engine, contact_key: str) -> Optional[Dict[str, Any]]:
-    row = _latest_code(engine, contact_key)
+def find_verified_code(engine, contact_key: str, purpose: str = PURPOSE_LOGIN) -> Optional[Dict[str, Any]]:
+    """EV-31: código verificado sin consumir de la finalidad pedida."""
+    row = _latest_code(engine, contact_key, purpose)
     if not row or not row.get("verified_at"):
         return None
     expires = _parse_iso(row.get("expires_at"))
