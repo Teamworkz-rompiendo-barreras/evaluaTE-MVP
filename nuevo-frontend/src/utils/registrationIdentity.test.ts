@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isOwnSessionResubmit, shouldKeepLocalStateOnResubmit, shouldResetForNewIdentity, shouldShowPreviousSessionBanner } from './registrationIdentity.ts';
+import { contactFormResetAction, isOwnSessionResubmit, shouldKeepLocalStateOnResubmit, shouldResetForNewIdentity, shouldShowPreviousSessionBanner } from './registrationIdentity.ts';
 
 // EV-25: el reenvío del paso 1 con sesión propia no reinicia el
 // estado, aunque el sessionId local sea legacy o contaminado.
@@ -97,4 +97,25 @@ test('EV-29 el aviso de sesión anterior nunca se ofrece con sesión de cuenta v
   assert.equal(shouldShowPreviousSessionBanner({
     hasAccountToken: false, hasPreviousSessionData: true, dismissed: false, recoveryNeeded: true,
   }), false, 'en recuperación manda el aviso de recuperación');
+});
+
+// EV-35: el formulario del paso 1 no se vacía cuando la
+// identidad probada parpadea (un pase de sincronización sin
+// verificar): lo escrito por la persona se conserva. Solo otra
+// cuenta distinta probada sustituye los valores en pantalla.
+
+test('EV-35 perder la identidad con el formulario tocado conserva lo escrito', () => {
+  assert.equal(contactFormResetAction({ prevOwner: 'acc_c', nextOwner: null, isDirty: true }), 'keep');
+  assert.equal(contactFormResetAction({ prevOwner: null, nextOwner: 'acc_c', isDirty: true }), 'keep',
+    'recuperar la identidad tampoco pisa lo que la persona está escribiendo');
+});
+
+test('EV-35 sin tocar el formulario, ganar identidad prerrellena y perderla vacía', () => {
+  assert.equal(contactFormResetAction({ prevOwner: null, nextOwner: 'acc_c', isDirty: false }), 'reset-prefill');
+  assert.equal(contactFormResetAction({ prevOwner: 'acc_c', nextOwner: null, isDirty: false }), 'reset-empty');
+});
+
+test('EV-35 otra cuenta distinta probada sustituye los valores aunque esté tocado', () => {
+  assert.equal(contactFormResetAction({ prevOwner: 'acc_a', nextOwner: 'acc_c', isDirty: true }), 'reset-prefill');
+  assert.equal(contactFormResetAction({ prevOwner: 'acc_c', nextOwner: 'acc_c', isDirty: true }), 'keep');
 });

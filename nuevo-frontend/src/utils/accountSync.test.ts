@@ -1028,3 +1028,75 @@ test('EV-33 un estado local de otra cuenta nunca sustituye aunque falten los can
   assert.equal(h.state.personal.firstName, '', 'el estado ajeno se reinicia');
   assert.equal(h.sync.isRecoveryFor(A.id), true);
 });
+
+// EV-35: con EV-34 el aislamiento aguanta, pero un pase de
+// sincronización sin verificar (GET sin resolver por función en
+// frío, PUT de sustitución rechazado una vez) dejaba la sesión
+// de C en «Comprobando tu sesión…» para siempre: el reintento
+// de AuthContext no se reprogramaba. El coordinador debe
+// resolver en cuanto el servidor responde: pendiente sin
+// mostrar datos mientras tanto, y recuperación completable al
+// reintentar.
+
+test('EV-35 GET sin resolver dos veces: pendiente sin datos y resuelve al tercer pase', async () => {
+  const h = makeHarness();
+  seedSealedASnapshotForC(h);
+  h.setFetchFails(true);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.sync.isSyncPendingFor(C.id), true, 'sin GET la barrera sigue cerrada');
+  assert.equal(h.sync.isIdentityVerifiedFor(C.id), false, 'nada se muestra sin verificar');
+  assert.equal(h.state.personal.firstName, '');
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.sync.isSyncPendingFor(C.id), true);
+  h.setFetchFails(false);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.sync.isSyncPendingFor(C.id), false, 'al responder el servidor la sesión resuelve');
+  assert.equal(h.sync.isRecoveryFor(C.id), true, 'el snapshot sellado se reconoce ajeno');
+  assert.equal(h.state.personal.firstName, '', 'ningún dato de A se mostró durante la espera');
+});
+
+test('EV-35 PUT de sustitución rechazado una vez: la recuperación se conserva y el reintento la completa', async () => {
+  const h = makeHarness();
+  seedSealedASnapshotForC(h);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.sync.isRecoveryFor(C.id), true);
+  submitStep1(h, C.id, C.firstName, C.whatsapp);
+  h.failNextPuts(1);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.sync.isRecoveryFor(C.id), true, 'sin sustitución guardada la recuperación sigue pendiente');
+  assert.equal(h.state.personal.firstName, C.firstName, 'el paso 1 propio no se descarta');
+  assert.equal(h.state.personal.whatsapp, C.whatsapp);
+  // Reintento (syncNow / bucle de reintentos): la sustitución se guarda.
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.sync.isRecoveryFor(C.id), false, 'la recuperación se completa al reintentar');
+  assert.equal(h.sync.isIdentityVerifiedFor(C.id), true);
+  assert.equal(await h.sync.uploadIfAllowed(tokenFor(C.id), C.id), 'unchanged');
+  const serverPersonal = (h.server.get(C.id)?.progress?.personal ?? {}) as Record<string, unknown>;
+  assert.equal(serverPersonal['firstName'], C.firstName);
+  assert.equal(serverPersonal['whatsapp'], C.whatsapp, 'el servidor guarda el número de C, no el de A');
+});
+
+test('EV-35 secuencia 7.4 completa: C se recupera, llega a su panel y reentra con sus datos', async () => {
+  const h = makeHarness();
+  seedSealedASnapshotForC(h);
+  // Entrada de C: recuperación sin datos de A.
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.state.personal.firstName, '');
+  assert.equal(h.sync.isRecoveryFor(C.id), true);
+  // Paso 1 propio y sincronización verificada (syncNow).
+  submitStep1(h, C.id, C.firstName, C.whatsapp);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.sync.isRecoveryFor(C.id), false);
+  assert.equal(h.sync.isIdentityVerifiedFor(C.id), true);
+  assert.equal(h.state.personal.firstName, C.firstName);
+  assert.equal(h.state.personal.whatsapp, C.whatsapp);
+  assert.deepEqual(h.state.progress.completedGames, [], 'C no hereda la actividad sellada de A');
+  // Recarga: coordinador nuevo, estado rehidratado propio.
+  h.sync.reset();
+  assert.equal(h.sync.isIdentityVerifiedFor(C.id), false, 'tras recargar nada se muestra sin probar');
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.sync.isIdentityVerifiedFor(C.id), true);
+  assert.equal(h.state.personal.firstName, C.firstName);
+  assert.equal(h.state.personal.whatsapp, C.whatsapp, 'el WhatsApp mostrado es el de C');
+  assert.equal(h.sync.isRecoveryFor(C.id), false, 'sin falsa recuperación al reentrar');
+});
