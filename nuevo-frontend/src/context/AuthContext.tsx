@@ -14,7 +14,12 @@ import {
 import { createAccountSync } from '../utils/accountSync';
 import type { AccountSync } from '../utils/accountSync';
 import type { ServerProgress } from '../utils/progressSync';
-import { SYNC_RETRY_DELAY_MS, isSyncRetryExhausted, shouldScheduleSyncRetry } from '../utils/syncRetry';
+import {
+  SYNC_RETRY_DELAY_MS, checkStreakDeadline, emptyStreak, isSessionUnresolved,
+  markUnresolved, recordUnresolvedPass, recordVerified, resetStreakForRetry,
+  shouldScheduleSyncRetry, streakForSub,
+} from '../utils/syncRetry';
+import type { SyncStreak } from '../utils/syncRetry';
 
 export interface Account {
   id: string;
@@ -172,11 +177,29 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [syncPending, setSyncPending] = useState(false);
   const [identityVerified, setIdentityVerified] = useState(false);
   const [saveError, setSaveError] = useState(false);
-  // EV-35: estado terminal de la sincronización y contador de
-  // intentos como estado (no ref): el efecto de reintento debe
-  // re-ejecutarse en cada intento aunque syncPending siga true.
+  // EV-35/EV-36: estado terminal de la sincronización. La racha
+  // de sesión sin resolver vive en un ref (los pases async la
+  // actualizan sin depender de closures) y una versión en estado
+  // re-ejecuta el efecto de reintento en cada cambio. EV-36: la
+  // racha cuenta pases completados y un plazo de reloj, no ticks
+  // de temporizador: en una pestaña en segundo plano los ticks se
+  // limitan a ~1/min y contarlos estiraba el terminal a ~15 min.
   const [syncFailed, setSyncFailed] = useState(false);
-  const [syncAttempts, setSyncAttempts] = useState(0);
+  const streakRef = useRef<SyncStreak>(emptyStreak());
+  const [streakVersion, setStreakVersion] = useState(0);
+  const bumpStreak = useCallback((next: SyncStreak) => {
+    streakRef.current = next;
+    setSyncFailed(next.failed);
+    setStreakVersion((version) => version + 1);
+  }, []);
+  // EV-36: secuencia de pases de sincronización. Solo el pase más
+  // reciente puede fijar identidad/pending y registrarse en la
+  // racha: un pase tardío no desverifica una sesión ya probada.
+  const syncRunRef = useRef(0);
+  // EV-36: load() con single-flight. Sin él, el tick de reintento
+  // apilaba cargas cada 4 s y cada syncFromServer tardío volvía a
+  // poner pendiente una sesión verificada, reiniciando la racha.
+  const loadInFlightRef = useRef<Promise<void> | null>(null);
   // EV-34: sub de la cuenta cargada. Si el token pasa a otra
   // cuenta, la anterior se olvida antes de cualquier render:
   // emparejar el token nuevo con la cuenta vieja dejaba las
@@ -240,124 +263,169 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     if (window.location.pathname.startsWith('/equipo/')) return;
     const accountId = getTokenInfo(tok)?.sub || acc?.id;
     if (!accountId) return;
+    // EV-36: solo el pase más reciente aplica su resultado. Un
+    // pase superado (otra sincronización empezó después) no toca
+    // estados ni racha al completar.
+    const run = ++syncRunRef.current;
     // EV-34: una cuenta que no es la del token nunca aporta sus
     // canales a esta sincronización.
     const ownAccount = acc && acc.id === accountId ? acc : null;
-    setSyncPending(true);
-    setIdentityVerified(false);
+    // EV-36: un pase nuevo no desverifica una sesión que el
+    // coordinador ya probó para esta cuenta (p. ej. la
+    // sincronización de verificación del paso 1): la identidad
+    // solo cae si el coordinador tampoco la prueba ahora.
+    if (!accountSync.isIdentityVerifiedFor(accountId)) {
+      setSyncPending(true);
+      setIdentityVerified(false);
+    }
     // EV-29: antes de sincronizar, el estado local que no
     // pertenece a esta cuenta se descarta (p. ej. rehidratado de
     // persist:root tras un logout cuya limpieza otra pestaña
     // deshizo): nunca debe verse bajo esta sesión.
     accountSync.dropForeignLocalState(accountId, accountContactKeyOf(ownAccount), accountContactsOf(ownAccount));
     await accountSync.sync(tok, accountId, accountContactKeyOf(ownAccount), accountContactsOf(ownAccount));
+    if (run !== syncRunRef.current) return;
     setRecoveryNeeded(accountSync.isRecoveryFor(accountId));
     const verified = accountSync.isIdentityVerifiedFor(accountId);
     setIdentityVerified(verified);
     setSyncPending(!verified);
-    // EV-35: verificar cierra cualquier racha de fallo anterior.
-    if (verified) setSyncFailed(false);
-  }, [accountSync]);
+    // EV-36: el pase completado se registra en la racha. Verificar
+    // la cierra; no verificar suma un pase y comprueba el plazo
+    // de reloj, así el terminal llega aunque los temporizadores
+    // de la pestaña estén limitados.
+    bumpStreak(verified
+      ? recordVerified(streakRef.current, accountId)
+      : recordUnresolvedPass(streakRef.current, accountId, Date.now()));
+  }, [accountSync, bumpStreak]);
 
-  const load = useCallback(async () => {
-    // EV-34: la pestaña del equipo no carga sesión de candidatura.
-    if (window.location.pathname.startsWith('/equipo/')) {
-      setSyncPending(false); setIdentityVerified(false); setLoading(false);
-      return;
-    }
-    const tok = getStoredToken();
-    const info = getTokenInfo(tok);
-    if (!tok || !info) {
-      accountSync.reset();
-      loadedSubRef.current = null;
-      setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false); setSyncPending(false); setIdentityVerified(false); setLoading(false);
-      return;
-    }
-    if (info.expired) {
-      clearToken();
-      accountSync.reset();
-      loadedSubRef.current = null;
-      setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false); setSyncPending(false); setIdentityVerified(false);
-      setExpired(true); setLoading(false);
-      return;
-    }
-    setToken(tok);
-    if (!info.isAccount) {
-      // Sesión temporal (usr_): backend sin cuentas. Se respeta hasta
-      // que caduque; el progreso vive solo en este dispositivo.
-      setLegacy(true); setAccount(null); setLoading(false);
-      return;
-    }
-    setLegacy(false);
-    // EV-34: si el token es de otra cuenta que la cargada, la
-    // cuenta anterior se olvida y la identidad queda pendiente
-    // antes de que ninguna pantalla decida con estado mezclado.
-    if (loadedSubRef.current !== info.sub) {
-      loadedSubRef.current = info.sub;
-      accountSync.reset();
-      setAccount(null);
-      setRecoveryNeeded(false);
-      setIdentityVerified(false);
-      setSyncPending(true);
-      setSyncFailed(false);
-      setSyncAttempts(0);
-    }
-    try {
-      const resp = await apiFetch('/api/auth/me', tok);
-      if (resp.status === 401) {
+  const load = useCallback((): Promise<void> => {
+    // EV-36: single-flight. Las llamadas concurrentes (tick de
+    // reintento, AUTH_CHANGED_EVENT, vuelta a visible) comparten
+    // la carga en vuelo en vez de apilar pases que se pisan.
+    if (loadInFlightRef.current) return loadInFlightRef.current;
+    const promise = (async () => {
+      // EV-34: la pestaña del equipo no carga sesión de candidatura.
+      if (window.location.pathname.startsWith('/equipo/')) {
+        setSyncPending(false); setIdentityVerified(false); setLoading(false);
+        return;
+      }
+      const tok = getStoredToken();
+      const info = getTokenInfo(tok);
+      if (!tok || !info) {
+        accountSync.reset();
+        loadedSubRef.current = null;
+        bumpStreak(emptyStreak());
+        setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false); setSyncPending(false); setIdentityVerified(false); setLoading(false);
+        return;
+      }
+      if (info.expired) {
         clearToken();
         accountSync.reset();
         loadedSubRef.current = null;
-        setToken(null); setAccount(null); setRecoveryNeeded(false); setSyncPending(false); setIdentityVerified(false); setExpired(true); setLoading(false);
+        bumpStreak(emptyStreak());
+        setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false); setSyncPending(false); setIdentityVerified(false);
+        setExpired(true); setLoading(false);
         return;
       }
-      if (resp.ok) {
-        const data = await resp.json();
-        setAccount(data.account as Account);
-        await syncFromServer(tok, data.account as Account);
-      } else {
-        // EV-29: /me no resolvió (p. ej. 503 en frío). Se
-        // sincroniza igualmente por el sub del token para no
-        // dejar estado sin verificar en pantalla; el reintento
-        // completará la cuenta cuando el servicio responda.
-        await syncFromServer(tok, null);
+      setToken(tok);
+      if (!info.isAccount) {
+        // Sesión temporal (usr_): backend sin cuentas. Se respeta hasta
+        // que caduque; el progreso vive solo en este dispositivo.
+        setLegacy(true); setAccount(null); setLoading(false);
+        return;
       }
-    } catch {
-      // Sin conexión: se mantiene el token, el estado local ajeno
-      // se descarta y la sincronización queda pendiente.
-      await syncFromServer(tok, null).catch(() => { /* sigue pendiente */ });
-    }
-    setLoading(false);
-  }, [accountSync, syncFromServer]);
+      setLegacy(false);
+      // EV-34: si el token es de otra cuenta que la cargada, la
+      // cuenta anterior se olvida y la identidad queda pendiente
+      // antes de que ninguna pantalla decida con estado mezclado.
+      // EV-36: la racha de la cuenta anterior no se hereda y el
+      // plazo de la nueva empieza ahora.
+      if (loadedSubRef.current !== info.sub) {
+        loadedSubRef.current = info.sub;
+        accountSync.reset();
+        setAccount(null);
+        setRecoveryNeeded(false);
+        setIdentityVerified(false);
+        setSyncPending(true);
+        bumpStreak(markUnresolved(streakForSub(streakRef.current, info.sub), info.sub, Date.now()));
+      }
+      let syncPromise: Promise<void>;
+      try {
+        const resp = await apiFetch('/api/auth/me', tok);
+        if (resp.status === 401) {
+          clearToken();
+          accountSync.reset();
+          loadedSubRef.current = null;
+          bumpStreak(emptyStreak());
+          setToken(null); setAccount(null); setRecoveryNeeded(false); setSyncPending(false); setIdentityVerified(false); setExpired(true); setLoading(false);
+          return;
+        }
+        if (resp.ok) {
+          const data = await resp.json();
+          setAccount(data.account as Account);
+          syncPromise = syncFromServer(tok, data.account as Account);
+        } else {
+          // EV-29: /me no resolvió (p. ej. 503 en frío). Se
+          // sincroniza igualmente por el sub del token para no
+          // dejar estado sin verificar en pantalla; el reintento
+          // completará la cuenta cuando el servicio responda.
+          syncPromise = syncFromServer(tok, null);
+        }
+      } catch {
+        // Sin conexión: se mantiene el token, el estado local ajeno
+        // se descarta y la sincronización queda pendiente.
+        syncPromise = syncFromServer(tok, null).catch(() => { /* sigue pendiente */ });
+      }
+      // EV-36: loading deja de esperar a la sincronización. La
+      // puerta sigue bloqueada por syncPending/identidad, pero el
+      // estado terminal ya no queda retenido tras una primera
+      // carga cuyo abort puede estar limitado por throttling.
+      setLoading(false);
+      await syncPromise;
+    })();
+    loadInFlightRef.current = promise;
+    void promise.finally(() => {
+      if (loadInFlightRef.current === promise) loadInFlightRef.current = null;
+    });
+    return promise;
+  }, [accountSync, bumpStreak, syncFromServer]);
 
   useEffect(() => { void load(); }, [load]);
 
-  // EV-29/EV-35: si la sincronización no completó (GET sin
-  // resolver, p. ej. función en frío), se reintenta mientras las
-  // pantallas muestran el estado de carga; la barrera de subida
-  // sigue cerrada hasta que complete. El contador de intentos
-  // es estado y forma parte de las dependencias: antes era un
-  // ref y el efecto dependía solo de syncPending, que no
-  // cambiaba entre pases sin verificar, así que el temporizador
-  // se programaba una sola vez y un segundo pase transitorio
-  // dejaba la sesión en «Comprobando tu sesión…» para siempre
-  // (E2E 2026-12-21, cuenta C). Agotados los intentos, la
-  // sesión pasa a syncFailed: error honesto con reintento
-  // manual, nunca espera eterna ni datos sin verificar.
+  // EV-29/EV-35/EV-36: si la sesión de cuenta sigue sin resolver
+  // (identidad sin verificar con su cuenta cargada), se reintenta
+  // mientras las pantallas muestran el estado de carga; la
+  // barrera de subida sigue cerrada hasta que complete. EV-35
+  // contó 15 ticks de 4 s, pero en una pestaña en segundo plano
+  // los temporizadores se limitan a ~1/min y el terminal se
+  // estiraba a ~15 min (E2E 2026-12-21, cuenta A), y el contador
+  // se reiniciaba con cualquier parpadeo de syncPending. EV-36:
+  // la racha cuenta pases completados y un plazo de reloj
+  // (utils/syncRetry); este efecto solo programa el siguiente
+  // pase y comprueba el plazo. Agotada la racha, syncFailed:
+  // error honesto con reintento manual, nunca espera eterna ni
+  // datos sin verificar.
+  const tokenInfo = getTokenInfo(token);
+  const sessionUnresolved = isSessionUnresolved({
+    isAccountSession: Boolean(tokenInfo?.isAccount && !tokenInfo.expired),
+    identityVerified,
+    accountMatches: Boolean(account && tokenInfo && account.id === tokenInfo.sub),
+  });
   useEffect(() => {
-    if (!syncPending) {
-      setSyncAttempts(0);
+    if (!shouldScheduleSyncRetry(streakRef.current, sessionUnresolved)) return;
+    const checked = checkStreakDeadline(streakRef.current, Date.now());
+    if (checked.failed) {
+      bumpStreak(checked);
       return;
     }
-    if (!token || syncFailed) return;
-    const retryState = { pending: syncPending, failed: syncFailed, attempts: syncAttempts };
-    if (isSyncRetryExhausted(retryState)) {
-      setSyncFailed(true);
-      return;
-    }
-    if (!shouldScheduleSyncRetry(retryState)) return;
     const t = window.setTimeout(() => {
-      setSyncAttempts((attempts) => attempts + 1);
+      // EV-36: el tick comprueba primero el plazo de reloj: si ya
+      // se cumplió, el terminal se muestra sin esperar otro pase.
+      const deadlineChecked = checkStreakDeadline(streakRef.current, Date.now());
+      if (deadlineChecked.failed) {
+        bumpStreak(deadlineChecked);
+        return;
+      }
       // EV-34: el reintento refresca /me (load), no sincroniza
       // con la cuenta recordada: si /me falló al principio, los
       // canales seguirían desconocidos para siempre y la
@@ -365,16 +433,40 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       void load();
     }, SYNC_RETRY_DELAY_MS);
     return () => window.clearTimeout(t);
-  }, [syncPending, token, load, syncAttempts, syncFailed]);
+  }, [sessionUnresolved, syncFailed, streakVersion, token, load, bumpStreak]);
 
-  // EV-35: reintento manual tras el fallo terminal: nueva racha
-  // acotada de intentos con /me refrescado.
+  // EV-36: al volver la pestaña a visible o recuperar el foco, el
+  // plazo se comprueba y se reintenta al momento: la persona que
+  // vuelve a la pestaña no espera al siguiente tick limitado.
+  useEffect(() => {
+    const onWake = () => {
+      if (!shouldScheduleSyncRetry(streakRef.current, sessionUnresolved)) return;
+      const checked = checkStreakDeadline(streakRef.current, Date.now());
+      if (checked.failed) {
+        bumpStreak(checked);
+        return;
+      }
+      void load();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') onWake();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onWake);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onWake);
+    };
+  }, [sessionUnresolved, load, bumpStreak]);
+
+  // EV-35/EV-36: reintento manual tras el fallo terminal: racha
+  // nueva (pases y plazo desde ahora) con /me refrescado.
   const retrySync = useCallback(() => {
-    setSyncFailed(false);
-    setSyncAttempts(0);
+    const sub = getTokenInfo(getStoredToken())?.sub;
+    if (sub) bumpStreak(resetStreakForRetry(sub, Date.now()));
     setSyncPending(true);
     void load();
-  }, [load]);
+  }, [bumpStreak, load]);
 
   useEffect(() => {
     const onChange = () => { void load(); };
@@ -401,6 +493,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         dispatch(resetProgressState());
         clearWhatsAppVerification();
         loadedSubRef.current = null;
+        bumpStreak(emptyStreak());
         setAccount(null);
         setToken(null);
         setLegacy(false);
@@ -436,7 +529,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [accountSync, dispatch, load]);
+  }, [accountSync, bumpStreak, dispatch, load]);
 
   // Guardado con debounce de los cambios locales en la cuenta.
   // EV-27: el coordinador aplica la barrera de hidratación y la
@@ -456,6 +549,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           const verified = accountSync.isIdentityVerifiedFor(account.id);
           setIdentityVerified(verified);
           if (!verified) setSyncPending(true);
+          // EV-36: una subida aceptada que prueba la identidad
+          // cierra la racha igual que un pase verificado.
+          else bumpStreak(recordVerified(streakRef.current, account.id));
           // EV-33: un fallo de subida se muestra; antes quedaba
           // en silencio y la persona solo lo descubría al volver
           // y encontrar su evaluación sin guardar.
@@ -465,7 +561,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }, 2000);
     });
     return () => { window.clearTimeout(timer); unsubscribe(); };
-  }, [accountSync, token, account, store]);
+  }, [accountSync, bumpStreak, token, account, store]);
 
   // EV-33: sincronización verificada para el paso 1 en
   // recuperación. Refresca /me (los canales de la cuenta deben
@@ -508,6 +604,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setRecoveryNeeded(accountSync.isRecoveryFor(info.sub));
         setIdentityVerified(accountSync.isIdentityVerifiedFor(info.sub));
         if (recovered) {
+          // EV-36: la sustitución verificada cierra la racha.
+          bumpStreak(recordVerified(streakRef.current, info.sub));
+          setSyncPending(false);
           setSaveError(false);
           return true;
         }
@@ -518,14 +617,20 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
     setRecoveryNeeded(accountSync.isRecoveryFor(info.sub));
     setIdentityVerified(accountSync.isIdentityVerifiedFor(info.sub));
+    // EV-36: si la verificación del paso 1 no probó la identidad,
+    // la sesión queda sin resolver y entra en la racha de
+    // reintentos/terminal (antes podía quedar syncPending=false
+    // con la puerta bloqueada y sin maquinaria activa).
+    if (!accountSync.isIdentityVerifiedFor(info.sub)) setSyncPending(true);
     setSaveError(true);
     return false;
-  }, [account, accountSync, syncFromServer]);
+  }, [account, accountSync, bumpStreak, syncFromServer]);
 
   const signIn = useCallback(async (tok: string, acc: Account) => {
     loadedSubRef.current = acc.id;
-    setSyncFailed(false);
-    setSyncAttempts(0);
+    // EV-36: la racha de esta cuenta empieza al entrar; el plazo
+    // de reloj corre desde ahora hasta que un pase verifique.
+    bumpStreak(markUnresolved(streakForSub(streakRef.current, acc.id), acc.id, Date.now()));
     setSyncPending(true);
     setIdentityVerified(false);
     storeToken(tok, acc.id);
@@ -536,7 +641,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // storeToken dispara AUTH_CHANGED_EVENT y load() sincroniza en
     // paralelo; el coordinador deduplica por token (EV-27).
     await syncFromServer(tok, acc);
-  }, [syncFromServer]);
+  }, [bumpStreak, syncFromServer]);
 
   const signOut = useCallback(async () => {
     // Cerrar sesión en un dispositivo compartido no debe dejar datos
@@ -558,7 +663,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setSyncPending(false);
     setIdentityVerified(false);
     setSaveError(false);
-    setSyncFailed(false);
+    bumpStreak(emptyStreak());
     try {
       await persistor.flush();
       await persistor.purge();
@@ -569,7 +674,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       try { localStorage.removeItem('persist:root'); } catch { /* ignore */ }
     }
     window.location.assign('/acceso');
-  }, [accountSync, dispatch]);
+  }, [accountSync, bumpStreak, dispatch]);
 
   const invalidateSyncToken = useCallback((tok: string) => {
     accountSync.invalidateToken(tok);
@@ -577,8 +682,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setRecoveryNeeded(false);
     setSyncPending(false);
     setIdentityVerified(false);
-    setSyncFailed(false);
-  }, [accountSync]);
+    bumpStreak(emptyStreak());
+  }, [accountSync, bumpStreak]);
 
   const value: AuthState = {
     account,

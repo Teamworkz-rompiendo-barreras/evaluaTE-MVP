@@ -402,10 +402,11 @@ const DatosPersonalesPage: React.FC = () => {
   if (tokenInfo?.isAccount && !tokenInfo.expired &&
       (authLoading || syncPending || !identityVerified) &&
       !isDirty && !submitting) {
-    // EV-35: agotados los reintentos automáticos, la espera
+    // EV-35/EV-36: agotada la racha de reintentos, la espera
     // termina en error honesto con reintento manual (antes la
-    // sesión podía quedarse cargando para siempre).
-    if (syncFailed && !authLoading) {
+    // sesión podía quedarse cargando para siempre). EV-36: el
+    // terminal no espera a authLoading.
+    if (syncFailed) {
       return (
         <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4 transition-colors">
           <div className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 text-center" role="alert">
