@@ -220,3 +220,32 @@ test('EV-25 buildSnapshot tras el paso 1 contiene contacto e identidad de la cue
   assert.equal(snapPersonal['whatsapp'], '+34600000003');
   assert.equal(snapPersonal['sessionId'], 'acc_b');
 });
+
+test('EV-29 el relleno de huecos rechaza sessionId propio sellado sobre campos de otra cuenta', () => {
+  const { actions, dispatch } = captureDispatch();
+  hydrateFromServer(dispatch, serverData({
+    sessionId: 'acc_c',
+    firstName: '',
+    lastName: '',
+    email: '',
+    whatsapp: '',
+    completed: false,
+  }), {
+    accountId: 'acc_c',
+    accountContactKey: 'whatsapp:+34600000004',
+    localPersonal: {
+      // sessionId de C sellado sobre los campos de A: la
+      // coherencia de contacto lo delata.
+      sessionId: 'acc_c',
+      firstName: 'Prueba Login',
+      lastName: 'E2E',
+      email: '',
+      whatsapp: '+34600000002',
+      dataConsent: true,
+    },
+  });
+  const payload = personalPayload(actions);
+  assert.equal(payload['firstName'], '', 'los campos de A no rellenan el snapshot de C');
+  assert.equal(payload['whatsapp'], '');
+  assert.equal(payload['sessionId'], 'acc_c');
+});

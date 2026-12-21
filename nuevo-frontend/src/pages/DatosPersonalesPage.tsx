@@ -11,10 +11,10 @@ import { resetProgressState } from '../features/progress/progressSlice';
 import { useNavigate, Link } from 'react-router-dom';
 import ProgressBar from '../components/ProgressBar';
 import { API_CONFIG } from '../config/api';
-import { contactKeyFor, newSessionId, markSessionActive, storeToken, getStoredToken, getTokenInfo, clearDeviceEvaluationData, clearWhatsAppVerification } from '../utils/session';
+import { contactKeyFor, newSessionId, markSessionActive, storeToken, getStoredToken, getTokenInfo, clearDeviceEvaluationData, clearWhatsAppVerification, clearToken } from '../utils/session';
 import { persistor } from '../app/store';
 import { buildSnapshot } from '../utils/progressSync';
-import { isOwnSessionResubmit, shouldResetForNewIdentity } from '../utils/registrationIdentity';
+import { isOwnSessionResubmit, shouldResetForNewIdentity, shouldShowPreviousSessionBanner } from '../utils/registrationIdentity';
 import { hasRegistrationContact } from '../utils/registrationResume';
 import { usePageTitle } from '../hooks/usePageTitle';
 import LoginLink from '../components/LoginLink';
@@ -48,9 +48,22 @@ const DatosPersonalesPage: React.FC = () => {
   // token válido cuyo titular es la sesión guardada. Sin eso, son de
   // una sesión anterior (quizá de otra persona en este dispositivo)
   // y el formulario no debe prerrellenarse con ellos.
+  // EV-29: además, el contacto guardado no debe contradecir el de
+  // la cuenta: un sessionId sellado sobre campos de otra persona
+  // no convierte esos campos en propios.
   const tokenInfo = getTokenInfo(getStoredToken());
+  const { recoveryNeeded, syncPending, account } = useAuth();
+  const accountContactKey = account
+    ? contactKeyFor(account.email ?? '', account.whatsapp ?? '')
+    : '';
+  const currentContactKey = (current.email?.trim() || current.whatsapp?.trim())
+    ? contactKeyFor(current.email ?? '', current.whatsapp ?? '')
+    : '';
+  const contactCoherent = !accountContactKey || !currentContactKey ||
+    currentContactKey === accountContactKey;
   const hasValidIdentity = Boolean(
-    tokenInfo && !tokenInfo.expired && current.sessionId && tokenInfo.sub === current.sessionId,
+    tokenInfo && !tokenInfo.expired && current.sessionId && tokenInfo.sub === current.sessionId &&
+    contactCoherent,
   );
   const hasPreviousSessionData =
     !hasValidIdentity &&
@@ -61,7 +74,6 @@ const DatosPersonalesPage: React.FC = () => {
   // servidor, la sesión es de esta persona: el aviso correcto es
   // el de recuperación, no el de «sesión anterior» (que le pedía
   // empezar de nuevo y la devolvía a este paso en bucle).
-  const { recoveryNeeded } = useAuth();
   const showRecoveryNotice = Boolean(
     recoveryNeeded && tokenInfo?.isAccount && !tokenInfo.expired,
   );
@@ -117,7 +129,12 @@ const DatosPersonalesPage: React.FC = () => {
     dispatch(resetProgressState());
     clearDeviceEvaluationData();
     clearWhatsAppVerification();
-    try { await persistor.purge(); } catch { /* ignore */ }
+    // EV-29: empezar de nuevo también cierra la sesión de forma
+    // explícita (antes el token se borraba en silencio y el
+    // estado de autenticación quedaba obsoleto, con subidas y
+    // avisos de una sesión que ya no existía).
+    clearToken();
+    try { await persistor.purge(); persistor.pause(); } catch { /* ignore */ }
     reset({ firstName: '', lastName: '', email: '', whatsapp: '', dataConsent: false });
     setPreviousSessionDismissed(true);
   };
@@ -282,6 +299,27 @@ const DatosPersonalesPage: React.FC = () => {
     dataConsent: 'Política de privacidad',
   };
 
+  // EV-29: con sesión de cuenta y sincronización pendiente no se
+  // muestra el formulario ni avisos basados en estado sin
+  // verificar (en la E2E, el estado de la cuenta anterior se vio
+  // bajo la sesión nueva mientras el GET no resolvía).
+  if (syncPending && tokenInfo?.isAccount && !tokenInfo.expired) {
+    return (
+      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4 transition-colors">
+        <div className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 text-center" role="status" aria-live="polite">
+          <div className="flex justify-center mb-6">
+            <img src={logo} alt="Teamworkz" className="h-16" />
+          </div>
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4" aria-hidden="true" />
+          <p className="text-gray-700 dark:text-gray-200 font-medium">Cargando tu evaluación…</p>
+          <p className="text-sm text-gray-600 dark:text-gray-400 mt-2">
+            Estamos recuperando tus datos guardados. Tardará unos segundos.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4 transition-colors">
       <form onSubmit={handleSubmit(onSubmit, focusSummary)} className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 space-y-6 relative z-10 transition-colors" noValidate>
@@ -324,7 +362,12 @@ const DatosPersonalesPage: React.FC = () => {
           </div>
         )}
 
-        {hasPreviousSessionData && !previousSessionDismissed && !showRecoveryNotice && (
+        {shouldShowPreviousSessionBanner({
+          hasAccountToken: Boolean(tokenInfo?.isAccount && !tokenInfo.expired),
+          hasPreviousSessionData,
+          dismissed: previousSessionDismissed,
+          recoveryNeeded: showRecoveryNotice,
+        }) && (
           <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
             <p className="text-sm text-amber-900 dark:text-amber-100 mb-3">
               <strong>En este dispositivo hay datos de una sesión anterior.</strong>{' '}

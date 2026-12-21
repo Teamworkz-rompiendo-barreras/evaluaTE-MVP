@@ -17,7 +17,7 @@ export default function ProtectedRoute({ step, children }: Props) {
   const personal = useSelector((state: RootState) => state.personal);
   const game = useSelector((state: RootState) => state.game);
   const { captureMessage, addContext } = useSentry();
-  const { token, loading: authLoading } = useAuth();
+  const { token, loading: authLoading, syncPending } = useAuth();
 
   // Memoizar las verificaciones para evitar recálculos innecesarios
   const routeChecks = useMemo(() => {
@@ -70,7 +70,10 @@ export default function ProtectedRoute({ step, children }: Props) {
   // evaluación: se va al acceso por código, que enlaza al registro
   // para quien aún no tiene cuenta.
   if (step !== 'contact') {
-    if (authLoading) {
+    // EV-29: con sesión y sincronización pendiente no se decide
+    // la ruta con estado local sin verificar (podría ser de la
+    // cuenta anterior en este dispositivo).
+    if (authLoading || syncPending) {
       return (
         <div className="flex items-center justify-center min-h-screen" role="status" aria-live="polite">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
