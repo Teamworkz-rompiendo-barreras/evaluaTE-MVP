@@ -30,6 +30,12 @@ interface AuthState {
   legacy: boolean;
   loading: boolean;
   expired: boolean;
+  /**
+   * EV-28: el servidor guarda un snapshot que no pertenece a esta
+   * cuenta. La sesión es correcta; la persona recupera su
+   * evaluación completando su registro (ver accountSync).
+   */
+  recoveryNeeded: boolean;
   signIn: (token: string, account: Account) => Promise<void>;
   signOut: () => Promise<void>;
   // Compatibilidad con código anterior.
@@ -91,6 +97,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [legacy, setLegacy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [expired, setExpired] = useState(false);
+  const [recoveryNeeded, setRecoveryNeeded] = useState(false);
 
   // EV-27: la sincronización vive en un coordinador con barrera de
   // hidratación, una sola sync por token y guardas estrictas de
@@ -134,6 +141,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const accountId = getTokenInfo(tok)?.sub || acc?.id;
     if (!accountId) return;
     await accountSync.sync(tok, accountId, accountContactKeyOf(acc));
+    setRecoveryNeeded(accountSync.isRecoveryFor(accountId));
   }, [accountSync]);
 
   const load = useCallback(async () => {
@@ -141,13 +149,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const info = getTokenInfo(tok);
     if (!tok || !info) {
       accountSync.reset();
-      setToken(null); setAccount(null); setLegacy(false); setLoading(false);
+      setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false); setLoading(false);
       return;
     }
     if (info.expired) {
       clearToken();
       accountSync.reset();
-      setToken(null); setAccount(null); setLegacy(false);
+      setToken(null); setAccount(null); setLegacy(false); setRecoveryNeeded(false);
       setExpired(true); setLoading(false);
       return;
     }
@@ -164,7 +172,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (resp.status === 401) {
         clearToken();
         accountSync.reset();
-        setToken(null); setAccount(null); setExpired(true); setLoading(false);
+        setToken(null); setAccount(null); setRecoveryNeeded(false); setExpired(true); setLoading(false);
         return;
       }
       if (resp.ok) {
@@ -199,6 +207,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setAccount(null);
         setToken(null);
         setLegacy(false);
+        setRecoveryNeeded(false);
         void (async () => {
           try {
             await persistor.flush();
@@ -229,7 +238,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const unsubscribe = store.subscribe(() => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        void accountSync.uploadIfAllowed(token, account.id);
+        void accountSync.uploadIfAllowed(token, account.id).then(() => {
+          setRecoveryNeeded(accountSync.isRecoveryFor(account.id));
+        });
       }, 2000);
     });
     return () => { window.clearTimeout(timer); unsubscribe(); };
@@ -261,6 +272,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setAccount(null);
     setToken(null);
     setLegacy(false);
+    setRecoveryNeeded(false);
     try {
       await persistor.flush();
       await persistor.purge();
@@ -278,6 +290,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     legacy,
     loading,
     expired,
+    recoveryNeeded,
     signIn,
     signOut,
     session: account ? { user: { email: account.email ?? account.whatsapp ?? '' } } : null,

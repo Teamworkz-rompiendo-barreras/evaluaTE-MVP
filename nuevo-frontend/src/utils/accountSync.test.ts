@@ -27,6 +27,8 @@ interface Harness {
   fetchCalls: number;
   sync: ReturnType<typeof createAccountSync>;
   setFetchDelay: (promise: Promise<void> | null) => void;
+  /** EV-28: hace fallar los próximos N PUT (servidor no disponible). */
+  failNextPuts: (n: number) => void;
 }
 
 function tokenFor(accountId: string): string {
@@ -58,6 +60,7 @@ function makeHarness(): Harness {
   const puts: Harness['puts'] = [];
   const incidents: string[] = [];
   let fetchDelay: Promise<void> | null = null;
+  let putsToFail = 0;
   const harness: Harness = {
     state,
     dispatch: dispatch as never,
@@ -66,6 +69,7 @@ function makeHarness(): Harness {
     incidents,
     fetchCalls: 0,
     setFetchDelay: (p) => { fetchDelay = p; },
+    failNextPuts: (n) => { putsToFail = n; },
     sync: createAccountSync({
       fetchProgress: async (token) => {
         harness.fetchCalls += 1;
@@ -74,6 +78,7 @@ function makeHarness(): Harness {
         return data ? structuredClone(data) : emptyServer();
       },
       putProgress: async (token, snapshot) => {
+        if (putsToFail > 0) { putsToFail -= 1; return false; }
         const accountId = accountIdOf(token);
         puts.push({
           accountId,
@@ -253,6 +258,8 @@ test('EV-27 snapshot ajeno del servidor no se sella: reinicio e incidente', asyn
   assert.equal(h.state.personal.sessionId, undefined);
   assert.equal(h.puts.length, 0, 'no se re-sube ni se cementa');
   assert.equal(h.sync.isHydratedFor(A.id), true);
+  // EV-28: la cuenta queda en recuperación hasta completar su registro.
+  assert.equal(h.sync.isRecoveryFor(A.id), true);
 });
 
 test('EV-27 snapshot legacy de la misma cuenta (caso B) se normaliza y completa', async () => {
@@ -328,4 +335,108 @@ test('EV-27 tras hidratar, datos sin sessionId no suben: reinicio', async () => 
   assert.equal(h.puts.length, 0);
   assert.equal(h.state.personal.firstName, '', 'el estado ajeno se reinicia');
   assert.equal(h.server.get(A.id)?.progress?.personal?.['firstName'], A.firstName);
+});
+
+// EV-28: recuperación de una cuenta cuyo snapshot del servidor es
+// ajeno (fila de A con el snapshot de C, contaminación anterior a
+// EV-27). En la E2E, completar el paso 1 rebotaba al paso 1 vacío
+// porque la sincronización posterior volvía a detectar el
+// snapshot ajeno y reiniciaba el contacto recién guardado.
+
+function seedForeignSnapshotForA(h: Harness): void {
+  seedServerAccount(h, A.id, {
+    sessionId: C.id, contactKey: C.contactKey, firstName: C.firstName, lastName: 'E2E',
+    email: '', whatsapp: C.whatsapp, jobPreferences: 'Administración', completed: true,
+  });
+}
+
+function submitStep1(h: Harness, accountId: string, firstName: string, whatsapp: string): void {
+  h.dispatch(saveContact({ firstName, lastName: 'E2E', email: '', whatsapp, dataConsent: true }));
+  h.dispatch(startSession({ sessionId: accountId, contactKey: `whatsapp:${whatsapp}` }));
+}
+
+test('EV-28 snapshot ajeno → paso 1 → la sync sustituye el servidor sin reiniciar', async () => {
+  const h = makeHarness();
+  seedForeignSnapshotForA(h);
+  // Login: snapshot ajeno detectado, estado local reiniciado.
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.equal(h.sync.isRecoveryFor(A.id), true);
+  assert.equal(h.state.personal.firstName, '');
+  // Paso 1 con sesión propia (el PUT awaited de la página falló
+  // en la E2E; aquí la recuperación no depende de él).
+  submitStep1(h, A.id, A.firstName, A.whatsapp);
+  // Sincronización tras guardar el token nuevo: el servidor aún
+  // devuelve el snapshot ajeno, pero el estado local propio lo
+  // sustituye en vez de reiniciarse.
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.equal(h.state.personal.firstName, A.firstName, 'el contacto recién guardado no se pierde');
+  assert.equal(h.state.personal.sessionId, A.id);
+  assert.equal(h.server.get(A.id)?.progress?.personal?.['firstName'], A.firstName, 'el servidor ya guarda el snapshot propio');
+  assert.equal(h.server.get(A.id)?.progress?.personal?.['sessionId'], A.id);
+  assert.equal(h.sync.isRecoveryFor(A.id), false, 'recuperación completada');
+  // Paso 2: completar preferencias no rebota; el registro queda
+  // completo y la subida posterior es normal.
+  h.dispatch(savePreferences({
+    jobPreferences: 'Administración', workMode: 'remoto', availability: 'completa',
+    startDate: 'inmediata', willingToRelocate: false, hasDisabilityCert: false,
+  }));
+  assert.equal(h.state.personal.completed, true);
+  const outcome = await h.sync.uploadIfAllowed(tokenFor(A.id), A.id);
+  assert.equal(outcome, 'uploaded');
+  assert.equal(h.state.personal.firstName, A.firstName);
+});
+
+test('EV-28 si el PUT de recuperación falla, el estado propio se conserva y se reintenta', async () => {
+  const h = makeHarness();
+  seedForeignSnapshotForA(h);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  submitStep1(h, A.id, A.firstName, A.whatsapp);
+  // La sustitución en la sync falla (servidor no disponible).
+  h.failNextPuts(1);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.equal(h.state.personal.firstName, A.firstName, 'sin reinicio: el contacto se conserva');
+  assert.equal(h.sync.isRecoveryFor(A.id), true, 'la recuperación sigue pendiente');
+  assert.equal(h.server.get(A.id)?.progress?.personal?.['firstName'], C.firstName, 'el servidor aún no se sustituyó');
+  // La subida con debounce reintenta y completa la recuperación.
+  const outcome = await h.sync.uploadIfAllowed(tokenFor(A.id), A.id);
+  assert.equal(outcome, 'uploaded');
+  assert.equal(h.server.get(A.id)?.progress?.personal?.['firstName'], A.firstName);
+  assert.equal(h.sync.isRecoveryFor(A.id), false);
+  // Y una sincronización posterior ya hidrata el snapshot propio.
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.equal(h.state.personal.firstName, A.firstName);
+  assert.equal(h.sync.isRecoveryFor(A.id), false);
+});
+
+test('EV-28 tras el reinicio por ajeno, el debounce sube el paso 1 y limpia la recuperación', async () => {
+  const h = makeHarness();
+  seedForeignSnapshotForA(h);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.equal(h.sync.isRecoveryFor(A.id), true);
+  // Sin pasar por otra sincronización: paso 1 + subida con debounce.
+  submitStep1(h, A.id, A.firstName, A.whatsapp);
+  const outcome = await h.sync.uploadIfAllowed(tokenFor(A.id), A.id);
+  assert.equal(outcome, 'uploaded');
+  assert.equal(h.server.get(A.id)?.progress?.personal?.['firstName'], A.firstName);
+  assert.equal(h.sync.isRecoveryFor(A.id), false);
+  // Ningún PUT llevó datos de C a la cuenta de A.
+  for (const put of h.puts.filter((p) => p.accountId === A.id)) {
+    assert.equal(put.personal['sessionId'], A.id);
+    assert.notEqual(put.personal['firstName'], C.firstName);
+  }
+});
+
+test('EV-28 en recuperación, un estado local ajeno nunca sustituye al servidor', async () => {
+  const h = makeHarness();
+  seedForeignSnapshotForA(h);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  // Estado local de C (otra identidad) presente en el dispositivo.
+  h.dispatch(hydratePersonalState({
+    firstName: C.firstName, lastName: 'E2E', email: '', whatsapp: C.whatsapp,
+    contactKey: C.contactKey, jobPreferences: 'Administración',
+  } as never));
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.equal(h.puts.length, 0, 'ningún PUT con datos ajenos');
+  assert.equal(h.state.personal.firstName, '', 'el estado ajeno se reinicia');
+  assert.equal(h.sync.isRecoveryFor(A.id), true, 'la recuperación sigue pendiente del paso 1 propio');
 });
