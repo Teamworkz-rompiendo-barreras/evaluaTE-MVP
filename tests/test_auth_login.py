@@ -228,6 +228,54 @@ def test_borrar_datos_de_la_cuenta():
     assert me.status_code == 200
 
 
+def test_put_tardio_tras_borrado_no_recrea_snapshot():
+    """EV-32: el token que borró los datos ya no puede guardar.
+
+    Un PUT tardío con ese token (debounce o pestaña que aún no
+    procesó el cierre) recreaba el snapshot borrado y la cuenta
+    renacía en falsa recuperación. Un token nuevo sí guarda.
+    """
+    ana = register()
+    client.put("/api/progress", headers=auth_headers(ana["access_token"]),
+               json={"progress": {"personal": {"firstName": "Ana"}}})
+    deleted = client.delete("/api/account/data", headers=auth_headers(ana["access_token"]))
+    assert deleted.status_code == 200
+    late = client.put("/api/progress", headers=auth_headers(ana["access_token"]),
+                      json={"progress": {"personal": {"firstName": "Ana"}}})
+    assert late.status_code == 409, late.text
+    after = client.get("/api/progress", headers=auth_headers(ana["access_token"]))
+    assert after.json()["progress"] is None, "la fila borrada no se recrea"
+    # Acceso nuevo (código por correo): token distinto, guarda bien.
+    # (Un JWT emitido en el mismo segundo sería idéntico al borrado.)
+    import time
+
+    time.sleep(1.05)
+    request_code({"email": "ana@correo.com"})
+    # El código llega por el envío simulado del fixture vía dev_code.
+    resp = request_code({"email": "ana@correo.com"})
+    code = resp.json().get("dev_code")
+    if not code:
+        # Sin dev_code, el reenvío del paso 1 con sesión emite token nuevo.
+        resend = client.post(
+            "/api/register/contact",
+            headers=auth_headers(ana["access_token"]),
+            json={"firstName": "Ana", "lastName": "Prueba", "email": "ana@correo.com",
+                  "whatsapp": "", "dataConsent": True},
+        )
+        assert resend.status_code == 200, resend.text
+        new_token = resend.json()["access_token"]
+    else:
+        verified = verify({"email": "ana@correo.com", "code": code})
+        assert verified.status_code == 200, verified.text
+        new_token = verified.json()["access_token"]
+    assert new_token != ana["access_token"]
+    saved = client.put("/api/progress", headers=auth_headers(new_token),
+                       json={"progress": {"personal": {"firstName": "Ana"}}})
+    assert saved.status_code == 200, saved.text
+    mine = client.get("/api/progress", headers=auth_headers(new_token))
+    assert mine.json()["progress"]["personal"]["firstName"] == "Ana"
+
+
 def test_whatsapp_confirmacion_manual_y_estado():
     register(email="", whatsapp="+34611111111")
     resp = request_code({"whatsapp": "+34611111111"})

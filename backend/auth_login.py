@@ -79,6 +79,11 @@ def _require_account(user_id: str = Depends(get_current_user)) -> str:
     return user_id
 
 
+def _bearer_token(request: Request) -> str:
+    auth_header = request.headers.get("authorization", "")
+    return auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+
+
 # ---------------------------------------------------------------------------
 # Correo (SMTP)
 # ---------------------------------------------------------------------------
@@ -424,6 +429,15 @@ async def get_progress(account_id: str = Depends(_require_account)):
 @router.put("/api/progress")
 async def put_progress(request: Request, account_id: str = Depends(_require_account)):
     engine = _engine_or_503()
+    # EV-32: el token que borró los datos de la cuenta ya no puede
+    # guardar: un PUT tardío (debounce o pestaña que aún no procesó
+    # el cierre) recreaba el snapshot borrado y la cuenta renacía
+    # en falsa recuperación. Un acceso nuevo emite otro token.
+    if acc.is_deleted_token(engine, account_id, _bearer_token(request)):
+        raise HTTPException(
+            status_code=409,
+            detail={"errors": {"progress": "Esta sesión ya no puede guardar datos tras el borrado. Accede de nuevo con tu código."}},
+        )
     body = await _json_body(request)
     import json as _json
 
@@ -460,8 +474,8 @@ async def put_progress(request: Request, account_id: str = Depends(_require_acco
 
 
 @router.delete("/api/account/data")
-async def delete_account_data(account_id: str = Depends(_require_account)):
+async def delete_account_data(request: Request, account_id: str = Depends(_require_account)):
     """Borra progreso, CV e informe de la cuenta. La cuenta queda vacía."""
     engine = _engine_or_503()
-    acc.delete_account_data(engine, account_id)
+    acc.delete_account_data(engine, account_id, deleted_token=_bearer_token(request))
     return {"status": "datos_borrados"}
