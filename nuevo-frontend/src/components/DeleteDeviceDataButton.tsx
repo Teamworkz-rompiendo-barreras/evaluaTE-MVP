@@ -5,14 +5,17 @@ import { resetPersonalState } from '../features/personal/personalSlice';
 import { resetGameState } from '../features/games/gameSlice';
 import { resetProgressState } from '../features/progress/progressSlice';
 import { persistor } from '../app/store';
-import { clearDeviceEvaluationData, getStoredToken, getTokenInfo } from '../utils/session';
+import { clearDeviceEvaluationData, clearToken, getStoredToken, getTokenInfo } from '../utils/session';
 
 /**
  * EV-01: «Borrar mis datos de este dispositivo».
  * Elimina borrador, progreso, CV e informe guardados localmente y
  * vuelve al registro con estado vacío. Pide confirmación en línea.
+ * EV-25: también se ofrece en /register/contact con sesión activa
+ * (salida siempre alcanzable); `onDeleted` permite a la página
+ * limpiar su formulario cuando el borrado ocurre sin cambiar de ruta.
  */
-export default function DeleteDeviceDataButton() {
+export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () => void }) {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const [confirming, setConfirming] = useState(false);
@@ -33,7 +36,11 @@ export default function DeleteDeviceDataButton() {
     dispatch(resetGameState());
     dispatch(resetProgressState());
     clearDeviceEvaluationData();
+    // EV-25: la salida es completa también en memoria: sin token,
+    // el contexto de sesión deja de mostrar la cuenta borrada.
+    clearToken();
     try { await persistor.purge(); } catch { /* ignore */ }
+    onDeleted?.();
     navigate('/register/contact');
   };
 

@@ -102,14 +102,41 @@ if (import.meta?.env?.DEV) {
 }
 
 
+/**
+ * EV-25: el registro está completo cuando hay nombre, apellidos y
+ * preferencias laborales. Es la única definición de `completed`: se
+ * recalcula desde los datos en vez de confiar en el flag guardado,
+ * que en snapshots legacy o contaminados puede venir a false con
+ * los datos completos (o a true sin ellos) y atrapar a la persona
+ * en un bucle entre /games y el paso 1.
+ */
+export function computeRegistrationCompleted(
+  p: Pick<PersonalState, 'firstName' | 'lastName' | 'jobPreferences'>,
+): boolean {
+  const prefs = p.jobPreferences;
+  const hasPreferences = typeof prefs === 'string'
+    ? prefs.trim() !== ''
+    : Boolean(
+      prefs &&
+      Array.isArray(prefs.areas) &&
+      prefs.areas.length > 0 &&
+      (prefs.areas[0]?.trim() || '') !== '',
+    );
+  return Boolean(p.firstName?.trim() && p.lastName?.trim() && hasPreferences);
+}
+
 // Definición del slice
 export const personalSlice = createSlice({
   name: 'personal',
   initialState,
   reducers: {
     // EV-15: hidrata el estado desde la cuenta (el servidor manda).
+    // EV-25: `completed` se recalcula desde los datos hidratados y
+    // nunca se hereda del snapshot.
     hydratePersonalState(_state, action: PayloadAction<Partial<PersonalState>>) {
-      return { ...initialState, ...action.payload };
+      const merged = { ...initialState, ...action.payload };
+      merged.completed = computeRegistrationCompleted(merged);
+      return merged;
     },
 
     // EV-01: vincula el estado a la sesión creada en el registro
@@ -134,13 +161,7 @@ export const personalSlice = createSlice({
       }
       state.unlockedGames = Math.max(state.unlockedGames, 1);
       // Solo marcamos como completado si también hay preferencias laborales
-      state.completed = Boolean(
-        state.firstName && state.lastName &&
-        state.jobPreferences &&
-        (typeof state.jobPreferences === 'string'
-          ? state.jobPreferences.trim() !== ''
-          : state.jobPreferences.areas && state.jobPreferences.areas.length > 0)
-      );
+      state.completed = computeRegistrationCompleted(state);
     },
 
     // Guarda preferencias laborales
@@ -165,14 +186,7 @@ export const personalSlice = createSlice({
         state.gdprConsent = payload.gdprConsent;
       }
       // completed solo si hay datos de contacto Y preferencias (más robusto)
-      state.completed = Boolean(
-        state.firstName && state.lastName &&
-        (
-          typeof state.jobPreferences === 'string'
-            ? state.jobPreferences.trim() !== ''
-            : Array.isArray(state.jobPreferences.areas) && state.jobPreferences.areas.length > 0 && (state.jobPreferences.areas[0]?.trim() || '') !== ''
-        )
-      );
+      state.completed = computeRegistrationCompleted(state);
     },
 
     // Guarda archivo del CV

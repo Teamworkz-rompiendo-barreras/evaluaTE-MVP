@@ -7,8 +7,10 @@
  */
 import type { AppDispatch, RootState } from '../app/store';
 import { hydratePersonalState } from '../features/personal/personalSlice';
+import type { PersonalState } from '../features/personal/personalSlice';
 import { hydrateGameState } from '../features/games/gameSlice';
 import { hydrateProgressState } from '../features/progress/progressSlice';
+import { contactKeyFor } from './session';
 
 export interface ServerProgress {
   progress: {
@@ -57,9 +59,58 @@ export function hasMeaningfulLocalData(state: RootState): boolean {
   );
 }
 
-export function hydrateFromServer(dispatch: AppDispatch, data: ServerProgress): void {
+export interface HydrateOptions {
+  /** Id de la cuenta titular del token (sub). */
+  accountId?: string;
+  /** Estado personal local previo a la hidratación. */
+  localPersonal?: Pick<
+    PersonalState,
+    'sessionId' | 'firstName' | 'lastName' | 'email' | 'whatsapp' | 'dataConsent'
+  >;
+}
+
+const CONTACT_FIELDS = ['firstName', 'lastName', 'email', 'whatsapp'] as const;
+
+export function hydrateFromServer(
+  dispatch: AppDispatch,
+  data: ServerProgress,
+  options: HydrateOptions = {},
+): void {
   if (!data.progress) return;
-  const personal = (data.progress.personal ?? {}) as Record<string, unknown>;
+  const personal = { ...((data.progress.personal ?? {}) as Record<string, unknown>) };
+  const { accountId, localPersonal } = options;
+
+  if (accountId) {
+    // EV-25: un snapshot legacy o contaminado puede traer un
+    // sessionId que no es el id de la cuenta (p. ej. de una sesión
+    // temporal anterior). La identidad manda el token: sin esta
+    // normalización, prerrelleno, guardas y la guarda de subida
+    // tratan a la propia cuenta como una sesión ajena.
+    //
+    // Y si la persona acaba de guardar su contacto en el paso 1 y
+    // el snapshot del servidor aún no lo trae (subida pendiente o
+    // snapshot viejo), lo recién guardado de esta misma cuenta no
+    // se pierde bajo la hidratación: solo se rellenan huecos.
+    if (localPersonal?.sessionId === accountId) {
+      for (const field of CONTACT_FIELDS) {
+        const serverValue = personal[field];
+        const localValue = localPersonal[field];
+        if ((typeof serverValue !== 'string' || serverValue.trim() === '') && localValue?.trim()) {
+          personal[field] = localValue;
+        }
+      }
+      if (personal['dataConsent'] !== true && localPersonal.dataConsent === true) {
+        personal['dataConsent'] = true;
+      }
+    }
+    personal['sessionId'] = accountId;
+    const email = typeof personal['email'] === 'string' ? personal['email'] : '';
+    const whatsapp = typeof personal['whatsapp'] === 'string' ? personal['whatsapp'] : '';
+    if (email.trim() || whatsapp.trim()) {
+      personal['contactKey'] = contactKeyFor(email, whatsapp);
+    }
+  }
+
   dispatch(hydratePersonalState({
     ...personal,
     cvFile: data.cv?.cvFile ?? null,

@@ -6,7 +6,13 @@ import {
   saveSoftSkills,
   generateFinalReport,
   addSceneDecision,
+  hydratePersonalState,
+  saveContact,
+  startSession,
+  savePreferences,
+  computeRegistrationCompleted,
 } from './personalSlice.ts';
+import { registrationResumePath } from '../../utils/registrationResume.ts';
 import type { CvAnalysis } from '@/types/report';
 
 test('saveCvAnalysis stores structured analysis', () => {
@@ -117,4 +123,89 @@ test('addSceneDecision appends to existing log', () => {
   const firstLog = state.logs[0];
   assert(firstLog);
   assert.equal(firstLog.decisions.length, 2);
+});
+
+// EV-25: la hidratación recalcula `completed` desde los datos y
+// nunca hereda el flag del snapshot (legacy o contaminado).
+
+test('EV-25 hydrate: snapshot legacy con datos completos recalcula completed a true', () => {
+  const state = personalSlice.reducer(personalSlice.getInitialState(), hydratePersonalState({
+    completed: false,
+    sessionId: 'legacy-usr-anterior',
+    firstName: 'Prueba',
+    lastName: 'Dos',
+    whatsapp: '+34600000003',
+    jobPreferences: { areas: ['Administración'], needs: [] },
+  } as never));
+  assert.equal(state.completed, true);
+});
+
+test('EV-25 hydrate: flag true sin datos no completa el registro', () => {
+  const state = personalSlice.reducer(personalSlice.getInitialState(), hydratePersonalState({
+    completed: true,
+    sessionId: 'legacy-usr-anterior',
+    firstName: '',
+    lastName: '',
+    jobPreferences: '',
+  } as never));
+  assert.equal(state.completed, false);
+});
+
+test('EV-25 hydrate: nombres sin preferencias dejan el registro incompleto', () => {
+  const state = personalSlice.reducer(personalSlice.getInitialState(), hydratePersonalState({
+    completed: true,
+    firstName: 'Prueba',
+    lastName: 'Dos',
+    jobPreferences: '',
+  } as never));
+  assert.equal(state.completed, false);
+  assert.equal(registrationResumePath(state), '/register/preferences');
+});
+
+test('EV-25 computeRegistrationCompleted exige nombre, apellidos y preferencias', () => {
+  assert.equal(computeRegistrationCompleted({ firstName: 'Ana', lastName: 'Prueba', jobPreferences: 'Administración' }), true);
+  assert.equal(computeRegistrationCompleted({ firstName: 'Ana', lastName: '', jobPreferences: 'Administración' }), false);
+  assert.equal(computeRegistrationCompleted({ firstName: 'Ana', lastName: 'Prueba', jobPreferences: { areas: [] } as never }), false);
+  assert.equal(computeRegistrationCompleted({ firstName: 'Ana', lastName: 'Prueba', jobPreferences: { areas: ['  '] } as never }), false);
+});
+
+// EV-25: la cuenta B con snapshot contaminado (sessionId ajeno,
+// nombres vacíos) reanuda sin bucle: guardar el contacto la lleva
+// al paso 2 y completar las preferencias la deja entrar en /games.
+
+test('EV-25 flujo B: snapshot contaminado + paso 1 propio llega al paso 2 y completa', () => {
+  let state = personalSlice.reducer(personalSlice.getInitialState(), hydratePersonalState({
+    completed: false,
+    sessionId: 'sesion-temporal-anterior',
+    firstName: '',
+    lastName: '',
+    email: '',
+    whatsapp: '',
+    jobPreferences: '',
+  } as never));
+  assert.equal(state.completed, false);
+  assert.equal(registrationResumePath(state), '/register/contact');
+
+  state = personalSlice.reducer(state, saveContact({
+    firstName: 'Prueba', lastName: 'Dos', email: '', whatsapp: '+34600000003', dataConsent: true,
+  }));
+  state = personalSlice.reducer(state, startSession({
+    sessionId: 'acc_b', contactKey: 'whatsapp:+34600000003',
+  }));
+
+  // Con el contacto guardado, la reanudación es el paso 2 (la
+  // guarda de preferencias exige nombre y apellidos: ya están).
+  assert.equal(state.completed, false);
+  assert.equal(registrationResumePath(state), '/register/preferences');
+
+  state = personalSlice.reducer(state, savePreferences({
+    jobPreferences: { areas: ['Administración'], needs: [] } as never,
+    workMode: 'remoto',
+    availability: 'completa',
+    startDate: 'inmediata',
+    willingToRelocate: false,
+    hasDisabilityCert: false,
+    gdprConsent: true,
+  }));
+  assert.equal(state.completed, true);
 });
