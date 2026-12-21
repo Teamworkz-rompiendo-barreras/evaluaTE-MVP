@@ -14,7 +14,7 @@ import { API_CONFIG } from '../config/api';
 import { contactKeyFor, contactsContradict, contactsMatch, newSessionId, markSessionActive, storeToken, getStoredToken, getTokenInfo, clearDeviceEvaluationData, clearWhatsAppVerification, clearToken } from '../utils/session';
 import { persistor } from '../app/store';
 import { buildSnapshot } from '../utils/progressSync';
-import { isOwnSessionResubmit, shouldKeepLocalStateOnResubmit, shouldShowPreviousSessionBanner } from '../utils/registrationIdentity';
+import { contactFormResetAction, isOwnSessionResubmit, shouldKeepLocalStateOnResubmit, shouldShowPreviousSessionBanner } from '../utils/registrationIdentity';
 import { hasRegistrationContact } from '../utils/registrationResume';
 import { usePageTitle } from '../hooks/usePageTitle';
 import LoginLink from '../components/LoginLink';
@@ -52,7 +52,7 @@ const DatosPersonalesPage: React.FC = () => {
   // la cuenta: un sessionId sellado sobre campos de otra persona
   // no convierte esos campos en propios.
   const tokenInfo = getTokenInfo(getStoredToken());
-  const { recoveryNeeded, syncPending, identityVerified, loading: authLoading, saveError, syncNow, account } = useAuth();
+  const { recoveryNeeded, syncPending, syncFailed, retrySync, identityVerified, loading: authLoading, saveError, syncNow, account } = useAuth();
   // EV-30/EV-34: identidad válida para prerrellenar exige
   // prueba completa con sesión de cuenta: la cuenta cargada es
   // la del token, la sincronización probó la identidad y el
@@ -122,20 +122,35 @@ const DatosPersonalesPage: React.FC = () => {
   const prefilledOwnerRef = useRef<string | null>(validOwner);
   useEffect(() => {
     if (validOwner !== prefilledOwnerRef.current) {
-      prefilledOwnerRef.current = validOwner;
-      reset(validOwner ? {
-        firstName: current.firstName,
-        lastName: current.lastName,
-        email: current.email,
-        whatsapp: current.whatsapp,
-        dataConsent: false,
-      } : {
-        firstName: '',
-        lastName: '',
-        email: '',
-        whatsapp: '',
-        dataConsent: false,
+      // EV-35: perder la identidad probada en un pase transitorio
+      // no vacía lo que la persona está escribiendo (en la E2E,
+      // C repitió el paso 1 y encontró los campos vacíos otra
+      // vez). Solo otra cuenta distinta probada sustituye los
+      // valores en pantalla; sin tocar el formulario, ganar la
+      // identidad prerrellena y perderla vacía (EV-34).
+      const action = contactFormResetAction({
+        prevOwner: prefilledOwnerRef.current,
+        nextOwner: validOwner,
+        isDirty,
       });
+      prefilledOwnerRef.current = validOwner;
+      if (action === 'reset-prefill') {
+        reset({
+          firstName: current.firstName,
+          lastName: current.lastName,
+          email: current.email,
+          whatsapp: current.whatsapp,
+          dataConsent: false,
+        });
+      } else if (action === 'reset-empty') {
+        reset({
+          firstName: '',
+          lastName: '',
+          email: '',
+          whatsapp: '',
+          dataConsent: false,
+        });
+      }
     } else if (validOwner && !isDirty) {
       reset({
         firstName: current.firstName,
@@ -387,6 +402,33 @@ const DatosPersonalesPage: React.FC = () => {
   if (tokenInfo?.isAccount && !tokenInfo.expired &&
       (authLoading || syncPending || !identityVerified) &&
       !isDirty && !submitting) {
+    // EV-35: agotados los reintentos automáticos, la espera
+    // termina en error honesto con reintento manual (antes la
+    // sesión podía quedarse cargando para siempre).
+    if (syncFailed && !authLoading) {
+      return (
+        <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4 transition-colors">
+          <div className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 text-center" role="alert">
+            <div className="flex justify-center mb-6">
+              <img src={logo} alt="Teamworkz" className="h-16" />
+            </div>
+            <h1 className="text-xl font-bold dark:text-gray-100 mb-3">No hemos podido comprobar tu sesión</h1>
+            <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
+              Tu sesión sigue activa, pero no hemos podido recuperar tu evaluación
+              todavía. Revisa tu conexión e inténtalo de nuevo: tus datos guardados
+              no se han perdido.
+            </p>
+            <button
+              type="button"
+              onClick={retrySync}
+              className="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-6 rounded focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
+            >
+              Reintentar
+            </button>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4 transition-colors">
         <div className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 text-center" role="status" aria-live="polite">

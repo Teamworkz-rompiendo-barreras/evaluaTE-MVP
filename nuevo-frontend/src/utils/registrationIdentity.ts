@@ -63,6 +63,38 @@ export function shouldKeepLocalStateOnResubmit(input: {
   );
 }
 
+/**
+ * EV-35: qué hacer con el formulario del paso 1 cuando cambia la
+ * identidad probada.
+ *
+ * El efecto de prerrelleno vaciaba el formulario en cuanto la
+ * identidad probada se perdía (validOwner pasaba a null), aunque
+ * la persona estuviera escribiendo: en la E2E 2026-12-21, C
+ * repitió el paso 1 y encontró los campos vacíos otra vez. Lo
+ * que la persona escribió no es estado de ninguna cuenta: solo
+ * se vacía si el formulario no está tocado, y solo se sustituye
+ * por los datos de otra cuenta cuando la identidad probada pasa
+ * a ser otra cuenta distinta (ahí los valores en pantalla sí
+ * podrían ser de la cuenta anterior).
+ */
+export type ContactFormResetAction = 'keep' | 'reset-prefill' | 'reset-empty';
+
+export function contactFormResetAction(input: {
+  prevOwner: string | null;
+  nextOwner: string | null;
+  isDirty: boolean;
+}): ContactFormResetAction {
+  const { prevOwner, nextOwner, isDirty } = input;
+  if (prevOwner === nextOwner) return 'keep';
+  // Otra cuenta distinta probada: los valores en pantalla pueden
+  // ser de la cuenta anterior; se sustituyen por los de la nueva.
+  if (prevOwner !== null && nextOwner !== null) return 'reset-prefill';
+  // Identidad ganada o perdida: con el formulario tocado se
+  // conserva lo escrito; sin tocar, se prerrellena o se vacía.
+  if (isDirty) return 'keep';
+  return nextOwner !== null ? 'reset-prefill' : 'reset-empty';
+}
+
 export interface IdentityResetInput {
   currentSessionId?: string;
   currentContactKey?: string;
