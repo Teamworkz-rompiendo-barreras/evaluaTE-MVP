@@ -14,10 +14,9 @@ import '../styles/stars.css';
 import { filterValidSoftSkills } from '../utils/data-validation';
 import useCvRating from '../hooks/useCvRating';
 import { useAuth } from '../context/AuthContext';
-import { useLocation } from 'react-router-dom';
 import { API_CONFIG } from '../config/api';
 import { GAME_NAME_MAP } from '../config/reportConfig';
-import { getStoredToken } from '../utils/session';
+import { contactsContradict, contactsMatch, getStoredToken, getTokenInfo } from '../utils/session';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 import { usePageTitle } from '../hooks/usePageTitle';
 
@@ -113,15 +112,37 @@ const formatGameName = (value: any) => {
 
 export default function ResultadosPage() {
   usePageTitle('Tu informe · EvaluaTE');
-  const { loading: authLoading } = useAuth(); 
-  const location = useLocation();
+  const { loading: authLoading, account, identityVerified } = useAuth();
   const personal = useAppSelector((state: RootState) => state.personal);
   const game = useAppSelector((state: RootState) => state.game);
-  const rawReportFromUpload = location.state?.rawReport;
-  
-  const initialData = rawReportFromUpload || null;
-  
-  const [reportData, setReportData] = useState<AdvancedReport | null>(initialData);
+  // EV-34: el informe nunca se acepta desde el estado de
+  // navegación (history state sin ligar a la cuenta): se genera
+  // con la sesión verificada o se recupera de la cuenta.
+  const [reportData, setReportData] = useState<AdvancedReport | null>(null);
+  const [reportAccountId, setReportAccountId] = useState<string | null>(null);
+  // EV-34: generar, exportar o valorar el informe exige que el
+  // estado local sea probado de la cuenta de la sesión y que el
+  // informe pertenezca a esa misma cuenta.
+  const tokenInfo = getTokenInfo(getStoredToken());
+  const identityOk = !tokenInfo?.isAccount || Boolean(
+    identityVerified && account && tokenInfo.sub === account.id &&
+    personal.sessionId === account.id &&
+    contactsMatch(
+      { email: personal.email ?? '', whatsapp: personal.whatsapp ?? '' },
+      { email: account.email ?? '', whatsapp: account.whatsapp ?? '' },
+    ) &&
+    !contactsContradict(
+      { email: personal.email ?? '', whatsapp: personal.whatsapp ?? '' },
+      { email: account.email ?? '', whatsapp: account.whatsapp ?? '' },
+    ),
+  );
+  const freshSessionToken = (): string | null => {
+    const tok = getStoredToken();
+    const info = getTokenInfo(tok);
+    if (!tok || !info || info.expired) return null;
+    if (info.isAccount && (!identityOk || (reportAccountId && reportAccountId !== info.sub))) return null;
+    return tok;
+  };
   const [loadingIa, setLoadingIa] = useState<boolean>(false);
   const [loadingMessage, setLoadingMessage] = useState<string>('Preparando tu informe…');
 
@@ -140,7 +161,6 @@ export default function ResultadosPage() {
   const exportIntervalRef = useRef<number | null>(null);
   
   const [retryCount, setRetryCount] = useState<number>(0);
-  const [sessionToken, setSessionToken] = useState<string | null>(null);
   
   const reportRef = useRef<HTMLDivElement>(null);
   const isFetchingRef = useRef(false) as React.MutableRefObject<boolean>;
@@ -238,13 +258,17 @@ export default function ResultadosPage() {
   }, [reportData, candidateName, personal]);
 
   useEffect(() => {
+    // EV-34: la valoración solo se expone si el informe local
+    // pertenece a la cuenta de la sesión.
+    const reportUserId = personal?.report?.userId ?? '';
+    if (!identityOk || (tokenInfo?.isAccount && reportUserId !== tokenInfo.sub)) return;
     (window as any).__rateCv = (v: number) => submitRating(asStars(v));
     return () => { try { delete (window as any).__rateCv; } catch { /* no-op */ } };
-  }, [submitRating]);
+  }, [submitRating, identityOk, personal?.report?.userId, tokenInfo?.isAccount, tokenInfo?.sub]);
 
   useEffect(() => {
-    if (initialData || reportData) return; 
-    if (authLoading || !personal || !game) return;
+    if (reportData) return;
+    if (authLoading || !personal || !game || !identityOk) return;
     
     const fetchIaReport = async () => {
       if (isFetchingRef.current) return;
@@ -258,11 +282,11 @@ export default function ResultadosPage() {
 
         // EV-15: el informe se genera con la sesión de cuenta. Sin
         // sesión no se inventa una de invitado: se pide acceder.
-        const token = getStoredToken();
+        const token = freshSessionToken();
         if (!token) {
           throw new Error('Tu sesión ha caducado. Accede con tu código desde «Ya tengo cuenta» para generar tu informe.');
         }
-        setSessionToken(token);
+        const analyzeAccountId = getTokenInfo(token)?.sub ?? null;
 
         setLoadingMessage('Generando tu informe a partir de tus respuestas y tu CV…');
         const formData = new FormData();
@@ -324,7 +348,13 @@ export default function ResultadosPage() {
 
         const resultData = await response.json();
 
+        // EV-34: si la sesión cambió mientras se generaba el
+        // informe, el resultado no se muestra bajo la nueva.
+        if (getTokenInfo(getStoredToken())?.sub !== analyzeAccountId) {
+            throw new Error('Tu sesión ha cambiado. Vuelve a acceder para generar tu informe.');
+        }
         if (resultData.status === 'completado') {
+            setReportAccountId(analyzeAccountId);
             setReportData(resultData.report as AdvancedReport);
             setLoadingIa(false);
             isFetchingRef.current = false;
@@ -341,7 +371,7 @@ export default function ResultadosPage() {
     
     fetchIaReport();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialData, authLoading, retryCount]);
+  }, [authLoading, retryCount, identityOk]);
 
   const handleDownloadPdf = async () => {
     if (!reportData) return;
@@ -350,14 +380,12 @@ export default function ResultadosPage() {
     setPdfGenerationMessage('Generando PDF... Este proceso puede tardar unos segundos.');
     setPdfExportError('');
     
-    let currentToken = sessionToken;
     const envBaseUrl = API_CONFIG.BASE_URL ?? 'http://localhost:8080';
     const baseUrl = envBaseUrl.replace(/\/$/, '');
 
-    if (!currentToken) {
-        currentToken = getStoredToken();
-        if (currentToken) setSessionToken(currentToken);
-    }
+    // EV-34: el token se lee en el momento de exportar y debe
+    // ser el de la cuenta dueña del informe.
+    const currentToken = freshSessionToken();
     if (!currentToken) {
         setPdfExportError("Tu sesión ha caducado. Accede con tu código para descargar tu informe.");
         setIsExportingPdf(false);
@@ -402,6 +430,7 @@ export default function ResultadosPage() {
   const handleFeedbackSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedbackError('');
+    const sessionToken = freshSessionToken();
     if (!sessionToken) {
         setFeedbackError('Sesión no válida para enviar feedback.');
         return;

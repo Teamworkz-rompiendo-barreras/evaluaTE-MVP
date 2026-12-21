@@ -6,6 +6,7 @@ import type { RootState } from '@/app/store';
 import { useSentry } from '../hooks/useSentry';
 import { useAuth } from '../context/AuthContext';
 import { hasRegistrationContact, registrationResumePath } from '../utils/registrationResume';
+import { contactsContradict, contactsMatch, getTokenInfo } from '../utils/session';
 
 interface Props {
   step: 'contact' | 'preferences' | 'games' | 'uploadCV' | 'resultados';
@@ -17,7 +18,7 @@ export default function ProtectedRoute({ step, children }: Props) {
   const personal = useSelector((state: RootState) => state.personal);
   const game = useSelector((state: RootState) => state.game);
   const { captureMessage, addContext } = useSentry();
-  const { token, loading: authLoading, syncPending } = useAuth();
+  const { token, account, loading: authLoading, syncPending, identityVerified, recoveryNeeded } = useAuth();
 
   // Memoizar las verificaciones para evitar recálculos innecesarios
   const routeChecks = useMemo(() => {
@@ -70,10 +71,14 @@ export default function ProtectedRoute({ step, children }: Props) {
   // evaluación: se va al acceso por código, que enlaza al registro
   // para quien aún no tiene cuenta.
   if (step !== 'contact') {
-    // EV-29: con sesión y sincronización pendiente no se decide
-    // la ruta con estado local sin verificar (podría ser de la
-    // cuenta anterior en este dispositivo).
-    if (authLoading || syncPending) {
+    const tokenInfo = getTokenInfo(token);
+    const isAccountSession = Boolean(tokenInfo?.isAccount && !tokenInfo.expired);
+    // EV-29/EV-34: con sesión de cuenta no se decide la ruta ni
+    // se renderiza nada de la evaluación hasta probar que el
+    // estado local es de esta cuenta (token, cuenta cargada e
+    // identidad verificada deben coincidir). El estado
+    // rehidratado tras recargar podría ser de otra cuenta.
+    if (authLoading || (isAccountSession && (syncPending || !identityVerified || !account || account.id !== tokenInfo?.sub))) {
       return (
         <div className="flex items-center justify-center min-h-screen" role="status" aria-live="polite">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
@@ -83,6 +88,24 @@ export default function ProtectedRoute({ step, children }: Props) {
     }
     if (!token) {
       return <Navigate to="/acceso" replace state={{ from: location }} />;
+    }
+    if (isAccountSession && account) {
+      // EV-34: en recuperación, la evaluación se retoma en el
+      // paso 1; ninguna otra pantalla muestra estado local.
+      if (recoveryNeeded) {
+        return redirectTo('/register/contact');
+      }
+      // EV-34: el estado local debe ser exactamente el de la
+      // cuenta (sessionId y contacto). Si no lo es, no se
+      // renderiza: se vuelve al paso 1, donde la sincronización
+      // lo descarta o lo sustituye con estado propio.
+      const accountContacts = { email: account.email ?? '', whatsapp: account.whatsapp ?? '' };
+      const localContacts = { email: personal.email ?? '', whatsapp: personal.whatsapp ?? '' };
+      const contactProven = !routeChecks.hasContactData ||
+        (contactsMatch(localContacts, accountContacts) && !contactsContradict(localContacts, accountContacts));
+      if (personal.sessionId !== account.id || !contactProven) {
+        return redirectTo('/register/contact');
+      }
     }
   }
 

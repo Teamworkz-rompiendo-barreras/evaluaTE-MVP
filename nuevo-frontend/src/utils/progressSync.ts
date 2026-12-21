@@ -10,7 +10,7 @@ import { hydratePersonalState } from '../features/personal/personalSlice';
 import type { PersonalState } from '../features/personal/personalSlice';
 import { hydrateGameState } from '../features/games/gameSlice';
 import { hydrateProgressState } from '../features/progress/progressSlice';
-import { contactKeyFor, contactsContradict, contactsMatch } from './session';
+import { contactKeyFor, contactsContradict, contactsMatch, normalizeContacts } from './session';
 import type { AccountContacts } from './session';
 
 export interface ServerProgress {
@@ -128,21 +128,24 @@ export function snapshotHasIdentity(personal: Record<string, unknown>): boolean 
   );
 }
 
-export type SnapshotIdentity = 'own' | 'legacy-own' | 'foreign';
+export type SnapshotIdentity = 'own' | 'legacy-own' | 'foreign' | 'unverified';
 
 /**
- * EV-27: ¿el snapshot del servidor pertenece a la cuenta del token?
+ * EV-27/EV-34: ¿el snapshot del servidor pertenece a la cuenta del
+ * token? Solo se hidrata con identidad probada:
  *
- * - `own`: su sessionId es el id de la cuenta.
- * - `legacy-own`: snapshot de la misma cuenta con identidad heredada
- *   (sessionId de una sesión temporal o ausente): se normaliza solo
- *   si nada contradice que es de esta cuenta — en particular, si su
- *   contacto coincide con el de /api/auth/me (caso B de la E2E:
- *   sessionId ajeno pero contactKey propio).
- * - `foreign`: snapshot de otra cuenta (sessionId de otra cuenta o
- *   contacto distinto del de la cuenta). Nunca se sella: sellarlo
- *   lo volvería indistinguible del propio y se cementaría al
- *   re-subirse (agujero EV-25 diagnosticado el 2026-12-21).
+ * - `own`: su contacto coincide con un canal de la cuenta sin
+ *   contradecir ninguno y su sessionId es el id de la cuenta.
+ * - `legacy-own`: su contacto coincide con la cuenta pero su
+ *   sessionId es heredado (temporal, ausente o de una sesión
+ *   anterior de la misma persona; caso B de la E2E).
+ * - `foreign`: su contacto contradice el de la cuenta, o trae
+ *   datos de alguien sin ningún canal que coincida con la cuenta.
+ *   El sessionId sellado no prueba nada por sí solo: un snapshot
+ *   con campos de A y sessionId de C es de A (fallo 7.4 de la E2E
+ *   2026-12-21). Nunca se sella ni se hidrata.
+ * - `unverified`: aún no se conocen los canales de la cuenta y el
+ *   snapshot trae datos: no se hidrata hasta poder probarlo.
  */
 export function assessSnapshotIdentity(
   personal: Record<string, unknown>,
@@ -152,12 +155,18 @@ export function assessSnapshotIdentity(
 ): SnapshotIdentity {
   if (!accountId) return 'own';
   const snapSessionId = asString(personal['sessionId']);
-  // EV-30: con los canales de la cuenta conocidos, la coherencia
-  // manda canal a canal. Un snapshot cuyos canales contradicen
-  // los de la cuenta es ajeno aunque su sessionId venga sellado
-  // con el id de la cuenta (campos de otra persona sellados,
-  // EV-29); uno que coincide en algún canal sin contradecir
-  // ninguno es de esta cuenta aunque solo traiga un canal.
+  // EV-34: un snapshot sin identidad de nadie es inicio limpio
+  // (quien hidrata lo resuelve antes de llegar aquí), salvo que
+  // su sessionId sea de otra cuenta. Con identidad, hace falta
+  // prueba de contacto.
+  if (!snapshotHasIdentity(personal)) {
+    return snapSessionId.startsWith('acc_') && snapSessionId !== accountId ? 'foreign' : 'legacy-own';
+  }
+  // EV-30/EV-34: con los canales de la cuenta conocidos, manda la
+  // coincidencia canal a canal. Contradecir un canal es ajeno
+  // aunque el sessionId venga sellado con el id de la cuenta; no
+  // coincidir en ningún canal también es ajeno, porque el sello
+  // no convierte campos de otra persona en propios.
   if (accountContacts && (accountContacts.email || accountContacts.whatsapp)) {
     // EV-32: los canales del snapshot incluyen el contactKey
     // heredado cuando email/whatsapp vienen vacíos.
@@ -166,23 +175,23 @@ export function assessSnapshotIdentity(
     if (contactsMatch(snapContacts, accountContacts)) {
       return snapSessionId === accountId ? 'own' : 'legacy-own';
     }
-    if (snapSessionId === accountId) return 'own';
-    if (snapSessionId.startsWith('acc_')) return 'foreign';
-    return 'legacy-own';
+    return 'foreign';
   }
-  if (snapSessionId === accountId) return 'own';
   const snapContactKey = derivedContactKey(personal);
   if (snapContactKey && accountContactKey) {
-    return snapContactKey === accountContactKey ? 'legacy-own' : 'foreign';
+    if (snapContactKey !== accountContactKey) return 'foreign';
+    return snapSessionId === accountId ? 'own' : 'legacy-own';
   }
-  // Sin contacto comparable: un sessionId de otra cuenta es ajeno;
-  // uno temporal (usr_, ses-, uuid) o ausente es legacy de esta cuenta.
-  if (snapSessionId.startsWith('acc_')) return 'foreign';
-  return 'legacy-own';
+  // EV-34: sin canales conocidos no hay prueba posible. Un
+  // sessionId de otra cuenta es ajeno; cualquier otro snapshot
+  // con datos queda sin verificar y no se hidrata hasta conocer
+  // los canales de la cuenta.
+  if (snapSessionId.startsWith('acc_') && snapSessionId !== accountId) return 'foreign';
+  return 'unverified';
 }
 
 export interface HydrateResult {
-  status: 'hydrated' | 'foreign' | 'empty';
+  status: 'hydrated' | 'foreign' | 'empty' | 'unverified';
 }
 
 export function hydrateFromServer(
@@ -200,6 +209,11 @@ export function hydrateFromServer(
     // cuenta. Solo si el estado local propio puede rellenarlo
     // (paso 1 recién guardado) se continúa con la hidratación.
     if (!snapshotHasIdentity(personal)) {
+      // EV-34: rellenar un snapshot vacío solo con estado local
+      // probado propio (sessionId exacto y contacto coincidente
+      // con la cuenta). Sin canales conocidos no hay prueba y el
+      // inicio limpio lo resuelve el coordinador subiendo el
+      // estado local, nunca hidratando sin verificar.
       const localContacts0: AccountContacts = {
         email: localPersonal?.email ?? '',
         whatsapp: localPersonal?.whatsapp ?? '',
@@ -208,25 +222,24 @@ export function hydrateFromServer(
         ? derivedContactKey(localPersonal as unknown as Record<string, unknown>)
         : '';
       const hasContacts0 = Boolean(accountContacts && (accountContacts.email || accountContacts.whatsapp));
-      const coherent0 = hasContacts0
-        ? !contactsContradict(localContacts0, accountContacts as AccountContacts)
-        : (!accountContactKey || !localKey0 || localKey0 === accountContactKey);
       const matches0 = hasContacts0
-        ? contactsMatch(localContacts0, accountContacts as AccountContacts)
+        ? contactsMatch(localContacts0, accountContacts as AccountContacts) &&
+          !contactsContradict(localContacts0, accountContacts as AccountContacts)
         : Boolean(localKey0 && accountContactKey && localKey0 === accountContactKey);
-      const localCanFill = Boolean(localPersonal) && coherent0 &&
-        (localPersonal?.sessionId === accountId || matches0) &&
+      const localCanFill = Boolean(localPersonal) && matches0 &&
         Boolean(localPersonal?.firstName?.trim() || localPersonal?.email?.trim() || localPersonal?.whatsapp?.trim());
       if (!localCanFill) return { status: 'empty' };
     }
 
-    // EV-27: el sello de identidad solo se aplica con coherencia.
-    // Un snapshot ajeno no se hidrata: quien sincroniza reinicia el
-    // estado local y registra el incidente, porque un snapshot del
-    // servidor nunca debería pertenecer a otra cuenta.
-    if (assessSnapshotIdentity(personal, accountId, accountContactKey, accountContacts) === 'foreign') {
-      return { status: 'foreign' };
-    }
+    // EV-27/EV-34: el sello de identidad solo se aplica con
+    // identidad probada. Un snapshot ajeno no se hidrata: quien
+    // sincroniza reinicia el estado local y registra el
+    // incidente. Uno sin verificar (canales aún desconocidos)
+    // tampoco se hidrata: la sincronización queda pendiente
+    // hasta conocer los canales de la cuenta.
+    const identity = assessSnapshotIdentity(personal, accountId, accountContactKey, accountContacts);
+    if (identity === 'foreign') return { status: 'foreign' };
+    if (identity === 'unverified') return { status: 'unverified' };
 
     // EV-25: un snapshot legacy de la misma cuenta puede traer un
     // sessionId que no es el id de la cuenta (p. ej. de una sesión
@@ -238,15 +251,16 @@ export function hydrateFromServer(
     // el snapshot del servidor aún no lo trae (subida pendiente o
     // snapshot viejo), lo recién guardado de esta misma cuenta no
     // se pierde bajo la hidratación: solo se rellenan huecos.
-    // EV-27: el relleno exige identidad local de esta cuenta —
-    // sessionId propio o contactKey coincidente con /api/auth/me.
-    // EV-29: el sessionId propio no basta si el contacto local
-    // contradice el de la cuenta: un sessionId sellado sobre
-    // campos de otra persona no debe rellenar huecos con ellos.
+    // EV-27/EV-34: el relleno exige identidad local probada de
+    // esta cuenta: sessionId exacto y contacto coincidente con
+    // la cuenta. El sessionId sellado sobre campos de otra
+    // persona no prueba nada. Y cada campo rellenado debe ser
+    // coherente por sí mismo: un canal local que la cuenta no
+    // tiene (o que contradice el suyo) no entra en el snapshot.
     const localContactKey = localPersonal
       ? derivedContactKey(localPersonal as unknown as Record<string, unknown>)
       : '';
-    // EV-30: coherencia canal a canal cuando se conocen los
+    // EV-30: coincidencia canal a canal cuando se conocen los
     // canales de la cuenta (una cuenta dual no rechaza su propio
     // estado enviado por un solo canal).
     const localContacts: AccountContacts = {
@@ -254,20 +268,30 @@ export function hydrateFromServer(
       whatsapp: localPersonal?.whatsapp ?? '',
     };
     const hasAccountContacts = Boolean(accountContacts && (accountContacts.email || accountContacts.whatsapp));
-    const contactCoherent = hasAccountContacts
-      ? !contactsContradict(localContacts, accountContacts as AccountContacts)
-      : (!accountContactKey || !localContactKey || localContactKey === accountContactKey);
     const contactMatches = hasAccountContacts
-      ? contactsMatch(localContacts, accountContacts as AccountContacts)
+      ? contactsMatch(localContacts, accountContacts as AccountContacts) &&
+        !contactsContradict(localContacts, accountContacts as AccountContacts)
       : Boolean(localContactKey && accountContactKey && localContactKey === accountContactKey);
-    const localIsOwn = Boolean(localPersonal) && contactCoherent && (
-      localPersonal?.sessionId === accountId || contactMatches
-    );
+    // La coincidencia de contacto prueba la identidad local
+    // (incluido el estado adoptable EV-30 con sessionId legacy);
+    // el sessionId exacto sin coincidencia no prueba nada.
+    const localIsOwn = Boolean(localPersonal) && contactMatches;
     if (localIsOwn && localPersonal) {
+      const fieldProven = (field: (typeof CONTACT_FIELDS)[number], value: string): boolean => {
+        if (field === 'firstName' || field === 'lastName') return true;
+        if (!hasAccountContacts) return true;
+        const accountValue = field === 'email'
+          ? (accountContacts as AccountContacts).email
+          : (accountContacts as AccountContacts).whatsapp;
+        if (!accountValue) return false;
+        return field === 'email'
+          ? normalizeContacts(value, '').email === normalizeContacts(accountValue, '').email
+          : normalizeContacts('', value).whatsapp === normalizeContacts('', accountValue).whatsapp;
+      };
       for (const field of CONTACT_FIELDS) {
         const serverValue = personal[field];
         const localValue = localPersonal[field];
-        if ((typeof serverValue !== 'string' || serverValue.trim() === '') && localValue?.trim()) {
+        if ((typeof serverValue !== 'string' || serverValue.trim() === '') && localValue?.trim() && fieldProven(field, localValue)) {
           personal[field] = localValue;
         }
       }

@@ -854,6 +854,163 @@ test('EV-33 si la sustitución falla, el estado propio se conserva y el reintent
   assert.equal(h.sync.isRecoveryFor(A.id), false);
 });
 
+// EV-34: tras recuperarse A y reentrar limpiamente, C mostraba
+// los datos de A tras recargar. La fila de C guardaba un snapshot
+// de A sellado con el sessionId de C: una sincronización sin los
+// canales de C conocidos lo hidrataba como propio, la
+// deduplicación por token impedía la segunda sincronización ya
+// informada y las pantallas lo renderizaban.
+
+function seedSealedASnapshotForC(h: Harness): void {
+  seedServerAccount(h, C.id, {
+    sessionId: C.id, contactKey: A.contactKey, firstName: A.firstName, lastName: 'E2E',
+    email: '', whatsapp: A.whatsapp, jobPreferences: 'Administración',
+    workMode: 'remoto', availability: 'completa', startDate: 'inmediata', completed: true,
+  }, ['toma-decisiones']);
+}
+
+test('EV-34 snapshot sellado de A en la fila de C no se hidrata sin canales conocidos', async () => {
+  const h = makeHarness();
+  seedSealedASnapshotForC(h);
+  await h.sync.sync(tokenFor(C.id), C.id);
+  assert.equal(h.state.personal.firstName, '', 'ningún dato de A entra en la sesión de C');
+  assert.deepEqual(h.state.progress.completedGames, []);
+  assert.equal(h.sync.isIdentityVerifiedFor(C.id), false, 'sin canales conocidos la identidad sigue pendiente');
+  assert.equal(h.sync.isSyncPendingFor(C.id), true);
+  // Al conocerse los canales, el snapshot se reconoce ajeno y la
+  // cuenta entra en recuperación sin mostrar datos de A.
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.state.personal.firstName, '');
+  assert.equal(h.sync.isRecoveryFor(C.id), true);
+  assert.equal(h.sync.isIdentityVerifiedFor(C.id), true, 'el estado vacío de recuperación sí puede mostrarse');
+});
+
+test('EV-34 una sync informada no queda deduplicada por otra sin canales en vuelo', async () => {
+  const h = makeHarness();
+  seedSealedASnapshotForC(h);
+  let releaseFetch: () => void = () => {};
+  h.setFetchDelay(new Promise<void>((resolve) => { releaseFetch = resolve; }));
+  const uninformed = h.sync.sync(tokenFor(C.id), C.id);
+  const informed = h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  releaseFetch();
+  await Promise.all([uninformed, informed]);
+  assert.equal(h.state.personal.firstName, '', 'la sync informada reconoce el snapshot ajeno');
+  assert.equal(h.sync.isRecoveryFor(C.id), true);
+  assert.equal(h.puts.length, 0);
+});
+
+test('EV-34 estado local sellado de A se descarta al conocerse los canales de C', async () => {
+  const h = makeHarness();
+  seedSealedASnapshotForC(h);
+  // Estado rehidratado de persist:root: sessionId de C, campos de A.
+  h.dispatch(hydratePersonalState({
+    sessionId: C.id, contactKey: A.contactKey, firstName: A.firstName, lastName: 'E2E',
+    email: '', whatsapp: A.whatsapp, jobPreferences: 'Administración',
+  } as never));
+  const dropped = h.sync.dropForeignLocalState(C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(dropped, true, 'el sello no convierte los campos de A en propios');
+  assert.equal(h.state.personal.firstName, '');
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.state.personal.firstName, '');
+  assert.equal(h.sync.isRecoveryFor(C.id), true);
+  assert.equal(h.puts.length, 0, 'ningún PUT cementa los datos de A en la fila de C');
+});
+
+test('EV-34 secuencia larga A→B→C→A con recargas: ninguna sesión muestra datos ajenos', async () => {
+  const h = makeHarness();
+  const contactsOf = (account: typeof A) => ({ email: '', whatsapp: account.whatsapp });
+  const assertOnlyOwn = (account: typeof A) => {
+    assert.equal(h.state.personal.sessionId, account.id);
+    assert.equal(h.state.personal.firstName, account.firstName);
+    assert.equal(h.state.personal.whatsapp, account.whatsapp);
+    assert.equal(h.sync.isIdentityVerifiedFor(account.id), true);
+    for (const other of [A, B, C]) {
+      if (other.id !== account.id) {
+        assert.notEqual(h.state.personal.firstName, other.firstName);
+        assert.notEqual(h.state.personal.whatsapp, other.whatsapp);
+      }
+    }
+  };
+  // A se registra, completa una actividad y sale.
+  registerLocal(h, A.id, A.firstName, A.whatsapp, ['toma-decisiones']);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, contactsOf(A));
+  assertOnlyOwn(A);
+  logout(h);
+  // Recarga con estado de A rehidratado: B entra y solo ve lo suyo.
+  registerLocal(h, A.id, A.firstName, A.whatsapp, ['toma-decisiones']);
+  assert.equal(h.sync.dropForeignLocalState(B.id, B.contactKey, contactsOf(B)), true);
+  registerLocal(h, B.id, B.firstName, B.whatsapp);
+  await h.sync.sync(tokenFor(B.id), B.id, B.contactKey, contactsOf(B));
+  assertOnlyOwn(B);
+  assert.deepEqual(h.state.progress.completedGames, [], 'B no hereda la actividad de A');
+  logout(h);
+  // C entra con su fila contaminada por un snapshot sellado de A:
+  // recuperación sin ver datos de A ni de B, y sustitución propia.
+  seedSealedASnapshotForC(h);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.state.personal.firstName, '');
+  assert.equal(h.sync.isRecoveryFor(C.id), true);
+  submitStep1(h, C.id, C.firstName, C.whatsapp);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assertOnlyOwn(C);
+  assert.deepEqual(h.state.progress.completedGames, [], 'C no hereda la actividad sellada de A');
+  logout(h);
+  // Recarga: A reentra y recupera solo su progreso.
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, contactsOf(A));
+  assertOnlyOwn(A);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones']);
+  // Ningún PUT llevó campos de una cuenta a la fila de otra.
+  for (const put of h.puts) {
+    const owner = [A, B, C].find((account) => account.id === put.accountId);
+    assert.equal(put.personal['sessionId'], put.accountId);
+    assert.equal(put.personal['firstName'], owner?.firstName);
+    assert.equal(put.personal['whatsapp'], owner?.whatsapp);
+  }
+});
+
+test('EV-34 recargar durante la recuperación no muestra datos ajenos', async () => {
+  const h = makeHarness();
+  seedSealedASnapshotForC(h);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.sync.isRecoveryFor(C.id), true);
+  // Recarga: el coordinador arranca de cero y persist:root
+  // rehidrata un estado sellado de A (sessionId de C).
+  h.sync.reset();
+  h.dispatch(hydratePersonalState({
+    sessionId: C.id, contactKey: A.contactKey, firstName: A.firstName, lastName: 'E2E',
+    email: '', whatsapp: A.whatsapp, jobPreferences: 'Administración',
+  } as never));
+  assert.equal(h.sync.isIdentityVerifiedFor(C.id), false, 'tras recargar nada se muestra sin probar');
+  h.sync.dropForeignLocalState(C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  assert.equal(h.state.personal.firstName, '', 'ningún campo de A sobrevive a la recarga');
+  assert.equal(h.state.personal.whatsapp, '');
+  assert.equal(h.sync.isRecoveryFor(C.id), true, 'la recuperación continúa sin hidratar el snapshot ajeno');
+  assert.equal(h.puts.length, 0);
+});
+
+test('EV-34 cambiar de cuenta sin reset invalida el GET tardío de la anterior', async () => {
+  const h = makeHarness();
+  seedServerAccount(h, A.id, {
+    sessionId: A.id, contactKey: A.contactKey, firstName: A.firstName, lastName: 'E2E',
+    email: '', whatsapp: A.whatsapp, jobPreferences: 'Administración', completed: true,
+  }, ['toma-decisiones']);
+  seedSealedASnapshotForC(h);
+  let releaseFetch: () => void = () => {};
+  h.setFetchDelay(new Promise<void>((resolve) => { releaseFetch = resolve; }));
+  // La pestaña sincroniza A con un GET lento; el token pasa a C
+  // (otra pestaña accedió) sin que nadie llame a reset().
+  const staleA = h.sync.sync(tokenFor(A.id), A.id, A.contactKey, { email: '', whatsapp: A.whatsapp });
+  const currentC = h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
+  releaseFetch();
+  await Promise.all([staleA, currentC]);
+  assert.equal(h.state.personal.firstName, '', 'el GET tardío de A no hidrata bajo la sesión de C');
+  assert.deepEqual(h.state.progress.completedGames, []);
+  assert.equal(h.sync.isRecoveryFor(C.id), true);
+  assert.equal(h.sync.isIdentityVerifiedFor(C.id), true);
+  assert.equal(h.sync.isIdentityVerifiedFor(A.id), false);
+});
+
 test('EV-33 un estado local de otra cuenta nunca sustituye aunque falten los canales', async () => {
   const h = makeHarness();
   seedServerAccount(h, A.id, {

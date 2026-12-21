@@ -452,48 +452,91 @@ async def put_progress(request: Request, account_id: str = Depends(_require_acco
                     detail={"errors": {key: "Formato de datos no válido."}},
                 )
             updates[key] = body[key]
-    # EV-27 (defensa en profundidad): un snapshot cuyo sessionId
-    # pertenece a otra cuenta nunca se guarda en esta, aunque el
-    # frontend falle. Sin sessionId se acepta: la barrera de
-    # hidratación del frontend cubre ese caso.
-    # EV-33: el sessionId propio tampoco basta si el contacto del
-    # snapshot contradice el de la cuenta (snapshot ajeno sellado
-    # con el id de esta cuenta, la cementación EV-25 que dejó
-    # datos de C en la fila de A). Un canal que la cuenta aún no
-    # tiene no contradice: el registro puede añadirlo.
+    # EV-27/EV-33/EV-34 (defensa en profundidad): ningún dato de
+    # evaluación se guarda en esta cuenta sin identidad probada.
+    # Un PUT con datos (persona, actividades, CV o informe)
+    # exige personal.sessionId exactamente igual a la cuenta y
+    # un contacto que coincida con un canal de la cuenta sin
+    # contradecir ninguno. El sessionId sellado sobre campos de
+    # otra persona, la ausencia de sessionId o de contacto, y
+    # los datos sin personal (solo CV/informe/juegos) se
+    # rechazan: eran las vías por las que un snapshot ajeno
+    # podía cementarse en la fila de otra cuenta. Un canal que
+    # la cuenta aún no tiene no contradice si otro canal
+    # coincide (el registro puede añadirlo).
+    def _digits(value: str) -> str:
+        digits = "".join(ch for ch in (value or "") if ch.isdigit())
+        return digits[2:] if digits.startswith("00") else digits
+
+    def _meaningful(value: Any) -> bool:
+        if isinstance(value, dict):
+            return len(value) > 0
+        if isinstance(value, list):
+            return len(value) > 0
+        return bool(value)
+
     progress = updates.get("progress")
-    if isinstance(progress, dict):
-        personal = progress.get("personal")
-        if isinstance(personal, dict):
-            session_id = personal.get("sessionId")
-            if isinstance(session_id, str) and session_id and session_id != account_id:
-                raise HTTPException(
-                    status_code=422,
-                    detail={"errors": {"progress": "Los datos no pertenecen a esta cuenta."}},
-                )
-            snap_email = acc.normalize_email(str(personal.get("email") or ""))
-            snap_phone_raw = str(personal.get("whatsapp") or "")
-            if not snap_email and not snap_phone_raw.strip():
-                contact_key = str(personal.get("contactKey") or "")
-                if contact_key.startswith("email:"):
-                    snap_email = acc.normalize_email(contact_key[len("email:"):])
-                elif contact_key.startswith("whatsapp:"):
-                    snap_phone_raw = contact_key[len("whatsapp:"):]
-            def _digits(value: str) -> str:
-                digits = "".join(ch for ch in (value or "") if ch.isdigit())
-                return digits[2:] if digits.startswith("00") else digits
-            snap_phone = _digits(snap_phone_raw)
-            if snap_email or snap_phone:
-                account = acc.find_account_by_id(engine, account_id) or {}
-                account_email = acc.normalize_email(str(account.get("email") or ""))
-                account_phone = _digits(str(account.get("phone") or ""))
-                if (snap_email and account_email and snap_email != account_email) or (
-                    snap_phone and account_phone and snap_phone != account_phone
-                ):
-                    raise HTTPException(
-                        status_code=422,
-                        detail={"errors": {"progress": "Los datos no pertenecen a esta cuenta."}},
-                    )
+    personal = progress.get("personal") if isinstance(progress, dict) else None
+    game = progress.get("game") if isinstance(progress, dict) else None
+    has_data = False
+    if isinstance(personal, dict):
+        has_data = bool(
+            str(personal.get("firstName") or "").strip()
+            or str(personal.get("lastName") or "").strip()
+            or str(personal.get("email") or "").strip()
+            or str(personal.get("whatsapp") or "").strip()
+            or str(personal.get("contactKey") or "").strip()
+            or _meaningful(personal.get("jobPreferences"))
+            or _meaningful(personal.get("softSkills"))
+            or _meaningful(personal.get("logs"))
+        )
+    if isinstance(progress, dict) and _meaningful(progress.get("completedGames")):
+        has_data = True
+    if isinstance(game, dict) and (
+        _meaningful(game.get("completedGames"))
+        or _meaningful(game.get("gameLogs"))
+        or _meaningful(game.get("softSkills"))
+        or game.get("currentGameId")
+    ):
+        has_data = True
+    cv = updates.get("cv")
+    if isinstance(cv, dict) and (cv.get("cvFile") or cv.get("cvAnalysis")):
+        has_data = True
+    if _meaningful(updates.get("report")):
+        has_data = True
+    if has_data:
+        def _reject() -> None:
+            raise HTTPException(
+                status_code=422,
+                detail={"errors": {"progress": "Los datos no pertenecen a esta cuenta."}},
+            )
+
+        if not isinstance(personal, dict):
+            _reject()
+        if personal.get("sessionId") != account_id:
+            _reject()
+        snap_email = acc.normalize_email(str(personal.get("email") or ""))
+        snap_phone_raw = str(personal.get("whatsapp") or "")
+        if not snap_email and not snap_phone_raw.strip():
+            contact_key = str(personal.get("contactKey") or "")
+            if contact_key.startswith("email:"):
+                snap_email = acc.normalize_email(contact_key[len("email:"):])
+            elif contact_key.startswith("whatsapp:"):
+                snap_phone_raw = contact_key[len("whatsapp:"):]
+        snap_phone = _digits(snap_phone_raw)
+        account = acc.find_account_by_id(engine, account_id)
+        if not account:
+            raise HTTPException(status_code=401, detail="Sesión no válida. Accede con tu código.")
+        account_email = acc.normalize_email(str(account.get("email") or ""))
+        account_phone = _digits(str(account.get("phone") or ""))
+        contradicts = (snap_email and account_email and snap_email != account_email) or (
+            snap_phone and account_phone and snap_phone != account_phone
+        )
+        matches = (snap_email and account_email and snap_email == account_email) or (
+            snap_phone and account_phone and snap_phone == account_phone
+        )
+        if contradicts or not matches:
+            _reject()
     acc.save_progress(
         engine, account_id,
         progress=updates.get("progress"), cv=updates.get("cv"), report=updates.get("report"),
