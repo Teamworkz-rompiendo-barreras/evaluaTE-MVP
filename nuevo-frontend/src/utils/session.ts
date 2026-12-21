@@ -17,6 +17,53 @@ export function contactKeyFor(email: string, whatsapp: string): string {
   return `whatsapp:${whatsapp.replace(/[\s-]/g, '')}`;
 }
 
+/**
+ * EV-30: canales de contacto de una cuenta según /api/auth/me.
+ *
+ * Una cuenta puede tener correo Y WhatsApp, pero contactKeyFor
+ * resume el contacto en una sola clave (prefiere el correo). Las
+ * guardas de aislamiento comparaban esa clave única: una persona
+ * con cuenta dual que enviaba el paso 1 solo con su WhatsApp
+ * generaba la clave whatsapp:… y su propio estado se trataba
+ * como ajeno (descartado antes de sincronizar y bloqueado en la
+ * subida), atrapando la recuperación EV-28 en bucle. La
+ * coherencia debe compararse canal a canal.
+ */
+export interface AccountContacts {
+  email: string;
+  whatsapp: string;
+}
+
+export function normalizeContacts(email: string, whatsapp: string): AccountContacts {
+  return {
+    email: (email ?? '').trim().toLowerCase(),
+    whatsapp: (whatsapp ?? '').replace(/[\s-]/g, ''),
+  };
+}
+
+/**
+ * ¿Algún canal presente contradice el mismo canal de la cuenta?
+ * Un canal que la cuenta aún no tiene no contradice: el registro
+ * permite añadir el canal que falta a la propia cuenta.
+ */
+export function contactsContradict(local: AccountContacts, account: AccountContacts): boolean {
+  const l = normalizeContacts(local.email, local.whatsapp);
+  const a = normalizeContacts(account.email, account.whatsapp);
+  if (l.email && a.email && l.email !== a.email) return true;
+  if (l.whatsapp && a.whatsapp && l.whatsapp !== a.whatsapp) return true;
+  return false;
+}
+
+/** ¿Algún canal presente coincide con el mismo canal de la cuenta? */
+export function contactsMatch(local: AccountContacts, account: AccountContacts): boolean {
+  const l = normalizeContacts(local.email, local.whatsapp);
+  const a = normalizeContacts(account.email, account.whatsapp);
+  return Boolean(
+    (l.email && a.email && l.email === a.email) ||
+    (l.whatsapp && a.whatsapp && l.whatsapp === a.whatsapp),
+  );
+}
+
 export function newSessionId(): string {
   try {
     return crypto.randomUUID();

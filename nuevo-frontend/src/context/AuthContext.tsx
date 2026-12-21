@@ -4,7 +4,7 @@ import {
 import { useDispatch, useStore } from 'react-redux';
 import type { AppDispatch, RootState } from '../app/store';
 import { persistor } from '../app/store';
-import { resetPersonalState } from '../features/personal/personalSlice';
+import { resetPersonalState, startSession } from '../features/personal/personalSlice';
 import { resetGameState } from '../features/games/gameSlice';
 import { resetProgressState } from '../features/progress/progressSlice';
 import {
@@ -64,6 +64,20 @@ function accountContactKeyOf(acc: Account | null | undefined): string | undefine
   const whatsapp = acc.whatsapp ?? '';
   if (!email.trim() && !whatsapp.trim()) return undefined;
   return contactKeyFor(email, whatsapp);
+}
+
+/**
+ * EV-30: canales de la cuenta según /api/auth/me. La coherencia
+ * de aislamiento se compara canal a canal: una cuenta con
+ * correo y WhatsApp no debe rechazar su propio estado enviado
+ * solo por uno de los canales.
+ */
+function accountContactsOf(acc: Account | null | undefined): { email: string; whatsapp: string } | undefined {
+  if (!acc) return undefined;
+  const email = acc.email ?? '';
+  const whatsapp = acc.whatsapp ?? '';
+  if (!email.trim() && !whatsapp.trim()) return undefined;
+  return { email, whatsapp };
 }
 
 /**
@@ -141,6 +155,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         dispatch(resetProgressState());
         clearWhatsAppVerification();
       },
+      // EV-30: adopta el estado local como de la cuenta cuando
+      // su contacto coincide con ella (recuperación: el paso 1
+      // recién enviado puede traer un sessionId aún no adoptado).
+      adoptLocalIdentity: (accountId: string) => {
+        const p = store.getState().personal;
+        dispatch(startSession({
+          sessionId: accountId,
+          contactKey: contactKeyFor(p.email ?? '', p.whatsapp ?? ''),
+        }));
+      },
     });
   }
   const accountSync = accountSyncRef.current;
@@ -152,9 +176,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // pertenece a esta cuenta se descarta (p. ej. rehidratado de
     // persist:root tras un logout cuya limpieza otra pestaña
     // deshizo): nunca debe verse bajo esta sesión.
-    accountSync.dropForeignLocalState(accountId, accountContactKeyOf(acc));
+    accountSync.dropForeignLocalState(accountId, accountContactKeyOf(acc), accountContactsOf(acc));
     setSyncPending(true);
-    await accountSync.sync(tok, accountId, accountContactKeyOf(acc));
+    await accountSync.sync(tok, accountId, accountContactKeyOf(acc), accountContactsOf(acc));
     setRecoveryNeeded(accountSync.isRecoveryFor(accountId));
     setSyncPending(accountSync.isSyncPendingFor(accountId));
   }, [accountSync]);
