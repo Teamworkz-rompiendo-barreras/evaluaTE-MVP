@@ -2,6 +2,8 @@
 // La página confirma códigos de WhatsApp con el endpoint ya existente
 // POST /api/auth/whatsapp-confirm; aquí solo viven la validación y la
 // traducción de respuestas del servidor a mensajes para el equipo.
+// EV-26: acepta también los códigos de registro «EV-XXXXXX», no solo
+// los de acceso de 6 dígitos.
 
 export type EquipoErrors = Partial<Record<'token' | 'whatsapp' | 'code', string>>;
 
@@ -17,6 +19,20 @@ export function normalizeWhatsapp(value: string): string {
   return value.trim().replace(/[\s-]/g, '');
 }
 
+/**
+ * EV-26: forma canónica del código del mensaje, o null si no se
+ * reconoce. Acepta el código de acceso (6 dígitos) y el de registro
+ * («EV-XXXXXX»); normaliza a mayúsculas y tolera espacios y el guion
+ * ausente al pegar: «ev 0skugj» y «EV0SKUGJ» valen como «EV-0SKUGJ».
+ */
+export function normalizeConfirmCode(value: string): string | null {
+  const compact = value.trim().toUpperCase().replace(/[\s-]/g, '');
+  if (/^\d{6}$/.test(compact)) return compact;
+  const match = /^EV([A-Z0-9]{6})$/.exec(compact);
+  if (match) return `EV-${match[1]}`;
+  return null;
+}
+
 export function validateEquipoForm(token: string, whatsapp: string, code: string): EquipoErrors {
   const errors: EquipoErrors = {};
   if (!token.trim()) {
@@ -28,8 +44,8 @@ export function validateEquipoForm(token: string, whatsapp: string, code: string
   } else if (!E164_PATTERN.test(w)) {
     errors.whatsapp = 'Escribe el WhatsApp en formato internacional, por ejemplo +34 600 000 000.';
   }
-  if (!/^\d{6}$/.test(code.trim())) {
-    errors.code = 'Escribe el código de 6 dígitos del mensaje de WhatsApp.';
+  if (normalizeConfirmCode(code) === null) {
+    errors.code = 'Escribe el código del mensaje: 6 números si es de acceso, o el código de registro que empieza por EV-.';
   }
   return errors;
 }
@@ -38,7 +54,7 @@ export function outcomeForResponse(status: number, payload: unknown): ConfirmOut
   if (status === 200 && (payload as { status?: string })?.status === 'verificado') {
     return {
       kind: 'verificado',
-      message: 'Código confirmado. La persona ya puede pulsar «Ya lo he enviado» en su pantalla de acceso.',
+      message: 'Código confirmado. La persona ya puede pulsar «Ya lo he enviado» en su pantalla.',
     };
   }
   if (status === 403) {

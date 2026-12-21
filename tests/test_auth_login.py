@@ -272,6 +272,85 @@ def test_whatsapp_webhook_verifica_mensaje():
     assert status.json()["verified"] is True
 
 
+def _registration_code(token):
+    resp = client.post("/api/auth/whatsapp-registration-code",
+                       headers=auth_headers(token))
+    assert resp.status_code == 200, resp.text
+    return resp.json()["code"]
+
+
+def test_codigo_registro_ev_confirmacion_equipo():
+    """EV-26: el equipo confirma el código de registro «EV-XXXXXX»
+    de ese número por el mismo endpoint que el de acceso."""
+    ana = register(email="", whatsapp="+34633333333")
+    code = _registration_code(ana["access_token"])
+    assert code.startswith("EV-") and len(code) == 9
+    # Estado antes de confirmar.
+    before = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34633333333"})
+    assert before.json()["verified"] is False
+    # El mismo código con otro número no verifica nada.
+    wrong_number = client.post(
+        "/api/auth/whatsapp-confirm",
+        headers={"X-Admin-Token": "test-admin-token"},
+        json={"whatsapp": "+34699999999", "code": code},
+    )
+    assert wrong_number.status_code == 401
+    # Confirmación del equipo: acepta minúsculas y sin guion al pegar.
+    confirmed = client.post(
+        "/api/auth/whatsapp-confirm",
+        headers={"X-Admin-Token": "test-admin-token"},
+        json={"whatsapp": "+34633333333", "code": code.lower().replace("-", "")},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    after = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34633333333"})
+    assert after.json()["verified"] is True
+    assert after.json()["account"]["whatsapp"] == "+34633333333"
+    # El código verificado se canjea una sola vez.
+    again = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34633333333"})
+    assert again.json()["verified"] is False
+
+
+def test_codigo_registro_ev_caducado_no_confirma():
+    """EV-26: el código de registro caduca igual que el de acceso."""
+    ana = register(email="", whatsapp="+34644444444")
+    code = _registration_code(ana["access_token"])
+    engine = acc.get_engine()
+    past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE login_codes SET expires_at = :p"), {"p": past})
+    resp = client.post(
+        "/api/auth/whatsapp-confirm",
+        headers={"X-Admin-Token": "test-admin-token"},
+        json={"whatsapp": "+34644444444", "code": code},
+    )
+    assert resp.status_code == 401
+
+
+def test_codigo_registro_ev_webhook_verifica_mensaje():
+    """EV-26: el webhook también reconoce el código de registro
+    dentro del mensaje completo (sin confundir «EvaluaTE»)."""
+    ana = register(email="", whatsapp="+34655555555")
+    code = _registration_code(ana["access_token"])
+    payload = {"entry": [{"changes": [{"value": {"messages": [
+        {"from": "34655555555",
+         "text": {"body": f"Hola, soy la persona que se acaba de registrar en EvaluaTE. Mi código de confirmación es {code}."}}
+    ]}}]}]}
+    hook = client.post("/api/auth/whatsapp-webhook", json=payload)
+    assert hook.status_code == 200
+    status = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34655555555"})
+    assert status.json()["verified"] is True
+
+
+def test_codigo_registro_requiere_sesion_y_whatsapp():
+    """EV-26: sin sesión de cuenta no hay código; sin WhatsApp, 422."""
+    denied = client.post("/api/auth/whatsapp-registration-code")
+    assert denied.status_code == 401
+    ana = register()  # solo correo
+    resp = client.post("/api/auth/whatsapp-registration-code",
+                       headers=auth_headers(ana["access_token"]))
+    assert resp.status_code == 422
+
+
 def test_sin_smtp_en_produccion_503(monkeypatch):
     register()
     monkeypatch.setattr(auth_login, "smtp_configured", lambda: False)

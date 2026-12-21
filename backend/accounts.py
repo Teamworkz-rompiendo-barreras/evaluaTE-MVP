@@ -284,13 +284,39 @@ def generate_code() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
+# EV-26: códigos de registro «EV-XXXXXX» para confirmar el WhatsApp
+# durante el registro. Alfabeto sin caracteres ambiguos (sin I, L, O,
+# 0 ni 1) porque el equipo los transcribe desde el mensaje recibido.
+_REGISTRATION_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+
+def generate_registration_code() -> str:
+    suffix = "".join(secrets.choice(_REGISTRATION_CODE_ALPHABET) for _ in range(6))
+    return f"EV-{suffix}"
+
+
+def normalize_code(code: str) -> str:
+    """Forma canónica de un código: 6 dígitos o «EV-XXXXXX».
+
+    Acepta espacios y guiones accidentales al pegar y minúsculas:
+    «ev 0skugj», «EV0SKUGJ» y «EV-0SKUGJ» son el mismo código.
+    """
+    compact = re.sub(r"[\s-]", "", (code or "").strip().upper())
+    if re.fullmatch(r"\d{6}", compact):
+        return compact
+    match = re.fullmatch(r"EV([A-Z0-9]{6})", compact)
+    if match:
+        return f"EV-{match.group(1)}"
+    return (code or "").strip().upper()
+
+
 class RateLimitError(Exception):
     def __init__(self, retry_after: int):
         self.retry_after = retry_after
 
 
-def create_login_code(engine, account_id: str, contact_key: str,
-                      channel: str, ip: str) -> str:
+def _create_code(engine, account_id: str, contact_key: str,
+                 channel: str, ip: str, code: str) -> str:
     """Crea un código aplicando espera de reenvío y límites por hora."""
     now = _now()
     with engine.connect() as conn:
@@ -317,7 +343,7 @@ def create_login_code(engine, account_id: str, contact_key: str,
             ).fetchone()
             if count_ip and dict(count_ip._mapping)["c"] >= MAX_CODES_PER_IP_HOUR:
                 raise RateLimitError(3600)
-    code = generate_code()
+    code = normalize_code(code)
     with engine.begin() as conn:
         conn.execute(
             text("INSERT INTO login_codes (id, contact_key, account_id, channel, code_hash, "
@@ -329,6 +355,22 @@ def create_login_code(engine, account_id: str, contact_key: str,
              "created": _iso(now), "ip": ip or None},
         )
     return code
+
+
+def create_login_code(engine, account_id: str, contact_key: str,
+                      channel: str, ip: str) -> str:
+    """Código de acceso de 6 dígitos (correo o WhatsApp)."""
+    return _create_code(engine, account_id, contact_key, channel, ip, generate_code())
+
+
+def create_registration_code(engine, account_id: str, contact_key: str,
+                             channel: str, ip: str) -> str:
+    """EV-26: código de registro «EV-XXXXXX» para confirmar el WhatsApp.
+
+    Mismos límites que el código de acceso: caducidad de 10 minutos,
+    5 intentos y límites de emisión por hora.
+    """
+    return _create_code(engine, account_id, contact_key, channel, ip, generate_registration_code())
 
 
 def _latest_code(engine, contact_key: str) -> Optional[Dict[str, Any]]:
@@ -357,7 +399,7 @@ def check_code(engine, contact_key: str, code: str) -> Optional[Dict[str, Any]]:
     if (row.get("attempts") or 0) >= CODE_MAX_ATTEMPTS:
         return None
     expected = row.get("code_hash") or ""
-    candidate = hash_code(contact_key, (code or "").strip())
+    candidate = hash_code(contact_key, normalize_code(code))
     if not hmac.compare_digest(expected, candidate):
         with engine.begin() as conn:
             conn.execute(
