@@ -79,12 +79,15 @@ export default function ProtectedRoute({ step, children }: Props) {
     // identidad verificada deben coincidir). El estado
     // rehidratado tras recargar podría ser de otra cuenta.
     if (authLoading || (isAccountSession && (syncPending || !identityVerified || !account || account.id !== tokenInfo?.sub))) {
-      // EV-35: agotados los reintentos automáticos, la espera
+      // EV-35/EV-36: agotada la racha de reintentos, la espera
       // termina en un error honesto con reintento manual. Antes
       // la sesión podía quedarse en «Comprobando tu sesión…»
-      // para siempre sin salida (E2E 2026-12-21, cuenta C).
-      // Ningún dato de la evaluación se muestra sin verificar.
-      if (isAccountSession && syncFailed && !authLoading) {
+      // para siempre sin salida (E2E 2026-12-21, cuentas C y A).
+      // EV-36: el terminal no espera a authLoading; la racha se
+      // agota por plazo de reloj aunque la primera carga siga en
+      // vuelo con temporizadores limitados. Ningún dato de la
+      // evaluación se muestra sin verificar.
+      if (isAccountSession && syncFailed) {
         return (
           <div className="flex items-center justify-center min-h-screen p-4">
             <div className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 text-center" role="alert">
