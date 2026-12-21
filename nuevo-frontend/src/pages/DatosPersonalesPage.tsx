@@ -1,8 +1,10 @@
 // src/pages/DatosPersonalesPage.tsx
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import logo from "../assets/Logo_teamworkz.png";
 import { useForm, SubmitHandler } from 'react-hook-form';
+import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector } from '../app/hooks';
+import type { RootState } from '../app/store';
 import { saveContact, startSession, resetPersonalState } from '../features/personal/personalSlice';
 import { resetGameState } from '../features/games/gameSlice';
 import { resetProgressState } from '../features/progress/progressSlice';
@@ -11,8 +13,12 @@ import ProgressBar from '../components/ProgressBar';
 import { API_CONFIG } from '../config/api';
 import { contactKeyFor, newSessionId, markSessionActive, storeToken, getStoredToken, getTokenInfo, clearDeviceEvaluationData, clearWhatsAppVerification } from '../utils/session';
 import { persistor } from '../app/store';
+import { buildSnapshot } from '../utils/progressSync';
+import { isOwnSessionResubmit, shouldResetForNewIdentity } from '../utils/registrationIdentity';
+import { hasRegistrationContact } from '../utils/registrationResume';
 import { usePageTitle } from '../hooks/usePageTitle';
 import LoginLink from '../components/LoginLink';
+import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 
 type ContactForm = {
   firstName: string;
@@ -31,6 +37,7 @@ const normalizeWhatsapp = (value: string) => value.replace(/[\s-]/g, '');
 const DatosPersonalesPage: React.FC = () => {
   usePageTitle('Registro · Paso 1 de 2 · EvaluaTE');
   const dispatch = useAppDispatch();
+  const store = useStore<RootState>();
   const navigate = useNavigate();
   const current = useAppSelector(state => state.personal);
   const completedGames = useAppSelector(state => state.game.completedGames);
@@ -57,7 +64,7 @@ const DatosPersonalesPage: React.FC = () => {
   const [serverError, setServerError] = useState('');
   const summaryRef = useRef<HTMLDivElement>(null);
 
-  const { register, handleSubmit, setError, getValues, reset, formState: { errors } } = useForm<ContactForm>({
+  const { register, handleSubmit, setError, getValues, reset, formState: { errors, isDirty } } = useForm<ContactForm>({
     // EV-23: sin identidad válida no se prerrellena con datos guardados.
     defaultValues: hasValidIdentity ? {
       firstName: current.firstName,
@@ -73,6 +80,27 @@ const DatosPersonalesPage: React.FC = () => {
       dataConsent: false,
     }
   });
+
+  // EV-25: la identidad puede volverse válida después de montar
+  // (la hidratación desde el servidor normaliza el sessionId). Si
+  // la persona aún no ha tocado el formulario, se prerrellena con
+  // sus datos guardados en vez de dejarlo vacío.
+  useEffect(() => {
+    if (hasValidIdentity && !isDirty) {
+      reset({
+        firstName: current.firstName,
+        lastName: current.lastName,
+        email: current.email,
+        whatsapp: current.whatsapp,
+        dataConsent: false,
+      });
+    }
+  }, [hasValidIdentity, isDirty, current.firstName, current.lastName, current.email, current.whatsapp, reset]);
+
+  // EV-25: reanudación del propio registro incompleto y salida
+  // siempre alcanzable con sesión activa.
+  const isResumingOwnRegistration = hasValidIdentity && !current.completed;
+  const showDeleteData = Boolean((tokenInfo && !tokenInfo.expired) || hasPreviousSessionData);
 
   const handleStartFresh = async () => {
     dispatch(resetPersonalState());
@@ -165,13 +193,26 @@ const DatosPersonalesPage: React.FC = () => {
       // hereda progreso, CV ni informe. El reinicio va antes de
       // guardar el token para que la sincronización nunca vea el
       // estado anterior con el token nuevo.
+      // EV-25: el reenvío con sesión propia no reinicia. Si el
+      // servidor emite sesión para la misma cuenta del token
+      // guardado, es la misma persona reanudando su registro,
+      // aunque el sessionId local venga de un snapshot legacy que
+      // no coincide con su id (reiniciar ahí borraba sus
+      // preferencias y, con la resincronización, la devolvía a
+      // este paso en bucle).
       const contactKey = contactKeyFor(email, whatsapp);
       const newUserId = result?.user_id || newSessionId();
-      const isDifferentPerson = Boolean(current.contactKey) && current.contactKey !== contactKey;
-      const identityChanged = Boolean(current.sessionId) && current.sessionId !== newUserId;
+      const ownSession = isOwnSessionResubmit(getTokenInfo(storedToken)?.sub, result ?? {});
       const hasLegacyDataWithoutSession = !current.sessionId &&
         (completedGames.length > 0 || Boolean(current.cvFile) || (current.softSkills?.length ?? 0) > 0);
-      if (isDifferentPerson || identityChanged || hasLegacyDataWithoutSession) {
+      if (shouldResetForNewIdentity({
+        currentSessionId: current.sessionId,
+        currentContactKey: current.contactKey,
+        newUserId,
+        contactKey,
+        ownSession,
+        hasLegacyDataWithoutSession,
+      })) {
         dispatch(resetGameState());
         dispatch(resetProgressState());
         dispatch(resetPersonalState());
@@ -187,6 +228,21 @@ const DatosPersonalesPage: React.FC = () => {
       }));
       dispatch(startSession({ sessionId: newUserId, contactKey }));
       if (result?.access_token) {
+        // EV-25: el snapshot con el contacto recién guardado sube
+        // antes de guardar el token. storeToken dispara la
+        // resincronización, que hidrata desde el servidor: si el
+        // snapshot viejo aún estuviera allí, sobrescribiría lo
+        // recién guardado y la guarda del paso 2 rebotaría aquí.
+        try {
+          await fetch(`${baseUrl}/api/progress`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${result.access_token}`,
+            },
+            body: JSON.stringify(buildSnapshot(store.getState())),
+          });
+        } catch { /* sin conexión: la sincronización con debounce lo reintentará */ }
         storeToken(result.access_token, result.user_id ?? '');
       }
       markSessionActive();
@@ -217,6 +273,25 @@ const DatosPersonalesPage: React.FC = () => {
         </div>
 
         <ProgressBar current={1} total={2} />
+
+        {isResumingOwnRegistration && (
+          <div className="border border-blue-300 dark:border-blue-600 bg-blue-50 dark:bg-slate-900 rounded-lg p-4" role="status">
+            <p className="text-sm text-blue-900 dark:text-blue-100 mb-3">
+              <strong>Ya tienes cuenta: completa tu registro.</strong>{' '}
+              Tus datos de contacto ya están guardados. Revísalos si quieres cambiarlos
+              y continúa con el paso 2 para terminar tu registro y entrar en tu evaluación.
+            </p>
+            {hasRegistrationContact(current) && (
+              <button
+                type="button"
+                onClick={() => navigate('/register/preferences')}
+                className="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
+              >
+                Continuar al paso 2
+              </button>
+            )}
+          </div>
+        )}
 
         {hasPreviousSessionData && !previousSessionDismissed && (
           <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
@@ -429,6 +504,18 @@ const DatosPersonalesPage: React.FC = () => {
           {submitting ? 'Enviando…' : 'Continuar al paso 2'}
         </button>
         <p aria-live="polite" className="sr-only">{submitting ? 'Enviando tus datos…' : ''}</p>
+
+        {showDeleteData && (
+          <div className="text-center">
+            <DeleteDeviceDataButton
+              onDeleted={() => {
+                reset({ firstName: '', lastName: '', email: '', whatsapp: '', dataConsent: false });
+                setExistingAccount(false);
+                setPreviousSessionDismissed(true);
+              }}
+            />
+          </div>
+        )}
       </form>
     </div>
   );

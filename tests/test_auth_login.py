@@ -96,6 +96,31 @@ def test_registro_contacto_existente_no_emite_sesion():
     assert resend.json()["access_token"]
 
 
+def test_reenvio_paso1_con_sesion_propia_actualiza_nombre_y_conserva_progreso():
+    """EV-25: reanudar el registro con sesión propia actualiza el
+    nombre de la cuenta y no toca el progreso guardado."""
+    ana = register()
+    client.put("/api/progress", headers=auth_headers(ana["access_token"]),
+               json={"progress": {"completedGames": ["g1"],
+                                  "personal": {"completed": False}}})
+    resend = client.post(
+        "/api/register/contact",
+        headers=auth_headers(ana["access_token"]),
+        json={"firstName": "Ana María", "lastName": "Prueba Dos",
+              "email": "ana@correo.com", "whatsapp": "", "dataConsent": True},
+    )
+    assert resend.status_code == 200, resend.text
+    assert resend.json()["existing"] is True
+    assert resend.json()["user_id"] == ana["user_id"]
+    assert resend.json()["access_token"]
+    me = client.get("/api/auth/me", headers=auth_headers(ana["access_token"]))
+    assert me.json()["account"]["firstName"] == "Ana María"
+    assert me.json()["account"]["lastName"] == "Prueba Dos"
+    progress = client.get("/api/progress", headers=auth_headers(ana["access_token"]))
+    assert progress.json()["progress"]["completedGames"] == ["g1"]
+    assert progress.json()["progress"]["personal"] == {"completed": False}
+
+
 def test_registro_segunda_cuenta_tras_la_primera():
     """EV-23: B tras A es otra cuenta, nueva y sin progreso."""
     ana = register("ana@correo.com")
