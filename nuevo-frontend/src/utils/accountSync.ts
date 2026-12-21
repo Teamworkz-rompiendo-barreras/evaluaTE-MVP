@@ -105,6 +105,21 @@
  * sustitución de recuperación, que el servidor valida), y
  * isIdentityVerifiedFor dice a las pantallas cuándo pueden
  * mostrar datos personales.
+ *
+ * EV-35 (sesión colgada en «Comprobando tu sesión…», E2E
+ * 2026-12-21 fase 7): con EV-34 el aislamiento aguantaba, pero
+ * la sesión de C no resolvía nunca. Un pase de sincronización
+ * puede terminar sin verificar de forma legítima y transitoria
+ * (GET sin resolver, snapshot aún sin verificar por canales
+ * desconocidos, PUT de sustitución rechazado una vez): este
+ * coordinador deja la barrera cerrada y la identidad sin
+ * probar, sin mostrar ni descartar nada. Quien debe resolver
+ * es AuthContext, reintentando con /me refrescado en una racha
+ * acotada (utils/syncRetry) hasta verificar o agotar los
+ * intentos y mostrar un error con reintento manual. Antes el
+ * reintento dependía de que syncPending cambiara de valor y
+ * se programaba una sola vez: un segundo pase transitorio
+ * colgaba la sesión para siempre.
  */
 import type { AppDispatch, RootState } from '../app/store';
 import { buildSnapshot, hasMeaningfulLocalData, hydrateFromServer } from './progressSync';

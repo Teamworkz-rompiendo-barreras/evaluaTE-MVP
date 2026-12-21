@@ -18,7 +18,7 @@ export default function ProtectedRoute({ step, children }: Props) {
   const personal = useSelector((state: RootState) => state.personal);
   const game = useSelector((state: RootState) => state.game);
   const { captureMessage, addContext } = useSentry();
-  const { token, account, loading: authLoading, syncPending, identityVerified, recoveryNeeded } = useAuth();
+  const { token, account, loading: authLoading, syncPending, syncFailed, retrySync, identityVerified, recoveryNeeded } = useAuth();
 
   // Memoizar las verificaciones para evitar recálculos innecesarios
   const routeChecks = useMemo(() => {
@@ -79,6 +79,32 @@ export default function ProtectedRoute({ step, children }: Props) {
     // identidad verificada deben coincidir). El estado
     // rehidratado tras recargar podría ser de otra cuenta.
     if (authLoading || (isAccountSession && (syncPending || !identityVerified || !account || account.id !== tokenInfo?.sub))) {
+      // EV-35: agotados los reintentos automáticos, la espera
+      // termina en un error honesto con reintento manual. Antes
+      // la sesión podía quedarse en «Comprobando tu sesión…»
+      // para siempre sin salida (E2E 2026-12-21, cuenta C).
+      // Ningún dato de la evaluación se muestra sin verificar.
+      if (isAccountSession && syncFailed && !authLoading) {
+        return (
+          <div className="flex items-center justify-center min-h-screen p-4">
+            <div className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 text-center" role="alert">
+              <h1 className="text-xl font-bold dark:text-gray-100 mb-3">No hemos podido comprobar tu sesión</h1>
+              <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
+                Tu sesión sigue activa, pero no hemos podido recuperar tu evaluación
+                todavía. Revisa tu conexión e inténtalo de nuevo: tus datos guardados
+                no se han perdido.
+              </p>
+              <button
+                type="button"
+                onClick={retrySync}
+                className="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-6 rounded focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
+              >
+                Reintentar
+              </button>
+            </div>
+          </div>
+        );
+      }
       return (
         <div className="flex items-center justify-center min-h-screen" role="status" aria-live="polite">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />

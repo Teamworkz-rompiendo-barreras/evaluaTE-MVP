@@ -14,6 +14,7 @@ import {
 import { createAccountSync } from '../utils/accountSync';
 import type { AccountSync } from '../utils/accountSync';
 import type { ServerProgress } from '../utils/progressSync';
+import { SYNC_RETRY_DELAY_MS, isSyncRetryExhausted, shouldScheduleSyncRetry } from '../utils/syncRetry';
 
 export interface Account {
   id: string;
@@ -42,6 +43,15 @@ interface AuthState {
    * estado de carga en vez de estado local sin verificar.
    */
   syncPending: boolean;
+  /**
+   * EV-35: los reintentos automáticos de sincronización se
+   * agotaron sin verificar la sesión. Las pantallas muestran un
+   * error honesto con reintento manual en vez de «Comprobando
+   * tu sesión…» eterno; ningún dato se muestra sin verificar.
+   */
+  syncFailed: boolean;
+  /** EV-35: reintenta la sincronización de sesión tras el fallo terminal. */
+  retrySync: () => void;
   /**
    * EV-34: la identidad del estado local está probada para la
    * cuenta de la sesión. Ninguna pantalla muestra datos
@@ -80,10 +90,22 @@ interface AuthState {
 const AuthContext = createContext<AuthState | null>(null);
 
 async function apiFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
-  return fetch(path, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
-  });
+  // EV-35: ninguna petición de sesión espera para siempre. Una
+  // función en frío que no responde dejaba la sincronización
+  // pendiente sin salida; con límite de tiempo, el fallo entra
+  // en el bucle acotado de reintentos y, si persiste, en el
+  // estado terminal con reintento manual.
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 20000);
+  try {
+    return await fetch(path, {
+      ...init,
+      signal: init.signal ?? controller.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
+    });
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 /** contactKey de la cuenta según /api/auth/me; undefined sin contacto. */
@@ -150,7 +172,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [syncPending, setSyncPending] = useState(false);
   const [identityVerified, setIdentityVerified] = useState(false);
   const [saveError, setSaveError] = useState(false);
-  const syncRetriesRef = useRef(0);
+  // EV-35: estado terminal de la sincronización y contador de
+  // intentos como estado (no ref): el efecto de reintento debe
+  // re-ejecutarse en cada intento aunque syncPending siga true.
+  const [syncFailed, setSyncFailed] = useState(false);
+  const [syncAttempts, setSyncAttempts] = useState(0);
   // EV-34: sub de la cuenta cargada. Si el token pasa a otra
   // cuenta, la anterior se olvida antes de cualquier render:
   // emparejar el token nuevo con la cuenta vieja dejaba las
@@ -229,6 +255,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const verified = accountSync.isIdentityVerifiedFor(accountId);
     setIdentityVerified(verified);
     setSyncPending(!verified);
+    // EV-35: verificar cierra cualquier racha de fallo anterior.
+    if (verified) setSyncFailed(false);
   }, [accountSync]);
 
   const load = useCallback(async () => {
@@ -271,6 +299,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setRecoveryNeeded(false);
       setIdentityVerified(false);
       setSyncPending(true);
+      setSyncFailed(false);
+      setSyncAttempts(0);
     }
     try {
       const resp = await apiFetch('/api/auth/me', tok);
@@ -302,27 +332,49 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => { void load(); }, [load]);
 
-  // EV-29: si la sincronización no completó (GET sin resolver,
-  // p. ej. función en frío), se reintenta unas veces mientras las
+  // EV-29/EV-35: si la sincronización no completó (GET sin
+  // resolver, p. ej. función en frío), se reintenta mientras las
   // pantallas muestran el estado de carga; la barrera de subida
-  // sigue cerrada hasta que complete.
+  // sigue cerrada hasta que complete. El contador de intentos
+  // es estado y forma parte de las dependencias: antes era un
+  // ref y el efecto dependía solo de syncPending, que no
+  // cambiaba entre pases sin verificar, así que el temporizador
+  // se programaba una sola vez y un segundo pase transitorio
+  // dejaba la sesión en «Comprobando tu sesión…» para siempre
+  // (E2E 2026-12-21, cuenta C). Agotados los intentos, la
+  // sesión pasa a syncFailed: error honesto con reintento
+  // manual, nunca espera eterna ni datos sin verificar.
   useEffect(() => {
-    if (!syncPending || !token) return;
-    if (syncRetriesRef.current >= 10) return;
+    if (!syncPending) {
+      setSyncAttempts(0);
+      return;
+    }
+    if (!token || syncFailed) return;
+    const retryState = { pending: syncPending, failed: syncFailed, attempts: syncAttempts };
+    if (isSyncRetryExhausted(retryState)) {
+      setSyncFailed(true);
+      return;
+    }
+    if (!shouldScheduleSyncRetry(retryState)) return;
     const t = window.setTimeout(() => {
-      syncRetriesRef.current += 1;
+      setSyncAttempts((attempts) => attempts + 1);
       // EV-34: el reintento refresca /me (load), no sincroniza
       // con la cuenta recordada: si /me falló al principio, los
       // canales seguirían desconocidos para siempre y la
       // identidad nunca se probaría.
       void load();
-    }, 4000);
+    }, SYNC_RETRY_DELAY_MS);
     return () => window.clearTimeout(t);
-  }, [syncPending, token, load]);
+  }, [syncPending, token, load, syncAttempts, syncFailed]);
 
-  useEffect(() => {
-    if (!syncPending) syncRetriesRef.current = 0;
-  }, [syncPending]);
+  // EV-35: reintento manual tras el fallo terminal: nueva racha
+  // acotada de intentos con /me refrescado.
+  const retrySync = useCallback(() => {
+    setSyncFailed(false);
+    setSyncAttempts(0);
+    setSyncPending(true);
+    void load();
+  }, [load]);
 
   useEffect(() => {
     const onChange = () => { void load(); };
@@ -435,28 +487,45 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         }
       }
     } catch { /* se sincroniza con lo conocido de esta cuenta */ }
-    await syncFromServer(tok, acc);
-    // Verificado = la barrera de hidratación completó, no queda
-    // recuperación pendiente y el estado local actual está
-    // guardado en el servidor (subido ahora o ya sincronizado).
-    // Sin esta última comprobación, una sincronización que
-    // hidrata un snapshot propio anterior podría dar por bueno
-    // un paso 1 cuya subida inmediata falló.
-    if (!accountSync.isHydratedFor(info.sub) || !accountSync.isIdentityVerifiedFor(info.sub)) {
-      setSaveError(true);
-      return false;
+    // EV-35: la verificación del paso 1 reintenta unas veces
+    // antes de dar el guardado por fallido: un pase transitorio
+    // sin verificar (GET en frío, PUT de sustitución rechazado
+    // una vez) no debe devolver a la persona al formulario con
+    // error si el siguiente pase ya guarda. Agotados los
+    // intentos, el error se muestra con el formulario intacto.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await syncFromServer(tok, acc);
+      // Verificado = la barrera de hidratación completó, no queda
+      // recuperación pendiente y el estado local actual está
+      // guardado en el servidor (subido ahora o ya sincronizado).
+      // Sin esta última comprobación, una sincronización que
+      // hidrata un snapshot propio anterior podría dar por bueno
+      // un paso 1 cuya subida inmediata falló.
+      if (accountSync.isHydratedFor(info.sub) && accountSync.isIdentityVerifiedFor(info.sub)) {
+        const outcome = await accountSync.uploadIfAllowed(tok, info.sub);
+        const recovered = !accountSync.isRecoveryFor(info.sub) &&
+          (outcome === 'uploaded' || outcome === 'unchanged');
+        setRecoveryNeeded(accountSync.isRecoveryFor(info.sub));
+        setIdentityVerified(accountSync.isIdentityVerifiedFor(info.sub));
+        if (recovered) {
+          setSaveError(false);
+          return true;
+        }
+      }
+      if (attempt < 2) {
+        await new Promise((resolve) => { window.setTimeout(resolve, 1000); });
+      }
     }
-    const outcome = await accountSync.uploadIfAllowed(tok, info.sub);
-    const recovered = !accountSync.isRecoveryFor(info.sub) &&
-      (outcome === 'uploaded' || outcome === 'unchanged');
     setRecoveryNeeded(accountSync.isRecoveryFor(info.sub));
     setIdentityVerified(accountSync.isIdentityVerifiedFor(info.sub));
-    setSaveError(!recovered);
-    return recovered;
+    setSaveError(true);
+    return false;
   }, [account, accountSync, syncFromServer]);
 
   const signIn = useCallback(async (tok: string, acc: Account) => {
     loadedSubRef.current = acc.id;
+    setSyncFailed(false);
+    setSyncAttempts(0);
     setSyncPending(true);
     setIdentityVerified(false);
     storeToken(tok, acc.id);
@@ -489,6 +558,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setSyncPending(false);
     setIdentityVerified(false);
     setSaveError(false);
+    setSyncFailed(false);
     try {
       await persistor.flush();
       await persistor.purge();
@@ -507,6 +577,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setRecoveryNeeded(false);
     setSyncPending(false);
     setIdentityVerified(false);
+    setSyncFailed(false);
   }, [accountSync]);
 
   const value: AuthState = {
@@ -517,6 +588,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     expired,
     recoveryNeeded,
     syncPending,
+    syncFailed,
+    retrySync,
     identityVerified,
     saveError,
     syncNow,
