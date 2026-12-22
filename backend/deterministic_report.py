@@ -273,116 +273,176 @@ def _normalize_key(text: str) -> str:
 # vez de fallar.
 # ---------------------------------------------------------------------------
 COMPETENCY_CONTENT: Dict[str, Dict[str, Any]] = {
-    "toma de decisiones": {
-        "que_mide": "Capacidad para seleccionar la mejor alternativa posible ante escenarios con información incompleta y tiempo limitado.",
-        "alto": {
-            "explicacion": "Muestra agilidad real para decidir bajo presión sin caer en la parálisis por análisis, sopesando riesgo y beneficio con criterio propio. En el día a día esto se traduce en autonomía genuina: puede resolver imprevistos operativos sin necesitar validación constante de un superior.",
-            "entrevista": "Puede argumentar este resultado describiendo una situación real en la que decidió rápido con información limitada y el desenlace fue positivo para el equipo o el cliente.",
-            "fortaleza": "aporta autonomía real en la resolución de imprevistos, un activo que reduce la carga de supervisión de cualquier equipo.",
-        },
-        "medio": {
-            "explicacion": "Equilibrio funcional entre velocidad y prudencia: tiende a recabar información suficiente antes de decidir, lo que reduce errores pero puede ralentizar la resolución cuando la incertidumbre es alta. Es un perfil fiable para decidir dentro de protocolos ya establecidos.",
-            "entrevista": "Puede explicar cómo prioriza opciones cuando el tiempo o los recursos son limitados, mostrando el criterio concreto que aplica antes de decidir.",
-        },
-        "bajo": {
-            "explicacion": "Dificultad para decidir con autonomía cuando la información es ambigua o incompleta, con tendencia a posponer la decisión o a buscar validación externa antes de actuar. Sin trabajo activo, esto puede generar cuellos de botella en tareas que exigen resolución rápida sin supervisión constante.",
-            "entrevista": "Puede preparar respuestas mostrando qué está haciendo activamente para agilizar su criterio propio, con un ejemplo reciente de mejora.",
-            "porque_afecta": "puede generar dependencia de la supervisión directa y ralentizar procesos en entornos que exigen autonomía operativa real.",
-            "acciones": [
-                "Practicar la regla de 'decisión en 2 minutos' en situaciones cotidianas de bajo riesgo, para entrenar la agilidad de criterio.",
-                "Anotar 3 decisiones recientes señalando qué información faltó y en qué momento se podría haber decidido antes.",
-                "Pedir feedback inmediato a un mentor o responsable tras cada decisión relevante, para calibrar el propio criterio con datos reales.",
-            ],
-        },
-    },
-    "pensamiento analitico": {
-        "que_mide": "Capacidad para descomponer información compleja en partes manejables y detectar patrones o inconsistencias.",
-        "alto": {
-            "explicacion": "Descompone con solidez problemas complejos en componentes manejables y procesa datos estructurados con precisión. En el trabajo diario esto se traduce en evaluaciones rigurosas y control de calidad fiable, aportando criterio lógico al analizar requisitos y optimizar procesos.",
-            "entrevista": "Puede argumentar este resultado explicando su método para auditar información o detectar errores en un proceso concreto.",
-            "fortaleza": "es una de las bases más sólidas del perfil: aporta rigor metodológico en cualquier tarea de análisis, control de calidad o estructuración de procesos.",
-        },
-        "medio": {
-            "explicacion": "Nivel funcional para categorizar datos y detectar inconsistencias evidentes, aunque en escenarios muy ambiguos puede necesitar apoyo o más tiempo para llegar a conclusiones sólidas. Es suficiente para tareas de revisión y control dentro de procesos ya definidos.",
-            "entrevista": "Puede explicar un caso en el que detectó un error o inconsistencia siguiendo un proceso paso a paso.",
-        },
-        "bajo": {
-            "explicacion": "Le cuesta descomponer información compleja o detectar patrones no evidentes, lo que puede traducirse en errores de interpretación en tareas que exigen análisis fino de datos. Sin refuerzo, esto limita su autonomía en procesos que requieren auditar o estructurar información compleja.",
-            "entrevista": "Puede mostrar madurez señalando qué método está incorporando (checklists, plantillas) para reforzar el análisis sistemático.",
-            "porque_afecta": "puede generar errores de interpretación en tareas que exigen procesar información compleja o detectar inconsistencias con rigor.",
-            "acciones": [
-                "Usar checklists o plantillas estructuradas al analizar cualquier información compleja, en vez de fiarse solo de la primera lectura.",
-                "Practicar con ejercicios cortos de lógica o análisis de datos (gratuitos online) durante 15-20 minutos varias veces por semana.",
-                "Pedir a un compañero que revise el mismo análisis por separado y comparar conclusiones para detectar puntos ciegos propios.",
-            ],
-        },
-    },
-    "creatividad": {
-        "que_mide": "Capacidad para generar ideas novedosas, enfoques divergentes o soluciones no evidentes ante un mismo problema.",
-        "alto": {
-            "explicacion": "Genera con naturalidad ideas y enfoques que se salen de lo convencional, aportando soluciones diferenciadas ante problemas repetidos. En el trabajo esto se traduce en propuestas visuales o de proceso que aportan valor diferencial frente a soluciones estándar.",
-            "entrevista": "Puede mostrar un ejemplo concreto de una idea o solución propia que se salió de lo habitual y funcionó.",
-            "fortaleza": "aporta un enfoque diferenciador allí donde otros perfiles se limitan a soluciones estándar.",
-        },
-        "medio": {
-            "explicacion": "Capacidad funcional para proponer soluciones dentro de marcos ya conocidos, con un enfoque más pragmático que disruptivo. Aporta valor práctico y entregables ajustados a lo solicitado, aunque con menor diferenciación estética o conceptual.",
-            "entrevista": "Puede explicar cómo adapta herramientas o formatos ya conocidos para dar forma práctica y atractiva a un encargo concreto.",
-        },
-        "bajo": {
-            "explicacion": "Tiende a apoyarse en soluciones ya conocidas y puede tener dificultad para proponer alternativas cuando el enfoque habitual no funciona. Esto no es un problema en tareas de ejecución, pero puede limitar su aportación en roles que exigen innovar de forma frecuente.",
-            "entrevista": "Puede señalar que se apoya en referencias e inspiración externa como método consciente de trabajo, más que en la improvisación.",
-            "porque_afecta": "puede limitar su aportación en roles donde se espera innovar o diferenciarse de la competencia de forma frecuente.",
-            "acciones": [
-                "Dedicar 15 minutos semanales a revisar referencias e inspiración fuera del propio sector para ampliar el repertorio de ideas.",
-                "Practicar la técnica de 'lista de 10 ideas' ante cualquier problema, aunque las primeras sean obvias, para forzar la divergencia.",
-                "Pedir feedback específico sobre creatividad tras entregar un trabajo, para calibrar qué se considera una idea diferenciadora en el sector.",
-            ],
-        },
-    },
-    "influencia social": {
-        "que_mide": "Capacidad para persuadir, orientar o movilizar a otras personas hacia un objetivo o punto de vista concreto.",
-        "alto": {
-            "explicacion": "Persuade con naturalidad basándose en relaciones de confianza más que en la imposición, adaptando el mensaje a las preocupaciones reales del interlocutor. Es un activo directo para roles de venta consultiva, negociación o fidelización de clientes.",
-            "entrevista": "Puede argumentar este resultado con un ejemplo real de cómo convenció a alguien combinando escucha y argumentos adaptados.",
-            "fortaleza": "es un activo directo para cualquier rol que implique venta consultiva, negociación o fidelización de clientes.",
-        },
-        "medio": {
-            "explicacion": "Capacidad equilibrada para comunicar y orientar decisiones ajenas con claridad, aunque puede resultarle más costoso sostener una postura en escenarios de alta fricción o negociación dura. Funciona bien en contextos de asesoramiento y recomendación.",
-            "entrevista": "Puede explicar cómo adapta su comunicación según la persona que tiene delante para lograr que su mensaje cale.",
-        },
-        "bajo": {
-            "explicacion": "Le cuesta influir en las decisiones de terceros o sostener su punto de vista ante objeciones, lo que puede limitar su eficacia en tareas de venta, negociación o gestión de equipos. Trabajar la asertividad y la argumentación estructurada revertiría esta limitación.",
-            "entrevista": "Puede mostrar que está trabajando activamente la asertividad, citando una situación reciente en la que lo intentó.",
-            "porque_afecta": "puede limitar su eficacia en tareas que exigen persuadir, negociar o movilizar a otras personas hacia un objetivo.",
-            "acciones": [
-                "Practicar la técnica de argumentación en 3 pasos (hecho, beneficio, llamada a la acción) en conversaciones cotidianas de bajo riesgo.",
-                "Grabarse (audio) explicando una propuesta y revisar el tono y la estructura del mensaje para detectar mejoras.",
-                "Pedir feedback directo tras cada intento de persuasión relevante, preguntando qué argumento convenció más y cuál no funcionó.",
-            ],
-        },
-    },
-    "curiosidad y aprendizaje": {
-        "que_mide": "Disposición para buscar nuevas experiencias, adquirir conocimiento de forma proactiva y adaptarse a cambios tecnológicos o de sector.",
-        "alto": {
-            "explicacion": "Muestra una disposición proactiva real hacia la autoformación y la actualización constante, lo que reduce el riesgo de quedar desfasado en sectores que cambian rápido. Es un perfil que se adapta con naturalidad a nuevas herramientas y tendencias.",
-            "entrevista": "Puede citar una formación o herramienta nueva que haya aprendido por iniciativa propia en los últimos meses.",
-            "fortaleza": "reduce de forma directa el riesgo de obsolescencia técnica, algo especialmente valioso en sectores que cambian rápido.",
-        },
-        "medio": {
-            "explicacion": "Nivel funcional de curiosidad: aprende lo necesario cuando la tarea lo exige, aunque sin una rutina proactiva de actualización constante. Es suficiente para mantenerse al día si el entorno de trabajo ofrece formación estructurada.",
-            "entrevista": "Puede explicar qué formación reciente ha completado y cómo la aplicó en la práctica.",
-        },
-        "bajo": {
-            "explicacion": "Muestra una preferencia marcada por rutinas y métodos ya conocidos, con resistencia pasiva a incorporar herramientas o enfoques nuevos. En sectores que evolucionan rápido, esto supone un riesgo real de quedar desactualizado si no se corrige de forma activa.",
-            "entrevista": "Puede mostrar madurez explicando qué plan concreto de actualización ha empezado a seguir para revertir esta tendencia.",
-            "porque_afecta": "supone un riesgo de obsolescencia técnica en sectores que evolucionan rápido, sobre todo si el objetivo profesional exige manejar herramientas digitales nuevas.",
-            "acciones": [
-                "Fijar una rutina semanal de 2 horas para leer noticias o tendencias del sector de interés (newsletters, blogs especializados).",
-                "Completar una micro-formación gratuita (1-3 horas) al mes en una plataforma como YouTube, Coursera o LinkedIn Learning.",
-                "Unirse a una comunidad online (foro, grupo de LinkedIn) del sector objetivo para exponerse a tendencias de forma pasiva y constante.",
-            ],
-        },
-    },
+    "toma de decisiones": {'que_mide': 'Elegir una acción entre alternativas teniendo en cuenta plazo, consecuencias e '
+                 'información disponible, comunicar la elección a quien afecta y revisarla si aparece '
+                 'información nueva.',
+     'alto': {'explicacion': 'Evidencia sólida: en las escenas se observan estrategias claras para '
+                             'decidir con plazo y consecuencias a la vista: ordenar por fecha de '
+                             'entrega, proteger el envío urgente, negociar una hora concreta y '
+                             'comunicar el cambio de prioridad por escrito. Ayuda mantener esos '
+                             'canales en el puesto: plazos explícitos, autoridad clara para decidir lo '
+                             'reversible y confirmación escrita de los cambios.',
+              'entrevista': 'Puede citar una decisión laboral reciente explicando el plazo, las '
+                            'alternativas y cómo comunicó la elección a quien afectaba.',
+              'fortaleza': 'aporta decisiones trazables: plazo, alternativa elegida y comunicación a '
+                           'quien afecta.'},
+     'medio': {'explicacion': 'Evidencia funcional: en las escenas aparecen estrategias útiles para '
+                              'decidir, aunque no siempre se comprueba el plazo o se comunica la '
+                              'elección a quien afecta. Ayudan una lista de prioridades visible, '
+                              'plazos por escrito y acordar qué decisiones se pueden tomar sin esperar '
+                              'validación.',
+               'entrevista': 'Puede explicar cómo ordena dos tareas con plazos distintos y cómo '
+                             'confirma el orden con su responsable.'},
+     'bajo': {'explicacion': 'Evidencia inicial: en las escenas se observan pocas estrategias todavía '
+                             'para elegir entre alternativas con plazo y consecuencias. No describe a '
+                             'la persona: describe estas respuestas. Ayudan prioridades explícitas por '
+                             'escrito, ejemplos de decisiones frecuentes ya resueltas y una persona de '
+                             'referencia para confirmar el orden cuando dos plazos compiten.',
+              'entrevista': 'Puede mostrar qué apoyo usa para decidir: lista de prioridades, '
+                            'confirmación escrita o persona de referencia.',
+              'porque_afecta': 'sin prioridades explícitas, dos plazos que compiten pueden dejar la '
+                               'tarea urgente sin hacer; con el orden confirmado por escrito, la '
+                               'decisión se sostiene.',
+              'acciones': ['Acordar una lista de prioridades visible y cómo se confirma un cambio de '
+                           'orden (por escrito).',
+                           'Preparar ejemplos de decisiones frecuentes del puesto con la alternativa '
+                           'elegida y su consecuencia.',
+                           'Definir qué decisiones reversibles se pueden tomar sin esperar validación '
+                           'y cuáles se consultan.']}},
+    "pensamiento analitico": {'que_mide': 'Separar un problema en partes, comparar datos con un criterio explícito, detectar '
+                 'discrepancias y reconocer la información que falta.',
+     'alto': {'explicacion': 'Evidencia sólida: en las escenas se observan estrategias claras de '
+                             'análisis: comparar datos con la regla esperada, agrupar por el criterio '
+                             'que pide la decisión, detectar una instrucción ambigua y no afirmar una '
+                             'causa con un solo dato. Esas estrategias sirven en inventario, control '
+                             'de calidad y revisión de procesos.',
+              'entrevista': 'Puede describir una discrepancia que detectó comparando dos fuentes y '
+                            'cómo la documentó.',
+              'fortaleza': 'aporta análisis comprobable: datos comparados, criterio explícito y '
+                           'discrepancias documentadas.'},
+     'medio': {'explicacion': 'Evidencia funcional: en las escenas aparecen estrategias de análisis '
+                              'útiles, aunque a veces falta relacionar los datos entre sí o confirmar '
+                              'el criterio antes de aplicar. Ayudan ejemplos completados, el criterio '
+                              'de agrupación por escrito y tiempo para recontar o verificar antes de '
+                              'informar.',
+               'entrevista': 'Puede explicar un caso en el que agrupó datos por un criterio y qué '
+                             'decisión salió de ahí.'},
+     'bajo': {'explicacion': 'Evidencia inicial: en las escenas se observan pocas estrategias todavía '
+                             'para descomponer un problema y comparar datos. No describe a la persona: '
+                             'describe estas respuestas. Ayudan plantillas con el criterio ya '
+                             'definido, un ejemplo resuelto del mismo tipo de tarea y poder pedir '
+                             'aclaración por escrito sin penalización.',
+              'entrevista': 'Puede mostrar la plantilla o el ejemplo que usa para analizar datos paso '
+                            'a paso.',
+              'porque_afecta': 'sin criterio explícito, agrupar o informar datos puede ocultar la '
+                               'causa de una discrepancia; con plantilla y ejemplo, el análisis es '
+                               'revisable.',
+              'acciones': ['Usar plantillas con el criterio de agrupación ya definido y un ejemplo '
+                           'completado.',
+                           'Anotar siempre los dos datos comparados y la diferencia antes de concluir.',
+                           'Pedir por escrito la definición cuando una instrucción usa términos como '
+                           '«importante» sin criterio.']}},
+    "creatividad": {'que_mide': 'Generar o adaptar una alternativa útil cuando la forma habitual no funciona o puede '
+                 'mejorarse, respetando tiempo, coste, seguridad y accesibilidad.',
+     'alto': {'explicacion': 'Evidencia sólida: en las escenas se observan estrategias claras para '
+                             'generar alternativas útiles dentro de las restricciones: adaptar el '
+                             'material disponible, proponer por escrito con un ejemplo para probar y '
+                             'comprobar la mejora con una medida. La novedad se combina con '
+                             'viabilidad, coste y accesibilidad.',
+              'entrevista': 'Puede mostrar una adaptación propia que resolvió una falta de material o '
+                            'un proceso lento, y cómo comprobó que funcionaba.',
+              'fortaleza': 'aporta alternativas viables dentro de las restricciones reales del puesto, '
+                           'no solo ideas nuevas.'},
+     'medio': {'explicacion': 'Evidencia funcional: en las escenas aparecen alternativas útiles, '
+                              'aunque no siempre se comprueban o se ajustan a todas las restricciones '
+                              'de la situación. Ayudan poder proponer por escrito o en un tablero '
+                              'asíncrono, conocer el presupuesto y el margen de prueba antes de '
+                              'generar opciones.',
+               'entrevista': 'Puede explicar una mejora pequeña que propuso y qué restricción tuvo en '
+                             'cuenta (tiempo, coste o seguridad).'},
+     'bajo': {'explicacion': 'Evidencia inicial: en las escenas se observan pocas estrategias todavía '
+                             'para buscar una alternativa cuando la forma habitual no funciona. No '
+                             'describe a la persona: describe estas respuestas. Ayudan ejemplos de '
+                             'adaptaciones ya usadas en el equipo, pruebas pequeñas reversibles y '
+                             'dejar claro qué restricciones son fijas y cuáles se pueden mover.',
+              'entrevista': 'Puede citar una solución conocida que adaptó a una situación distinta.',
+              'porque_afecta': 'cuando falta material o la rutina falla, sin alternativa viable la '
+                               'tarea se detiene; con ejemplos del equipo y pruebas reversibles, hay '
+                               'una vía segura para probar.',
+              'acciones': ['Recoger ejemplos de adaptaciones ya usadas en el equipo como repertorio '
+                           'inicial.',
+                           'Proponer pruebas pequeñas y reversibles, con una medida sencilla de si '
+                           'funcionan.',
+                           'Confirmar antes de proponer: presupuesto, plazo y qué restricciones son '
+                           'fijas.']}},
+    "influencia social": {'que_mide': 'Presentar una propuesta comprensible, tener en cuenta la necesidad u objeción de la '
+                 'otra persona y acordar un siguiente paso, en persona, por escrito o con una prueba '
+                 'pequeña.',
+     'alto': {'explicacion': 'Evidencia sólida: en las escenas se observan estrategias claras para '
+                             'proponer y acordar: responder a la objeción con datos, ofrecer una '
+                             'prueba limitada, explicar un cambio por escrito con ejemplo y pedir '
+                             'ayuda con tiempo, plazo y salida. Esas estrategias funcionan también sin '
+                             'hablar en público.',
+              'entrevista': 'Puede describir una propuesta que sacó adelante respondiendo a una '
+                            'objeción con datos o con una prueba pequeña.',
+              'fortaleza': 'aporta propuestas que se pueden acordar: objeción recogida, datos y '
+                           'siguiente paso concreto.'},
+     'medio': {'explicacion': 'Evidencia funcional: en las escenas aparecen propuestas comprensibles, '
+                              'aunque no siempre se recoge la objeción de la otra persona o se cierra '
+                              'un siguiente paso concreto. Ayudan canales escritos, pruebas pequeñas '
+                              'con criterio de revisión y acordar de antemano cómo se resuelven los '
+                              'desacuerdos de reparto.',
+               'entrevista': 'Puede explicar cómo presenta un cambio por escrito para que llegue '
+                             'también a otros turnos.'},
+     'bajo': {'explicacion': 'Evidencia inicial: en las escenas se observan pocas estrategias todavía '
+                             'para presentar una propuesta y acordar un siguiente paso. No describe a '
+                             'la persona: describe estas respuestas. Ayudan guiones breves para '
+                             'peticiones frecuentes, poder proponer por escrito y una persona de '
+                             'referencia cuando un desacuerdo no se cierra entre las partes.',
+              'entrevista': 'Puede mostrar un guion breve que usa para pedir ayuda o proponer un '
+                            'cambio.',
+              'porque_afecta': 'sin siguiente paso acordado, una buena propuesta puede quedarse sin '
+                               'aplicar; con prueba limitada y criterio de revisión, el acuerdo es '
+                               'comprobable.',
+              'acciones': ['Preparar guiones breves para peticiones frecuentes: tiempo, plazo y salida '
+                           'si no se puede.',
+                           'Responder a la objeción principal con un dato y una prueba limitada en el '
+                           'tiempo.',
+                           'Cerrar cada propuesta con un siguiente paso, una persona responsable y una '
+                           'fecha de revisión.']}},
+    "curiosidad y aprendizaje": {'que_mide': 'Identificar algo que no se sabe, buscar información o practicar de forma accesible y '
+                 'aplicar o registrar lo aprendido.',
+     'alto': {'explicacion': 'Evidencia sólida: en las escenas se observan estrategias claras de '
+                             'aprendizaje en el puesto: elegir formación según la tarea real, '
+                             'practicar en un entorno seguro anotando dudas, preguntar por el canal '
+                             'que funciona y probar mejoras en pequeño registrando el resultado.',
+              'entrevista': 'Puede citar algo que aprendió hace poco para su trabajo y cómo lo '
+                            'practicó antes de aplicarlo.',
+              'fortaleza': 'aporta aprendizaje aplicado al puesto: práctica segura, dudas concretas y '
+                           'registro de lo aprendido.'},
+     'medio': {'explicacion': 'Evidencia funcional: en las escenas aparecen estrategias de aprendizaje '
+                              'útiles, aunque a veces falta la práctica segura o registrar lo '
+                              'aprendido para aplicarlo después. Ayudan manuales en texto, vídeos '
+                              'subtitulados, pedidos o casos de prueba y tiempo protegido para '
+                              'formarse dentro del horario.',
+               'entrevista': 'Puede explicar cómo aprende una herramienta nueva: fuente, práctica y a '
+                             'quién pregunta las dudas.'},
+     'bajo': {'explicacion': 'Evidencia inicial: en las escenas se observan pocas estrategias todavía '
+                             'para buscar información o practicar algo nuevo en el puesto. No describe '
+                             'a la persona: describe estas respuestas. Ayudan una ruta de aprendizaje '
+                             'escrita paso a paso, práctica sin riesgo antes de la tarea real y poder '
+                             'preguntar dudas concretas por correo o chat.',
+              'entrevista': 'Puede mostrar la ruta de aprendizaje que sigue cuando empieza una '
+                            'herramienta nueva.',
+              'porque_afecta': 'aprender directamente sobre la tarea real puede convertir los primeros '
+                               'errores en errores de cliente; con práctica segura y dudas anotadas, '
+                               'el aprendizaje no pone en riesgo la entrega.',
+              'acciones': ['Acordar una ruta escrita para herramientas nuevas: manual, práctica de '
+                           'prueba, dudas, tarea real.',
+                           'Anotar las dudas concretas durante la práctica y preguntarlas juntas por '
+                           'el canal acordado.',
+                           'Elegir formación según la tarea real y el tiempo disponible, revisando el '
+                           'programa antes de apuntarse.']}},
     "resiliencia y flexibilidad": {
         "que_mide": "Recuperar una vía de trabajo viable tras un cambio, un error o más carga: pedir la información que falta, ordenar, avisar y renegociar prioridades.",
         "alto": {
@@ -405,28 +465,41 @@ COMPETENCY_CONTENT: Dict[str, Dict[str, Any]] = {
             ],
         },
     },
-    "autoconciencia": {
-        "que_mide": "Reconocimiento objetivo de las propias emociones, fortalezas, limitaciones y su impacto real en el desempeño.",
-        "alto": {
-            "explicacion": "Reconoce con precisión sus propias fortalezas y limitaciones, y ajusta sus objetivos profesionales a la realidad del mercado con criterio propio. Esto reduce el riesgo de frustración por expectativas desalineadas y facilita el feedback.",
-            "entrevista": "Puede mostrar autoconocimiento citando una limitación propia que ha identificado y qué está haciendo al respecto.",
-            "fortaleza": "reduce el riesgo de frustración por expectativas desalineadas y facilita recibir y aplicar feedback.",
-        },
-        "medio": {
-            "explicacion": "Cierto grado de autoevaluación, aunque puede costarle detectar sesgos propios en situaciones concretas o áreas poco trabajadas. Se beneficia de feedback externo periódico para calibrar mejor sus propias fortalezas y límites.",
-            "entrevista": "Puede explicar una vez en la que un feedback externo le hizo ver algo que no había notado por sí mismo.",
-        },
-        "bajo": {
-            "explicacion": "Presenta dificultad real para reconocer la distancia entre sus objetivos profesionales y su perfil actual, con tendencia a sobreestimar capacidades no consolidadas o a atribuir dificultades a factores externos. Esto genera puntos ciegos que conviene trabajar de forma activa antes de tomar decisiones de carrera importantes.",
-            "entrevista": "Puede demostrar madurez señalando explícitamente, sin necesidad de que se lo pregunten, qué áreas está trabajando a partir de una evaluación como esta.",
-            "porque_afecta": "genera puntos ciegos que pueden llevar a fijar objetivos profesionales poco realistas y a resistir el feedback necesario para corregirlos.",
-            "acciones": [
-                "Pedir feedback específico (no genérico) a 2-3 personas de confianza sobre una fortaleza y una limitación propias concretas.",
-                "Llevar un registro semanal breve de aciertos y errores reales en el trabajo, sin juzgarlos, solo para tener datos objetivos.",
-                "Comparar la autopercepción de este informe con la opinión de alguien cercano y anotar las diferencias más llamativas.",
-            ],
-        },
-    },
+    "autoconciencia": {'que_mide': 'Reconocer el propio estado, capacidad o preferencia y anticipar su efecto en el '
+                 'trabajo: identificar una señal o límite, elegir un ajuste y comunicar lo necesario '
+                 'por un canal viable.',
+     'alto': {'explicacion': 'Evidencia sólida: en las escenas se observan estrategias claras de '
+                             'gestión del propio trabajo: detectar el atasco o la sobrecarga pronto, '
+                             'poner un límite con criterio de cambio, comunicar lo necesario por el '
+                             'canal viable y usar las preferencias que ayudan a concentrarse.',
+              'entrevista': 'Puede describir cómo detecta que se está atascando o sobrecargando y qué '
+                            'ajuste aplica.',
+              'fortaleza': 'aporta gestión fiable de la propia carga: señales tempranas, ajustes y '
+                           'comunicación a tiempo.'},
+     'medio': {'explicacion': 'Evidencia funcional: en las escenas aparecen estrategias útiles para '
+                              'reconocer límites y preferencias, aunque no siempre se ajusta la carga '
+                              'o se comunica a tiempo. Ayudan pausas breves aceptadas avisando por '
+                              'chat, poder responder por escrito y acordar cómo pedir ayuda específica '
+                              'sin interrumpir.',
+               'entrevista': 'Puede explicar qué tareas le ayudan a concentrarse y cómo lo comunica al '
+                             'organizar turnos.'},
+     'bajo': {'explicacion': 'Evidencia inicial: en las escenas se observan pocas estrategias todavía '
+                             'para anticipar el efecto del propio estado o carga en el trabajo. No '
+                             'describe a la persona: describe estas respuestas. Ayudan señales '
+                             'acordadas de sobrecarga, un plan breve «si pasa esto, hago esto otro» y '
+                             'ajustes del entorno (auriculares, sala tranquila, bloques de trabajo) '
+                             'disponibles sin tener que justificarlos cada vez.',
+              'entrevista': 'Puede mostrar un plan breve de ajuste: señal que reconoce y acción que '
+                            'aplica.',
+              'porque_afecta': 'sin ajuste temprano, la sobrecarga se nota cuando la entrega ya está '
+                               'en riesgo; con señales acordadas y pausas avisadas, el trabajo se '
+                               'retoma a tiempo.',
+              'acciones': ['Escribir un plan «si… entonces…»: señal de sobrecarga y acción que reduce '
+                           'la carga o aclara la tarea.',
+                           'Acordar cómo avisar de una pausa breve y la hora de retomada, también por '
+                           'chat.',
+                           'Tener disponibles ajustes del entorno (auriculares, sala tranquila, '
+                           'bloques) sin justificarlos cada vez.']}},
     "empatia": {
         "que_mide": "Comprensión y apoyo a otras personas en el trabajo: preguntar qué necesitan, ofrecer ayuda concreta o espacio, y reparar un problema sin culpar.",
         "alto": {
@@ -449,50 +522,75 @@ COMPETENCY_CONTENT: Dict[str, Dict[str, Any]] = {
             ],
         },
     },
-    "pensamiento critico": {
-        "que_mide": "Capacidad para evaluar la validez de argumentos, identificar sesgos y verificar hechos antes de actuar.",
-        "alto": {
-            "explicacion": "Cuestiona con solidez las suposiciones y verifica la consistencia de la información antes de actuar, aportando objetividad real en la evaluación de propuestas o recomendaciones. Es un activo directo para tareas de control de calidad o auditoría.",
-            "entrevista": "Puede describir una situación en la que detectó una inconsistencia o un error que otros habían pasado por alto.",
-            "fortaleza": "aporta objetividad y rigor allí donde otros perfiles aceptarían la información sin cuestionarla.",
-        },
-        "medio": {
-            "explicacion": "Mantiene un grado de escepticismo saludable ante la información recibida, aunque en escenarios ambiguos puede necesitar pautas explícitas para emitir un juicio firme. Favorece el control de calidad en tareas ya estructuradas.",
-            "entrevista": "Puede explicar un caso en el que verificó una información antes de darla por buena.",
-        },
-        "bajo": {
-            "explicacion": "Tiende a aceptar información o instrucciones sin cuestionarlas lo suficiente, lo que puede traducirse en errores que se arrastran por falta de verificación previa. Desarrollar el hábito de contrastar antes de actuar reduciría este riesgo de forma directa.",
-            "entrevista": "Puede mostrar que está incorporando el hábito de verificar antes de actuar, con un ejemplo concreto reciente.",
-            "porque_afecta": "puede traducirse en errores que se arrastran por falta de verificación previa de datos o instrucciones.",
-            "acciones": [
-                "Antes de dar por buena una información importante, buscar una segunda fuente o confirmación explícita.",
-                "Practicar el hábito de preguntarse '¿qué evidencia respalda esto?' ante cualquier afirmación relevante en el trabajo.",
-                "Revisar con una checklist propia los puntos críticos de cualquier tarea antes de darla por terminada.",
-            ],
-        },
-    },
-    "liderazgo": {
-        "que_mide": "Capacidad para guiar, organizar y motivar a otras personas o iniciativas hacia la consecución de un objetivo común.",
-        "alto": {
-            "explicacion": "Coordina con solvencia personas y tareas hacia un objetivo común, combinando organización con capacidad real para motivar al equipo. Es un perfil con potencial claro para roles de coordinación o gestión de equipos pequeños.",
-            "entrevista": "Puede describir una situación en la que coordinó a otras personas para lograr un objetivo concreto.",
-            "fortaleza": "muestra potencial real para asumir responsabilidad sobre equipos o proyectos, más allá de la ejecución individual.",
-        },
-        "medio": {
-            "explicacion": "Competencia funcional para coordinar tareas y auto-gestionarse en proyectos de tamaño reducido, con un enfoque más facilitador que estratégico. Prefiere asegurar que el proceso funcione antes que asumir un liderazgo de alta visibilidad.",
-            "entrevista": "Puede describir cómo organizó una tarea o evento pequeño asegurando que todo el mundo tuviera claro su papel.",
-        },
-        "bajo": {
-            "explicacion": "Prefiere un rol de ejecución antes que de coordinación, y puede sentirse incómodo/a asumiendo responsabilidad sobre el trabajo de otras personas. Esto no es un problema para la mayoría de puestos operativos, pero conviene tenerlo en cuenta si el objetivo profesional incluye gestionar equipos.",
-            "entrevista": "Puede ser honesto/a sobre esta preferencia y enfocar la conversación en su fortaleza real como perfil ejecutor y fiable.",
-            "porque_afecta": "puede limitar el acceso a roles que exigen coordinar o responsabilizarse del trabajo de otras personas, si ese es el objetivo profesional.",
-            "acciones": [
-                "Ofrecerse voluntario/a para coordinar una tarea pequeña y de bajo riesgo dentro del equipo actual, aunque sea informal.",
-                "Observar a un responsable o coordinador admirado y anotar 2-3 comportamientos concretos que se podrían imitar.",
-                "Leer o ver contenido breve (no un curso completo) sobre liderazgo situacional para tener un marco conceptual básico.",
-            ],
-        },
-    },
+    "pensamiento critico": {'que_mide': 'Evaluar una afirmación o decisión según la calidad de la evidencia, los criterios '
+                 'relevantes y el coste de equivocarse, decidiendo en proporción a la incertidumbre.',
+     'alto': {'explicacion': 'Evidencia sólida: en las escenas se observan estrategias claras de '
+                             'evaluación de evidencia: comparar fuentes y método, pedir los datos '
+                             'originales, probar una afirmación en pequeño y no actuar sobre un rumor '
+                             'sin aviso oficial. El esfuerzo de comprobación se ajusta al coste de '
+                             'equivocarse.',
+              'entrevista': 'Puede describir una afirmación que comprobó antes de actuar y qué fuente '
+                            'usó.',
+              'fortaleza': 'aporta comprobación proporcional al riesgo: fuente, método y coste de '
+                           'equivocarse.'},
+     'medio': {'explicacion': 'Evidencia funcional: en las escenas aparecen comprobaciones útiles, '
+                              'aunque a veces se decide con un solo criterio o sin contrastar la '
+                              'fuente. Ayudan criterios de decisión escritos (precio, plazo, calidad), '
+                              'acceso a los datos originales y tiempo para una prueba pequeña antes de '
+                              'cambios grandes.',
+               'entrevista': 'Puede explicar cómo compara dos proveedores o dos informes antes de '
+                             'recomendar uno.'},
+     'bajo': {'explicacion': 'Evidencia inicial: en las escenas se observan pocas estrategias todavía '
+                             'para distinguir hechos, interpretaciones y predicciones antes de actuar. '
+                             'No describe a la persona: describe estas respuestas. Ayudan una lista '
+                             'breve de comprobación (fuente, fecha, dato que falta), ejemplos de '
+                             'afirmaciones sin apoyo y acordar qué decisiones exigen segunda fuente.',
+              'entrevista': 'Puede mostrar la lista de comprobación que usa antes de dar por buena una '
+                            'información.',
+              'porque_afecta': 'actuar sobre una afirmación sin apoyo puede arrastrar el error a '
+                               'clientes o compras; con fuente y dato que falta explícitos, la '
+                               'decisión es revisable.',
+              'acciones': ['Usar una lista breve antes de actuar: fuente, fecha, método y dato que '
+                           'falta.',
+                           'Acordar qué decisiones exigen segunda fuente y cuáles se pueden probar en '
+                           'pequeño.',
+                           'No difundir ni aplicar cambios sin aviso oficial; preguntar cuándo se '
+                           'publicarán.']}},
+    "liderazgo": {'que_mide': 'Coordinar un grupo pequeño hacia un objetivo compartido claro y viable: definir el '
+                 'resultado, repartir responsabilidades, hacer seguimiento y abordar bloqueos o '
+                 'conflictos.',
+     'alto': {'explicacion': 'Evidencia sólida: en las escenas se observan estrategias claras de '
+                             'coordinación: convertir una preocupación en datos de viabilidad, '
+                             'repartir por experiencia confirmando la entrega, poner reglas escritas '
+                             'ante un conflicto y decidir con criterio comunicado cuando el plazo '
+                             'aprieta.',
+              'entrevista': 'Puede describir una coordinación real: objetivo, reparto, seguimiento y '
+                            'cómo resolvió un bloqueo.',
+              'fortaleza': 'aporta coordinación visible: objetivo, responsabilidades, seguimiento y '
+                           'bloqueos tratados.'},
+     'medio': {'explicacion': 'Evidencia funcional: en las escenas aparecen estrategias de '
+                              'coordinación útiles, aunque no siempre se define el resultado, se hace '
+                              'seguimiento o se cierran los bloqueos. Ayudan objetivos y repartos por '
+                              'escrito, una revisión intermedia acordada y un canal visible para '
+                              'avisar de bloqueos.',
+               'entrevista': 'Puede explicar cómo reparte tareas en un equipo pequeño y cómo comprueba '
+                             'el avance.'},
+     'bajo': {'explicacion': 'Evidencia inicial: en las escenas se observan pocas estrategias todavía '
+                             'para coordinar un grupo pequeño hacia un objetivo. No describe a la '
+                             'persona: describe estas respuestas. Ayudan una plantilla de coordinación '
+                             '(objetivo, reparto, revisión, bloqueos), grupos pequeños al empezar y '
+                             'respaldo de la persona responsable en las decisiones con plazo corto.',
+              'entrevista': 'Puede mostrar la plantilla que usaría para coordinar una tarea con dos o '
+                            'tres personas.',
+              'porque_afecta': 'sin reparto ni seguimiento visibles, un bloqueo se descubre al llegar '
+                               'el plazo; con revisión intermedia y canal de bloqueos, se corrige a '
+                               'tiempo.',
+              'acciones': ['Usar una plantilla de coordinación: objetivo, reparto por experiencia, '
+                           'revisión intermedia y bloqueos.',
+                           'Publicar reglas escritas para turnos o tareas disputadas, revisables con '
+                           'datos.',
+                           'Decidir con criterio comunicado cuando el plazo no permite consenso '
+                           'total.']}},
 }
 
 # Categoría de cada competencia (mismo agrupamiento que usan los
@@ -520,10 +618,12 @@ CATEGORY_ORDER = [
 ]
 
 
-# Resiliencia y Empatía se presentan solo con banda de evidencia
+# Las 10 competencias se presentan solo con banda de evidencia
 # (sólida 8-10, funcional 5-7, inicial 0-4 sobre 5 escenas de 0-2),
-# nunca con un número sobre 100 en el informe.
-EVIDENCE_KEYS = {"resiliencia y flexibilidad", "empatia"}
+# nunca con un número sobre 100 en el informe. No hay índice global
+# que promedie competencias distintas: el resumen del conjunto
+# cuenta bandas. La compatibilidad ATS del CV también va en banda.
+EVIDENCE_KEYS = set(COMPETENCY_CONTENT.keys())
 EVIDENCE_BAND = {"alto": "Evidencia sólida", "medio": "Evidencia funcional", "bajo": "Evidencia inicial"}
 
 
@@ -532,31 +632,20 @@ def _is_evidence(nombre: str) -> bool:
 
 
 def _tier_key(score: int, key: str = "") -> str:
-    if key in EVIDENCE_KEYS:
-        if score >= 80:
-            return "alto"
-        if score >= 50:
-            return "medio"
-        return "bajo"
-    if score >= 70:
+    # Banda de evidencia (score interno = evidencia 0-10 x 10):
+    # sólida 8-10, funcional 5-7, inicial 0-4. Igual para las 10.
+    if score >= 80:
         return "alto"
-    if score >= 40:
+    if score >= 50:
         return "medio"
     return "bajo"
 
 
-_TIER_DISPLAY = {"alto": "Alto", "medio": "Medio", "bajo": "Bajo"}
-
-
 def _puntuacion_global_tier(score: int) -> str:
-    """Clasificación ÚNICA de `puntuacion_global` (70/45), reutilizada en TODO
-    punto del informe que describe el nivel de empleabilidad global o decide
-    "Junior" vs "Mid-level" para un rol recomendado. Antes existían cuatro
-    umbrales distintos (70, 60, 70/45, 75/55) repartidos entre el mensaje
-    final, la interpretación global y los roles recomendados: la misma
-    puntuación podía leerse como "sólido" en una frase y "medio, con
-    recorrido de mejora" en otra, o como "Junior" en el rol principal y
-    "Mid-level" en el rol de pivote, dentro del mismo informe."""
+    """Clasificación interna de `puntuacion_global` (70/45). Ya NO se
+    muestra ningún índice global en el informe (no se promedian
+    competencias distintas); este umbral solo decide "Junior" vs
+    "Mid-level" en los roles recomendados, de forma consistente."""
     if score >= 70:
         return "alto"
     if score >= 45:
@@ -786,15 +875,15 @@ def _generic_competency_content(nombre: str, tier: str) -> Dict[str, Any]:
     minijuego nuevo que aún no se ha documentado aquí)."""
     low = nombre.lower()
     base = {
-        "alto": f"Obtiene un resultado destacado en {low}, un indicador fiable de que esta competencia está consolidada y puede aportar valor real en el puesto de trabajo.",
-        "medio": f"Obtiene un resultado funcional en {low}: suficiente para el desempeño habitual, con margen de consolidación si el puesto la exige de forma intensiva.",
-        "bajo": f"Obtiene un resultado bajo en {low}, lo que indica una oportunidad de mejora concreta a trabajar de forma activa antes de que se convierta en un obstáculo real.",
+        "alto": f"Evidencia sólida: en las escenas se observan estrategias claras en {low}. Ayuda mantener en el puesto los canales y apoyos que las hacen posibles.",
+        "medio": f"Evidencia funcional: en las escenas aparecen estrategias útiles en {low}, aunque no en todas las situaciones. Ayudan instrucciones por escrito y ejemplos completados.",
+        "bajo": f"Evidencia inicial: en las escenas se observan pocas estrategias todavía en {low}. No describe a la persona: describe estas respuestas. Ayudan ejemplos resueltos y una persona de referencia.",
     }[tier]
     return {
         "explicacion": base,
         "entrevista": f"Puede preparar un ejemplo concreto de su experiencia que ilustre cómo aplica {low} en la práctica.",
-        "fortaleza": f"es un punto fuerte real que conviene mencionar activamente en procesos de selección.",
-        "porque_afecta": f"puede limitar el desempeño en tareas donde {low} se pone a prueba de forma frecuente.",
+        "fortaleza": "aporta estrategias observables en las escenas que conviene citar con un ejemplo real en procesos de selección.",
+        "porque_afecta": f"sin apoyos, las tareas donde {low} se pone a prueba pueden quedar sin una vía clara; con ejemplos y canal de consulta, se sostienen mejor.",
         "acciones": [
             f"Buscar un curso corto o recurso gratuito centrado específicamente en {low}.",
             "Practicar la competencia en situaciones reales o simuladas al menos una vez por semana.",
@@ -841,7 +930,7 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
         # producir un nivel "Bajo" acompañado de un texto que describe un
         # comportamiento "adecuado"/medio. Bug real reportado por un usuario.
         tier = _tier_key(score, key)
-        nivel = EVIDENCE_BAND[tier] if key in EVIDENCE_KEYS else _TIER_DISPLAY[tier]
+        nivel = EVIDENCE_BAND[tier]
         content = COMPETENCY_CONTENT.get(key)
         tier_content = (content or {}).get(tier) or _generic_competency_content(nombre, tier)
         que_mide = (content or {}).get("que_mide") or f"Capacidad evaluada mediante escenarios simulados dentro de EvalúaTE relacionados con {nombre.lower()}."
@@ -915,20 +1004,17 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
             fortalezas_principales.append({
                 "nombre": c["nombre"].upper(),
                 "explicacion_practica": (
-                    "Aunque ninguna competencia evaluada alcanza todavía un nivel claramente alto, el resultado "
-                    f"comparativamente más sólido del perfil es {c['nombre'].lower()}"
-                    + ("" if _is_evidence(c["nombre"]) else f" ({c['puntuacion']}/100)") + ". "
-                    "Conviene seguir reforzándolo mientras se trabajan el resto de competencias."
+                    "Aunque ninguna competencia alcanza todavía evidencia sólida, la evidencia "
+                    f"comparativamente más clara del perfil está en {c['nombre'].lower()}. "
+                    "Conviene seguir reforzándola mientras se trabajan el resto de competencias."
                 ),
             })
         else:
             fortalezas_principales.append({
-                "nombre": f"{c['nombre'].upper()} SOBRESALIENTE" if c["puntuacion"] >= 85 else c["nombre"].upper(),
+                "nombre": c["nombre"].upper(),
                 "explicacion_practica": (
-                    (f"La evaluación muestra evidencia sólida en {c['nombre'].lower()}, "
-                     if _is_evidence(c['nombre']) else
-                     f"La evaluación revela un resultado destacado ({c['puntuacion']}/100) en {c['nombre'].lower()}, ")
-                    + f"lo cual valida que {c['_fortaleza'] or 'es un punto fuerte real del perfil'}"
+                    f"La evaluación muestra evidencia sólida en {c['nombre'].lower()}: "
+                    f"{c['_fortaleza'] or 'estrategias observables en las escenas que conviene citar con un ejemplo real.'}"
                 ),
             })
 
@@ -938,11 +1024,9 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
             areas_mejora.append({
                 "nombre": c["nombre"].upper(),
                 "porque_afecta": (
-                    (f"La evidencia en {c['nombre'].lower()} es, dentro de un perfil por lo "
-                     if _is_evidence(c['nombre']) else
-                     f"La puntuación de {c['puntuacion']}/100 en {c['nombre'].lower()} es, dentro de un perfil por lo ")
-                    + "demás equilibrado, el resultado comparativamente más bajo. No es un motivo de alarma, pero "
-                    "reforzarlo puede terminar de redondear el perfil."
+                    f"La evidencia en {c['nombre'].lower()} es, dentro de un perfil por lo "
+                    "demás equilibrado, la comparativamente menos clara. No es un motivo de alarma, pero "
+                    "reforzarla puede terminar de redondear el perfil."
                 ),
                 "como_mejorar": "SUGERENCIA DE REFUERZO CONTINUO:",
                 "acciones_concretas": c["_acciones"] or [
@@ -955,12 +1039,10 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
             areas_mejora.append({
                 "nombre": c["nombre"].upper(),
                 "porque_afecta": (
-                    (f"La evidencia inicial en {c['nombre'].lower()} "
-                     if _is_evidence(c['nombre']) else
-                     f"La puntuación de {c['puntuacion']}/100 en {c['nombre'].lower()} ")
-                    + f"{(c['_porque_afecta'] or 'indica un margen de mejora real que conviene trabajar de forma activa').rstrip('.')}."
+                    f"La evidencia inicial en {c['nombre'].lower()}: "
+                    f"{(c['_porque_afecta'] or 'sin apoyos, estas situaciones pueden quedar sin una vía clara; con ajustes concretos se sostienen mejor').rstrip('.')}."
                 ),
-                "como_mejorar": "PLAN DE CAPACITACIÓN INMEDIATA:",
+                "como_mejorar": "APOYOS Y PRÓXIMOS PASOS:",
                 "acciones_concretas": c["_acciones"] or [
                     f"Buscar un curso corto o recurso gratuito centrado específicamente en {c['nombre'].lower()}.",
                     "Practicar la competencia en situaciones reales o simuladas al menos una vez por semana.",
@@ -972,17 +1054,14 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
         {
             "juego": c["nombre"],
             "que_mide": f"DIMENSIÓN: {c['_que_mide']}",
-            "resultado": c['nivel'] if _is_evidence(c['nombre']) else f"{c['puntuacion']}/100 ({c['nivel']})",
+            "resultado": c['nivel'],
             # No repite el párrafo de "Perfil de Competencias" (bug real
             # reportado: el mismo texto aparecía dos veces en el informe) --
             # aquí se confirma el patrón de comportamiento durante la
             # dinámica y se remite al detalle ya explicado más arriba.
             "interpretacion": (
-                (f"Qué significa: {c['nivel'].lower()} en las escenas de esta competencia, coherente con el "
-                 if _is_evidence(c['nombre']) else
-                 f"Qué significa: un resultado de {c['puntuacion']}/100 confirma un patrón de comportamiento "
-                 f"de nivel {c['nivel'].lower()} en esta dimensión durante la dinámica evaluada, coherente con el ")
-                + "detalle y las implicaciones prácticas descritas en el apartado 'Perfil de Competencias'."
+                f"Qué significa: {c['nivel'].lower()} en las escenas de esta competencia, coherente con el "
+                "detalle y los ajustes descritos en el apartado 'Perfil de Competencias'."
             ),
             "aplicacion_entrevista": (
                 f"Transferencia a Entrevista: {c['_entrevista'] or 'puede argumentar este resultado citando ejemplos concretos de su experiencia.'} "
@@ -1059,8 +1138,8 @@ def _build_accion(job_prefs: Dict[str, Any], puntuacion_global: int, top_fortale
             "un perfil ya consolidado para posiciones con cierta autonomía en este ámbito, no solo de entrada"
         )
         por_que_encaja = (
-            f"Justificación de encaje temporal: la persona candidata ha mostrado interés explícito en {area} y una "
-            f"puntuación global de empleabilidad de {puntuacion_global}/100 en la evaluación de EvalúaTE, "
+            f"Justificación de encaje temporal: la persona candidata ha mostrado interés explícito en {area} y "
+            f"las bandas de evidencia de sus actividades se detallan competencia a competencia en este informe, "
             f"{encaje_nivel}."
         )
         if on_site_only:
@@ -1118,7 +1197,7 @@ def _build_accion(job_prefs: Dict[str, Any], puntuacion_global: int, top_fortale
         f"Priorizar portales y empresas especializadas en {areas[0]} y en empleo inclusivo/con apoyo.",
         "Activar la red de contactos personal y profesional explicando de forma clara el objetivo laboral.",
         "Hacer seguimiento de cada candidatura enviada (fecha, empresa, estado) para no perder oportunidades.",
-        "Adaptar el CV y la carta de presentación a cada oferta relevante, destacando las competencias mejor puntuadas.",
+        "Adaptar el CV y la carta de presentación a cada oferta relevante, destacando las competencias con evidencia más sólida.",
         "Participar en ferias de empleo, jornadas de intermediación laboral o eventos del sector de interés.",
     ]
 
@@ -1195,15 +1274,15 @@ def _build_accion(job_prefs: Dict[str, Any], puntuacion_global: int, top_fortale
 
     _pg_tier = _puntuacion_global_tier(puntuacion_global)
     if _pg_tier == "alto":
-        nivel_txt = "un nivel de empleabilidad sólido"
+        nivel_txt = "evidencia sólida en buena parte de las competencias"
     elif _pg_tier == "medio":
-        nivel_txt = "un nivel de empleabilidad en desarrollo"
+        nivel_txt = "evidencia funcional en buena parte de las competencias, con recorrido de mejora"
     else:
-        nivel_txt = "un punto de partida que requiere trabajo constante"
+        nivel_txt = "evidencia inicial en buena parte de las competencias, un punto de partida para trabajar con apoyos"
 
     if top_fortalezas:
         top = top_fortalezas[0]
-        apalancando_txt = f"apalancando tu resultado en {top['nombre'].lower()} ({top['puntuacion']}/100)"
+        apalancando_txt = f"apoyándote en la evidencia sólida en {top['nombre'].lower()}"
     else:
         apalancando_txt = "apoyándote en las fortalezas detectadas en la evaluación"
 
@@ -1213,18 +1292,18 @@ def _build_accion(job_prefs: Dict[str, Any], puntuacion_global: int, top_fortale
             "incompatibilidad real con la forma en que se ejerce ese oficio hoy. Sin embargo, tu perfil tiene una "
             f"vía de pivote concreta: {apalancando_txt}, puedes posicionarte en roles de asesoramiento, atención al "
             f"cliente o gestión online dentro del mismo sector, en vez de en la ejecución física del oficio. "
-            f"Con una puntuación global de {puntuacion_global}/100, el perfil evaluado muestra {nivel_txt}. "
-            "Este informe se ha generado de forma 100% automática, sin intervención de un modelo de IA generativa, "
-            "a partir de tus respuestas, tus resultados en los minijuegos y un análisis heurístico de tu CV."
+            f"En conjunto, el perfil evaluado muestra {nivel_txt}, leído competencia a competencia sin promediarlas. "
+            "Este informe se ha generado de forma automática, sin intervención de un modelo de IA generativa, "
+            "a partir de tus respuestas, tus respuestas en las actividades y un análisis heurístico de tu CV."
         )
     else:
         mensaje_final = (
-            f"Con una puntuación global de {puntuacion_global}/100, el perfil evaluado muestra {nivel_txt}. "
+            f"En conjunto, el perfil evaluado muestra {nivel_txt}, leído competencia a competencia sin promediarlas. "
             f"Úsalo como punto de partida: {apalancando_txt}, tienes un argumento sólido que llevar a tus "
-            "candidaturas, y trabajando las áreas de mejora señaladas de forma constante puedes seguir subiendo esa "
-            "puntuación con el tiempo. La empleabilidad es un proceso, no un veredicto único. Este informe se ha "
-            "generado de forma 100% automática, sin intervención de un modelo de IA generativa, a partir de tus "
-            "respuestas, tus resultados en los minijuegos y un análisis heurístico de tu CV."
+            "candidaturas, y trabajando los apoyos señalados puedes ampliar la evidencia en el resto de competencias. "
+            "La empleabilidad es un proceso, no un veredicto único. Este informe se ha "
+            "generado de forma automática, sin intervención de un modelo de IA generativa, a partir de tus "
+            "respuestas, tus respuestas en las actividades y un análisis heurístico de tu CV."
         )
 
     return {
@@ -1317,19 +1396,9 @@ def generate_deterministic_report(
     )
     coherencia_notas = accion.pop("coherencia_notas", [])
 
-    # interpretacion_global: una valoración estratégica real (nivel + por qué
-    # + apoyo/riesgo principal), no una nota metodológica de "cómo se calculó
-    # el número" -- es lo primero que se lee del informe y debe leerse como
-    # el veredicto de un/a consultor/a, no como un pie de página técnico.
-    _pg_tier_global = _puntuacion_global_tier(puntuacion_global)
-    if _pg_tier_global == "alto":
-        nivel_interpretacion = "un nivel de empleabilidad alto"
-    elif _pg_tier_global == "medio":
-        nivel_interpretacion = "un nivel de empleabilidad medio, con recorrido claro de mejora"
-    else:
-        nivel_interpretacion = "un nivel de empleabilidad inicial que requiere trabajo activo antes de una búsqueda intensiva"
-
-    interpretacion_parts = [f"La puntuación global de {puntuacion_global}/100 sitúa el perfil en {nivel_interpretacion}."]
+    # interpretacion_global: resumen por bandas, sin índice global que
+    # promedie competencias distintas (propuesta aprobada 2026-12-22).
+    interpretacion_parts = [_evidence_summary([c["puntuacion"] for c in ranked_skills])]
     if coherencia_notas:
         interpretacion_parts.append(
             "Ese resultado está condicionado por un desajuste real entre la preferencia de modalidad de trabajo "
@@ -1337,37 +1406,34 @@ def generate_deterministic_report(
         )
     if top_is_strength and weakest_is_concern:
         interpretacion_parts.append(
-            f"Su resultado en {top_skill['nombre'].lower()} ({top_skill['puntuacion']}/100) es el activo más sólido "
-            f"sobre el que construir la búsqueda, mientras que {weakest_skill['nombre'].lower()} "
-            f"({weakest_skill['puntuacion']}/100) es la brecha más urgente a trabajar antes de que se convierta en "
-            "un motivo real de descarte en procesos de selección exigentes."
+            f"La evidencia sólida en {top_skill['nombre'].lower()} es el activo más claro sobre el que construir "
+            f"la búsqueda, mientras que en {weakest_skill['nombre'].lower()} la evidencia es inicial y conviene "
+            "trabajarla con los apoyos señalados en este informe."
         )
     elif top_is_strength:
         interpretacion_parts.append(
-            f"Su resultado en {top_skill['nombre'].lower()} ({top_skill['puntuacion']}/100) es el activo más sólido "
-            "sobre el que construir la búsqueda, con el resto de competencias evaluadas en un nivel razonablemente "
-            "equilibrado."
+            f"La evidencia sólida en {top_skill['nombre'].lower()} es el activo más claro sobre el que construir "
+            "la búsqueda, con el resto de competencias en evidencia funcional o sólida."
         )
     elif weakest_is_concern:
         interpretacion_parts.append(
-            f"{weakest_skill['nombre'].capitalize()} ({weakest_skill['puntuacion']}/100) es la brecha más urgente a "
-            "trabajar antes de que se convierta en un motivo real de descarte en procesos de selección exigentes."
+            f"En {weakest_skill['nombre'].lower()} la evidencia es inicial: es el área donde los apoyos "
+            "señalados en este informe pueden aportar más."
         )
     elif top_skill:
         interpretacion_parts.append(
-            "Ninguna competencia evaluada destaca todavía de forma clara: el resultado comparativamente más alto es "
-            f"{top_skill['nombre'].lower()} ({top_skill['puntuacion']}/100), un punto de partida razonable sobre el "
-            "que seguir construyendo con la práctica."
+            "Ninguna competencia alcanza todavía evidencia sólida: la evidencia comparativamente más clara está en "
+            f"{top_skill['nombre'].lower()}, un punto de partida razonable sobre el que seguir construyendo."
         )
     interpretacion_parts.append(
-        "Es un indicador orientativo basado en reglas objetivas, no un veredicto definitivo y cerrado sobre la "
-        "empleabilidad de la persona."
+        "Es una orientación basada en tus respuestas en las actividades, no un veredicto sobre tu empleabilidad "
+        "ni una medición psicométrica."
     )
-    interpretacion_global = " ".join(interpretacion_parts)
+    interpretacion_global = " ".join(p for p in interpretacion_parts if p)
 
     resumen_ejecutivo = (
         f"Informe generado automáticamente (sin IA generativa) para {datos_personales['Nombre']}. "
-        "Combina el análisis heurístico del CV aportado con los resultados de los minijuegos de EvalúaTE "
+        "Combina el análisis heurístico del CV aportado con tus respuestas en las actividades de EvalúaTE "
         "y las preferencias laborales indicadas, para ofrecer una fotografía objetiva y reproducible del "
         "perfil evaluado, sin depender de servicios externos de inteligencia artificial."
     )
@@ -1378,12 +1444,12 @@ def generate_deterministic_report(
     if top_skill:
         if top_is_strength:
             extra_bits.append(
-                f"en los minijuegos destaca especialmente {top_skill['nombre'].lower()} ({top_skill['puntuacion']}/100)"
+                f"en las actividades se observa evidencia sólida en {top_skill['nombre'].lower()}"
             )
         else:
             extra_bits.append(
-                f"en los minijuegos el resultado más alto es {top_skill['nombre'].lower()} "
-                f"({top_skill['puntuacion']}/100), con margen de mejora en el conjunto de competencias evaluadas"
+                f"en las actividades la evidencia comparativamente más clara está en {top_skill['nombre'].lower()}, "
+                "con margen de mejora en el conjunto de competencias evaluadas"
             )
     if extra_bits:
         joined = " y ".join(extra_bits)
@@ -1405,61 +1471,258 @@ def generate_deterministic_report(
         **accion,
         "generado_sin_ia": True,
     }
-    return report
+    # Mismo acabado que un informe de IA o guardado: solo bandas.
+    return apply_evidence_bands(report)
+
+
+# Frases de los textos antiguos con sesgo (pre-reescritura) que no deben
+# reaparecer en informes ya guardados o redactados por IA.
+_BIASED_PHRASES = [
+    "señales no verbales", "necesidades implícitas", "parálisis por análisis",
+    "resistencia pasiva", "puntos ciegos", "brecha más urgente",
+    "motivo real de descarte", "nivel de empleabilidad alto",
+    "nivel de empleabilidad medio", "puntuación global", "nota global",
+    "índice global", "indice global", "plan de capacitación inmediata", "subiendo esa puntuación",
+]
+
+_GAME_ID_NAMES = {
+    "decision-making": "Toma de decisiones",
+    "analytical-thinking": "Pensamiento analítico",
+    "creativity": "Creatividad",
+    "social-influence": "Influencia social",
+    "curiosity-learning": "Curiosidad y aprendizaje",
+    "resilience-flexibility": "Resiliencia y flexibilidad",
+    "self-awareness": "Autoconciencia",
+    "empathy": "Empatía",
+    "critical-thinking": "Pensamiento crítico",
+    "leadership": "Liderazgo",
+}
+
+
+def _evidence_summary(scores: List[int]) -> str:
+    """Resumen del conjunto contando bandas, sin promediar competencias."""
+    if not scores:
+        return ""
+    counts = {"alto": 0, "medio": 0, "bajo": 0}
+    for score in scores:
+        counts[_tier_key(int(score))] += 1
+    labels = {"alto": "evidencia sólida", "medio": "evidencia funcional", "bajo": "evidencia inicial"}
+    parts = [
+        f"{labels[tier]} en {counts[tier]} {'competencia' if counts[tier] == 1 else 'competencias'}"
+        for tier in ("alto", "medio", "bajo") if counts[tier]
+    ]
+    return (
+        "En el conjunto de actividades se observa " + ", ".join(parts) + ". "
+        "Cada competencia se lee por separado: no se promedian entre sí ni se resumen en una sola nota."
+    )
+
+
+def ats_band(score: Any) -> str:
+    """Compatibilidad ATS del CV en banda, sin porcentaje."""
+    try:
+        value = float(score or 0)
+    except (TypeError, ValueError):
+        value = 0
+    if value >= 75:
+        return "Compatibilidad alta"
+    if value >= 50:
+        return "Compatibilidad funcional"
+    return "Compatibilidad a reforzar"
+
+
+def _strip_scores(text: str) -> str:
+    text = re.sub(r"\s*\(\d+\s*/\s*100\)", "", text)
+    text = re.sub(r"un resultado de \d+\s*/\s*100", "la evidencia observada", text)
+    text = re.sub(r"resultado destacado \(\d+\s*/\s*100\)", "evidencia sólida", text)
+    text = re.sub(r"La puntuación de \d+\s*/\s*100 en", "La evidencia inicial en", text)
+    text = re.sub(r"puntuación global de empleabilidad de \d+\s*/\s*100", "evidencia observada en las actividades", text)
+    text = re.sub(r"puntuación global de \d+\s*/\s*100", "evidencia observada en las actividades", text)
+    text = re.sub(r"\d+\s*/\s*100", "", text)
+    text = re.sub(r"\d+\s+de\s+100\b", "la banda de evidencia", text)
+    text = re.sub(r"de nivel (medio|alto|bajo) en esta dimensión", "en esta dimensión", text)
+    text = re.sub(r"\s{2,}", " ", text)
+    text = re.sub(r"\s+([.,;:])", r"\1", text)
+    return text.strip()
+
+
+def _clean_text(text: Any) -> Any:
+    """Sin «NN/100» y sin frases sesgadas antiguas (se retiran las
+    frases que las contienen; el resto del texto se conserva)."""
+    if not isinstance(text, str):
+        return text
+    cleaned = _strip_scores(text)
+    if not any(phrase in cleaned.lower() for phrase in _BIASED_PHRASES):
+        return cleaned
+    sentences = re.split(r"(?<=[.!?])\s+", cleaned)
+    kept = [sen for sen in sentences
+            if sen.strip() and not any(p in sen.lower() for p in _BIASED_PHRASES)]
+    return " ".join(kept).strip()
+
+
+def _scrub_obj(obj: Any) -> Any:
+    if isinstance(obj, str):
+        return _clean_text(obj)
+    if isinstance(obj, list):
+        return [_scrub_obj(item) for item in obj]
+    if isinstance(obj, dict):
+        return {key: _scrub_obj(value) for key, value in obj.items()}
+    return obj
+
+
+def _skill_key_from_name(nombre: str) -> str:
+    nombre = _GAME_ID_NAMES.get(str(nombre or "").strip(), str(nombre or ""))
+    key = _normalize_key(nombre)
+    return re.sub(r"\s+sobresaliente$", "", key)
 
 
 def apply_evidence_bands(report: Dict[str, Any]) -> Dict[str, Any]:
-    """Resiliencia y Empatía solo con banda de evidencia en el informe.
+    """Las 10 competencias solo con banda de evidencia en el informe.
 
-    Se aplica también a informes redactados por IA: sustituye su
-    explicación por el texto de estrategias/ajustes, pone la banda como
-    nivel y retira cualquier «NN/100» o «nivel medio/alto» que hable de
-    estas dos competencias. El resto no se toca.
+    Se aplica también a informes redactados por IA y a informes ya
+    guardados al renderizarlos/exportarlos: sustituye la explicación
+    de cada competencia por el texto de estrategias/ajustes, pone la
+    banda como nivel, reescribe fortalezas, áreas de mejora e
+    insights sin «NN/100» ni textos sesgados antiguos, retira el
+    índice global de los textos (resumen por conteo de bandas) y deja
+    la compatibilidad ATS en banda. El campo numérico
+    `puntuacion_global` se conserva solo como contrato interno de
+    datos; nunca se muestra.
     """
     if not isinstance(report, dict):
         return report
     scores: Dict[str, int] = {}
+    names: Dict[str, str] = {}
     for grupo in report.get("perfil_competencias") or []:
         for comp in (grupo or {}).get("competencias") or []:
-            nombre = str(comp.get("nombre") or "")
-            if not _is_evidence(nombre):
+            if not isinstance(comp, dict):
                 continue
+            nombre = str(comp.get("nombre") or "")
+            key = _skill_key_from_name(nombre)
             try:
                 score = int(round(float(comp.get("puntuacion") or 0)))
             except (TypeError, ValueError):
                 score = 0
-            scores[_normalize_key(nombre)] = score
-            tier = _tier_key(score, _normalize_key(nombre))
+            scores[key] = score
+            names[key] = nombre
+            tier = _tier_key(score, key)
             comp["nivel"] = EVIDENCE_BAND[tier]
-            content = COMPETENCY_CONTENT.get(_normalize_key(nombre), {})
-            comp["explicacion"] = (content.get(tier) or {}).get("explicacion", comp.get("explicacion", ""))
+            content = COMPETENCY_CONTENT.get(key, {})
+            if content:
+                comp["explicacion"] = content[tier]["explicacion"]
+            else:
+                comp["explicacion"] = _clean_text(comp.get("explicacion", ""))
 
-    def _strip(text: Any) -> Any:
-        if not isinstance(text, str):
-            return text
-        text = re.sub(r"\s*\(\d+\s*/\s*100\)", "", text)
-        text = re.sub(r"un resultado de \d+\s*/\s*100", "la evidencia observada", text)
-        text = re.sub(r"resultado destacado \(\d+\s*/\s*100\)", "evidencia sólida", text)
-        text = re.sub(r"La puntuación de \d+\s*/\s*100 en", "La evidencia inicial en", text)
-        text = re.sub(r"\d+\s*/\s*100", "", text)
-        text = re.sub(r"de nivel (medio|alto|bajo) en esta dimensión", "en esta dimensión", text)
-        return re.sub(r"\s{2,}", " ", text).strip()
+    def _content_for(nombre: str):
+        key = _skill_key_from_name(nombre)
+        return key, COMPETENCY_CONTENT.get(key, {}), scores.get(key)
 
     for f in report.get("fortalezas_principales") or []:
-        if _is_evidence(str(f.get("nombre") or "")):
-            f["explicacion_practica"] = _strip(f.get("explicacion_practica"))
-    for m in report.get("areas_mejora") or []:
-        if _is_evidence(str(m.get("nombre") or "")):
-            m["porque_afecta"] = _strip(m.get("porque_afecta"))
-    for j in report.get("resultados_juegos") or []:
-        nombre = str(j.get("juego") or "")
-        if _is_evidence(nombre):
-            score = scores.get(_normalize_key(nombre), 0)
-            j["resultado"] = EVIDENCE_BAND[_tier_key(score, _normalize_key(nombre))]
-            j["interpretacion"] = _strip(j.get("interpretacion"))
-            if "señales no verbales" in str(j.get("interpretacion") or ""):
-                j["interpretacion"] = (
-                    f"Qué significa: {j['resultado'].lower()} en las escenas de esta competencia, "
-                    "coherente con el detalle del apartado 'Perfil de Competencias'."
+        if not isinstance(f, dict):
+            continue
+        f["nombre"] = re.sub(r"\s+SOBRESALIENTE$", "", str(f.get("nombre") or ""), flags=re.IGNORECASE)
+        key, content, score = _content_for(str(f.get("nombre") or ""))
+        if content and score is not None:
+            tier = _tier_key(score, key)
+            nombre = names.get(key, str(f.get("nombre") or "").title())
+            if tier == "alto":
+                f["explicacion_practica"] = (
+                    f"Evidencia sólida en {nombre.lower()}: "
+                    f"{content[tier].get('fortaleza') or content[tier]['explicacion']}"
                 )
+            else:
+                f["explicacion_practica"] = (
+                    f"La evidencia comparativamente más clara del perfil está en {nombre.lower()}. "
+                    + content[tier]["explicacion"]
+                )
+        else:
+            f["explicacion_practica"] = _clean_text(f.get("explicacion_practica", ""))
+
+    for m in report.get("areas_mejora") or []:
+        if not isinstance(m, dict):
+            continue
+        m["nombre"] = re.sub(r"\s+SOBRESALIENTE$", "", str(m.get("nombre") or ""), flags=re.IGNORECASE)
+        key, content, score = _content_for(str(m.get("nombre") or ""))
+        if content and score is not None:
+            tier = _tier_key(score, key)
+            nombre = names.get(key, str(m.get("nombre") or "").title())
+            if tier == "bajo":
+                porque = content[tier].get("porque_afecta") or content[tier]["explicacion"]
+                m["porque_afecta"] = f"Evidencia inicial en {nombre.lower()}: {porque}"
+                if content[tier].get("acciones"):
+                    m["acciones_concretas"] = list(content[tier]["acciones"])
+            else:
+                m["porque_afecta"] = content[tier]["explicacion"]
+            m["como_mejorar"] = "APOYOS Y PRÓXIMOS PASOS:"
+        else:
+            m["porque_afecta"] = _clean_text(m.get("porque_afecta", ""))
+            m["como_mejorar"] = _clean_text(m.get("como_mejorar", ""))
+
+    for j in report.get("resultados_juegos") or []:
+        if not isinstance(j, dict):
+            continue
+        key, content, score = _content_for(str(j.get("juego") or ""))
+        if content:
+            tier = _tier_key(score or 0, key)
+            j["juego"] = names.get(key, _GAME_ID_NAMES.get(str(j.get("juego") or ""), j.get("juego")))
+            j["que_mide"] = f"DIMENSIÓN: {content['que_mide']}"
+            j["resultado"] = EVIDENCE_BAND[tier]
+            j["interpretacion"] = (
+                f"Qué significa: {EVIDENCE_BAND[tier].lower()} en las escenas de esta competencia, "
+                "coherente con el detalle y los ajustes descritos en el apartado 'Perfil de Competencias'."
+            )
+            entrevista = _clean_text(j.get("aplicacion_entrevista", ""))
+            if not entrevista or any(p in str(j.get("aplicacion_entrevista") or "").lower() for p in _BIASED_PHRASES):
+                entrevista = (
+                    f"Transferencia a Entrevista: {content[tier].get('entrevista', '')} "
+                    "Estructura la respuesta en formato STAR (Situación, Tarea, Acción, Resultado) para que sea clara, "
+                    "concreta y fácil de seguir para quien entrevista."
+                )
+            j["aplicacion_entrevista"] = entrevista
+        else:
+            j["resultado"] = _clean_text(j.get("resultado", ""))
+            j["interpretacion"] = _clean_text(j.get("interpretacion", ""))
+            j["que_mide"] = _clean_text(j.get("que_mide", ""))
+            j["aplicacion_entrevista"] = _clean_text(j.get("aplicacion_entrevista", ""))
+
+    # Sin índice global en los textos: resumen por conteo de bandas.
+    known_scores = [scores[k] for k in scores if k in COMPETENCY_CONTENT]
+    summary = _evidence_summary(known_scores)
+    if summary:
+        report["resumen_evidencia"] = summary
+        interpretacion = _clean_text(report.get("interpretacion_global", ""))
+        if not interpretacion or "nota global" not in interpretacion:
+            # Sustituye cualquier interpretación con índice/nota antigua
+            # o redactada sin bandas por el resumen por bandas.
+            if any(p in str(report.get("interpretacion_global") or "").lower()
+                   for p in ("puntuación global", "nota global", "índice global", "indice global", "/100")) or not interpretacion:
+                report["interpretacion_global"] = (
+                    summary + " Es una orientación basada en tus respuestas en las actividades, "
+                    "no un veredicto sobre tu empleabilidad ni una medición psicométrica."
+                )
+            else:
+                report["interpretacion_global"] = interpretacion
+
+    # ATS en banda (el número queda solo como dato interno).
+    cv = report.get("analisis_cv")
+    if isinstance(cv, dict) and cv.get("ats_compatibilidad") is not None:
+        cv["ats_banda"] = ats_band(cv.get("ats_compatibilidad"))
+        explicacion = _clean_text(cv.get("ats_explicacion", ""))
+        cv["ats_explicacion"] = re.sub(r"\s+(?:del|de un|de)\s+\d+\s*%", "", re.sub(r"\d+\s*%", "", explicacion)).strip() if isinstance(explicacion, str) else explicacion
+
+    # Limpieza final de todo el informe: ninguna sección con «NN/100»
+    # ni frases sesgadas antiguas (resumen, roles, plan, mensaje...).
+    for field in ("resumen_ejecutivo", "mensaje_final", "entornos_ideales",
+                  "roles_recomendados", "plan_accion", "estrategia_busqueda",
+                  "herramientas_recomendadas", "recomendaciones_personalizadas",
+                  "recursos_adicionales", "analisis_cv"):
+        if field in report:
+            report[field] = _scrub_obj(report[field])
+    if isinstance(report.get("mensaje_final"), str) and not report["mensaje_final"]:
+        report["mensaje_final"] = (
+            (summary + " " if summary else "")
+            + "Usa este informe como punto de partida: apóyate en las competencias con evidencia "
+            "más sólida y trabaja los apoyos señalados. La empleabilidad es un proceso, no un veredicto único."
+        )
+    if isinstance(report.get("resumen_ejecutivo"), str) and not report["resumen_ejecutivo"]:
+        report["resumen_ejecutivo"] = summary
     return report

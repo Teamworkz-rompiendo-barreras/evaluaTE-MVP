@@ -396,22 +396,22 @@ def test_demanda_laboral_is_independent_of_candidate_score():
     assert r_bajo["roles_recomendados"][0]["demanda_laboral"] == r_alto["roles_recomendados"][0]["demanda_laboral"]
 
 
-def test_puntuacion_global_nivel_is_consistent_across_report():
-    """El "nivel" (Junior/Mid-level) de CADA rol recomendado -- tanto el
-    principal como los de pivote -- y las frases sobre el nivel de
-    empleabilidad global (interpretacion_global, mensaje_final) deben usar
-    el MISMO umbral sobre puntuacion_global. Antes existian 4 umbrales
-    distintos (70, 60, 70/45, 75/55): una puntuacion de 65 daba "Junior" en
-    el rol principal pero "Mid-level" en el rol de pivote, y "solido" en el
-    mensaje final pero "medio" en la interpretacion global."""
+def test_sin_indice_global_y_nivel_roles_consistente():
+    """Sin índice global visible: el informe resume por bandas y no
+    cita «NN/100» en ningún texto. El nivel Junior/Mid de cada rol
+    sigue siendo consistente entre roles."""
+    import json
+
     prefs = {"areas": ["Peluqueria"], "workMode": "remoto"}
     games = {"softSkills": [{"skill": "Empatía", "score": 65, "level": "Medio"}]}
     report = generate_deterministic_report(b"", games, prefs, 65, "Test")
     niveles = {r["nivel"] for r in report["roles_recomendados"]}
     assert len(niveles) == 1, f"niveles inconsistentes entre roles: {niveles}"
-    assert "medio" in report["interpretacion_global"]
-    assert "sólido" not in report["mensaje_final"]
-    assert "en desarrollo" in report["mensaje_final"]
+    texto = json.dumps(report, ensure_ascii=False)
+    assert "/100" not in texto
+    assert "puntuación global" not in texto.lower()
+    assert "evidencia funcional" in report["interpretacion_global"]
+    assert "no se promedian" in report["interpretacion_global"]
 
 
 def test_plan_accion_has_three_items_per_horizon():
@@ -428,60 +428,86 @@ def test_plan_accion_has_three_items_per_horizon():
     assert len(plan["dias_90"]) == 3
 
 
-def test_resiliencia_empatia_solo_banda_sin_100():
-    """Resiliencia y Empatía: solo banda de evidencia en todo el informe,
-    sin «NN/100» ni textos antiguos con sesgo (señales no verbales)."""
+def test_diez_competencias_solo_banda_sin_100():
+    """Las 10 competencias: solo banda de evidencia en todo el informe,
+    sin «NN/100» en ninguna sección ni textos antiguos con sesgo.
+    También limpia un informe redactado por IA o ya guardado."""
     import json
 
     from backend.deterministic_report import apply_evidence_bands
 
+    nombres = [
+        "Toma de decisiones", "Pensamiento analítico", "Creatividad",
+        "Influencia social", "Curiosidad y aprendizaje",
+        "Resiliencia y flexibilidad", "Autoconciencia", "Empatía",
+        "Pensamiento Crítico", "Liderazgo",
+    ]
+    scores = [90, 60, 30, 80, 50, 40, 100, 70, 20, 85]
     games = {"softSkills": [
-        {"skill": "Resiliencia y flexibilidad", "score": 60, "level": "Medio", "confidence": 0.6},
-        {"skill": "Empatía", "score": 90, "level": "Alto", "confidence": 0.9},
-        {"skill": "Liderazgo", "score": 85, "level": "Alto", "confidence": 0.85},
+        {"skill": n, "score": s} for n, s in zip(nombres, scores)
     ], "completedGames": []}
     report = generate_deterministic_report(
         pdf_bytes=_build_sample_pdf(), games_data=games, prefs_data={},
-        employability_score=70, candidate_name="Prueba",
+        employability_score=64, candidate_name="Prueba",
     )
     texto = json.dumps(report, ensure_ascii=False)
-    assert "señales no verbales" not in texto
-    assert "necesidades implícitas" not in texto
-    for grupo in report["perfil_competencias"]:
-        for comp in grupo["competencias"]:
-            if comp["nombre"] in ("Resiliencia y flexibilidad", "Empatía"):
-                assert comp["nivel"].startswith("Evidencia"), comp
-                assert "/100" not in comp["explicacion"]
+    assert "/100" not in texto
+    for frase in ("señales no verbales", "necesidades implícitas",
+                  "parálisis por análisis", "resistencia pasiva",
+                  "puntos ciegos", "brecha más urgente",
+                  "puntuación global", "PLAN DE CAPACITACIÓN"):
+        assert frase not in texto, frase
+    comps = [c for g in report["perfil_competencias"] for c in g["competencias"]]
+    assert len(comps) == 10
+    for comp in comps:
+        assert comp["nivel"].startswith("Evidencia"), comp
+    bandas = {c["nombre"]: c["nivel"] for c in comps}
+    assert bandas["Toma de decisiones"] == "Evidencia sólida"
+    assert bandas["Pensamiento analítico"] == "Evidencia funcional"
+    assert bandas["Creatividad"] == "Evidencia inicial"
     for juego in report["resultados_juegos"]:
-        if juego["juego"] in ("Resiliencia y flexibilidad", "Empatía"):
-            assert juego["resultado"].startswith("Evidencia"), juego
-            assert "/100" not in juego["interpretacion"]
-            assert "nivel medio" not in juego["interpretacion"]
-            assert "nivel alto" not in juego["interpretacion"]
+        assert juego["resultado"].startswith("Evidencia"), juego
     for f in report["fortalezas_principales"]:
-        if "EMPAT" in f["nombre"] or "RESILIENCIA" in f["nombre"]:
-            assert "/100" not in f["explicacion_practica"]
+        assert "SOBRESALIENTE" not in f["nombre"]
+    assert report["analisis_cv"]["ats_banda"].startswith("Compatibilidad")
+    assert "evidencia sólida en 4 competencias" in report["interpretacion_global"]
 
-    # También limpia un informe redactado por IA con el formato antiguo.
+    # Informe de IA / ya guardado con el formato antiguo: se limpia igual.
     ia = {
+        "puntuacion_global": 70,
+        "interpretacion_global": "La puntuación global de 70/100 sitúa el perfil en un nivel de empleabilidad alto.",
+        "resumen_ejecutivo": "Destaca liderazgo (85/100). Es la brecha más urgente.",
         "perfil_competencias": [{"categoria": "X", "competencias": [
             {"nombre": "Empatía", "puntuacion": 70, "nivel": "Alto",
              "explicacion": "capta señales no verbales"},
             {"nombre": "Liderazgo", "puntuacion": 85, "nivel": "Alto",
-             "explicacion": "lidera (85/100)"},
+             "explicacion": "lidera (85/100) con resistencia pasiva"},
         ]}],
-        "fortalezas_principales": [{"nombre": "EMPATÍA",
-            "explicacion_practica": "resultado destacado (70/100) en empatía"}],
-        "areas_mejora": [],
-        "resultados_juegos": [{"juego": "Empatía", "resultado": "70/100 (Alto)",
-            "interpretacion": "un resultado de 70/100 de nivel alto en esta dimensión"}],
+        "fortalezas_principales": [{"nombre": "LIDERAZGO SOBRESALIENTE",
+            "explicacion_practica": "resultado destacado (85/100) en liderazgo"}],
+        "areas_mejora": [{"nombre": "EMPATÍA",
+            "porque_afecta": "puntos ciegos (70/100)",
+            "como_mejorar": "PLAN DE CAPACITACIÓN INMEDIATA:",
+            "acciones_concretas": ["Practicar señales no verbales"]}],
+        "resultados_juegos": [{"juego": "leadership", "que_mide": "DIMENSIÓN: motivar",
+            "resultado": "85/100 (Alto)",
+            "interpretacion": "un resultado de 85/100 de nivel alto en esta dimensión",
+            "aplicacion_entrevista": "habla de señales no verbales"}],
+        "analisis_cv": {"ats_compatibilidad": 80,
+                        "ats_explicacion": "Compatibilidad del 80% con ATS."},
+        "mensaje_final": "Con una puntuación global de 70/100, sigue subiendo esa puntuación.",
     }
     limpio = apply_evidence_bands(ia)
-    comp = limpio["perfil_competencias"][0]["competencias"][0]
-    assert comp["nivel"] == "Evidencia funcional"
-    assert "señales no verbales" not in comp["explicacion"]
-    assert "/100" not in limpio["fortalezas_principales"][0]["explicacion_practica"]
-    assert limpio["resultados_juegos"][0]["resultado"] == "Evidencia funcional"
-    assert "/100" not in limpio["resultados_juegos"][0]["interpretacion"]
-    # El resto de competencias no se toca.
-    assert limpio["perfil_competencias"][0]["competencias"][1]["explicacion"] == "lidera (85/100)"
+    texto = json.dumps(limpio, ensure_ascii=False)
+    assert "/100" not in texto
+    for frase in ("señales no verbales", "resistencia pasiva", "puntos ciegos",
+                  "brecha más urgente", "puntuación global", "SOBRESALIENTE",
+                  "PLAN DE CAPACITACIÓN", "80%"):
+        assert frase not in texto, frase
+    comps = limpio["perfil_competencias"][0]["competencias"]
+    assert comps[0]["nivel"] == "Evidencia funcional"
+    assert comps[1]["nivel"] == "Evidencia sólida"
+    assert limpio["resultados_juegos"][0]["resultado"] == "Evidencia sólida"
+    assert limpio["resultados_juegos"][0]["juego"] == "Liderazgo"
+    assert limpio["analisis_cv"]["ats_banda"] == "Compatibilidad alta"
+    assert "evidencia" in limpio["interpretacion_global"]

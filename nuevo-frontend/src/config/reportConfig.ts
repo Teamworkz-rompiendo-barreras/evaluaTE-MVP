@@ -1,4 +1,5 @@
 import type { CvAnalysis, CvItem } from '../types/report';
+import { bandForSkill, cleanReportText } from '../utils/evidenceBands';
 export type { CvItem };
 
 export interface PersonalData {
@@ -913,7 +914,8 @@ export function generateNewFormatReport(data: NewReportSchema): string {
   const prettyGames = (data.completed_games || []).map((g) =>
     getPrettyGameName(g)
   );
-  const radarData = data.soft_skills.map(s => ({ softskill: s.skill, score: s.score }));
+  // Solo bandas de evidencia: nunca scores sobre 100 en el informe.
+  const bandasEvidencia = data.soft_skills.map(s => ({ competencia: s.skill, banda: bandForSkill(s.score, s.skill) }));
   const prefs = data.job_preferences || {
     areas: [],
     needs: [],
@@ -959,7 +961,7 @@ export function generateNewFormatReport(data: NewReportSchema): string {
 
   const lines = [
     '```json',
-    JSON.stringify({ radarData }),
+    JSON.stringify({ bandasEvidencia }),
     '```',
     '',
     '## 1. Datos personales básicos',
@@ -981,18 +983,18 @@ export function generateNewFormatReport(data: NewReportSchema): string {
       : []),
     '',
     '## 3. Resumen del perfil',
-    data.profile_summary,
+    cleanReportText(data.profile_summary || ''),
     '',
     '## 4. Resumen del CV',
     data.cv_analysis_summary,
     ...detailSectionLines,
     '## 5. Fortalezas',
-    ...data.strengths.map((s) => `- ${s}`),
+    ...data.strengths.map((s) => `- ${cleanReportText(s)}`).filter((line) => line.length > 2),
     '',
     // Título como H1 para que el split en ResultadosPage lo detecte (# ... Áreas de mejora ...)
     '# 6. Áreas de mejora y consejos',
     ...data.improvement_areas.map(
-      (a) => `- ${a.area} - ${a.reason}${a.suggested_action ? ` (Acción: ${a.suggested_action})` : ''}`
+      (a) => `- ${a.area} - ${cleanReportText(a.reason)}${a.suggested_action ? ` (Acción: ${cleanReportText(a.suggested_action)})` : ''}`
     ),
     '',
     '## 7. Análisis del CV con puntuación 1–5',
@@ -1035,7 +1037,7 @@ export function generateNewFormatReport(data: NewReportSchema): string {
       ['Accesibilidad', data.useful_tools.accessibility],
     ].map(([label, items]) => `${label}: ${(items as string[]).join(', ')}`),
     '',
-    '## 13. Juegos completados',
+    '## 13. Actividades completadas',
     ...prettyGames.map((g) => `- ${g}`),
     '',
     '## 14. Frases listas (para copiar y pegar)',

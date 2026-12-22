@@ -106,8 +106,9 @@ async def run_employability_analysis(
 
         # EV-10: transparencia — el informe declara cómo se generó.
         if isinstance(analysis_result, dict):
-            # Resiliencia y Empatía: solo banda de evidencia, también si
-            # el texto lo redactó la IA.
+            # Las 10 competencias: solo banda de evidencia, sin
+            # «NN/100» en ninguna sección, también si el texto lo
+            # redactó la IA.
             analysis_result = apply_evidence_bands(analysis_result)
             analysis_result["metodo_generacion"] = "ia" if used_ai else "reglas"
 

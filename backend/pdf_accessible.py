@@ -19,11 +19,20 @@ def _e(value: Any) -> str:
 
 
 def _band(score: Any) -> str:
+    """Banda de evidencia (sólida 8-10, funcional 5-7, inicial 0-4)."""
     try:
         s = int(score)
     except (TypeError, ValueError):
-        return "En desarrollo"
-    return "Sólido" if s >= 70 else "Funcional" if s >= 45 else "En desarrollo"
+        return "Evidencia inicial"
+    return "Evidencia sólida" if s >= 80 else "Evidencia funcional" if s >= 50 else "Evidencia inicial"
+
+
+def _ats_band(score: Any) -> str:
+    try:
+        s = float(score or 0)
+    except (TypeError, ValueError):
+        s = 0
+    return "Compatibilidad alta" if s >= 75 else "Compatibilidad funcional" if s >= 50 else "Compatibilidad a reforzar"
 
 
 def _list(items: Any) -> str:
@@ -34,8 +43,13 @@ def _list(items: Any) -> str:
 
 
 def build_report_html(report: dict, candidate_name: str) -> str:
+    # Informes ya guardados o de IA: solo bandas, sin «NN/100».
+    try:
+        from backend.deterministic_report import apply_evidence_bands
+    except ImportError:
+        from deterministic_report import apply_evidence_bands
+    report = apply_evidence_bands(dict(report or {}))
     datos = report.get("datos_personales") or {}
-    global_score = report.get("puntuacion_global") or 0
     metodo = report.get("metodo_generacion")
 
     datos_rows = "".join(
@@ -53,7 +67,7 @@ def build_report_html(report: dict, candidate_name: str) -> str:
                 continue
             score = comp.get("puntuacion") or 0
             competencias_html += (
-                f"<h4>{_e(comp.get('nombre'))}: {_band(score)} ({_e(score)} de 100)</h4>"
+                f"<h4>{_e(comp.get('nombre'))}: {_e(comp.get('nivel') or _band(score))}</h4>"
                 f"<p>{_e(comp.get('explicacion'))}</p>"
             )
 
@@ -71,6 +85,17 @@ def build_report_html(report: dict, candidate_name: str) -> str:
             f"<p>{_e(m.get('porque_afecta'))}</p>"
             f"<p>{_e(m.get('como_mejorar'))}</p>"
             f"{_list(m.get('acciones_concretas'))}"
+        )
+
+    juegos_html = ""
+    for juego in report.get("resultados_juegos") or []:
+        if not isinstance(juego, dict):
+            continue
+        juegos_html += (
+            f"<h3>{_e(juego.get('juego'))}: {_e(juego.get('resultado'))}</h3>"
+            f"<p>{_e(juego.get('que_mide'))}</p>"
+            f"<p>{_e(juego.get('interpretacion'))}</p>"
+            f"<p>{_e(juego.get('aplicacion_entrevista'))}</p>"
         )
 
     cv = report.get("analisis_cv") or {}
@@ -118,10 +143,9 @@ def build_report_html(report: dict, candidate_name: str) -> str:
 </header>
 
 <section>
-  <h2>Índice global orientativo</h2>
-  <p class="global">{_e(global_score)} de 100 — {_band(global_score)}</p>
-  <p>{_e(report.get('interpretacion_global'))}</p>
-  <p>Este índice es la media de tus competencias en las actividades. No es una nota oficial ni una medición clínica.</p>
+  <h2>Resumen de evidencia por competencias</h2>
+  <p>{_e(report.get('interpretacion_global') or report.get('resumen_evidencia'))}</p>
+  <p>Cada competencia se lee por separado con su banda de evidencia (sólida, funcional o inicial), a partir de 5 escenas tras un ejemplo de práctica que no puntúa. No hay una nota global que las promedie. Es orientación para tu búsqueda de empleo, no una medición clínica ni psicométrica.</p>
 </section>
 
 <section>
@@ -136,7 +160,7 @@ def build_report_html(report: dict, candidate_name: str) -> str:
 
 <section>
   <h2>Perfil de competencias</h2>
-  <p>Bandas orientativas según tus respuestas: En desarrollo (menos de 45), Funcional (45–69) y Sólido (70 o más).</p>
+  <p>Bandas de evidencia según tus respuestas en las escenas: evidencia inicial, evidencia funcional y evidencia sólida. Describen la evidencia observada, no a la persona.</p>
   {competencias_html}
 </section>
 
@@ -153,12 +177,17 @@ def build_report_html(report: dict, candidate_name: str) -> str:
 <section>
   <h2>Análisis de tu CV</h2>
   <p>{_e(cv.get('resumen'))}</p>
-  <p>Compatibilidad estimada con sistemas de filtrado (ATS): {_e(cv.get('ats_compatibilidad') or 0)} de 100. {_e(cv.get('ats_explicacion'))}</p>
+  <p>Compatibilidad estimada con sistemas de filtrado (ATS): {_e(cv.get('ats_banda') or _ats_band(cv.get('ats_compatibilidad')))}. {_e(cv.get('ats_explicacion'))}</p>
   <table><caption>Valoración de tu CV por aspecto</caption>{cv_rows}</table>
   <h3>Puntos fuertes</h3>
   {_list(cv.get('puntos_fuertes'))}
   <h3>Aspectos a mejorar</h3>
   {_list(cv.get('aspectos_mejorar'))}
+</section>
+
+<section>
+  <h2>Detalle por actividad</h2>
+  {juegos_html}
 </section>
 
 <section>
@@ -174,7 +203,7 @@ def build_report_html(report: dict, candidate_name: str) -> str:
 <section class="nota">
   <h2>Cómo se ha generado este informe</h2>
   <p>Este informe se ha generado automáticamente a partir de tus respuestas en las actividades y de tu CV, {metodo_txt}.</p>
-  <p>Las puntuaciones comparan tus respuestas con los criterios de cada actividad. Son una orientación para tu búsqueda de empleo: no predicen si conseguirás un trabajo y ninguna empresa decide solo con este informe. Si algo no te representa, puedes pedir revisión humana escribiendo a contacto@teamworkz.co.</p>
+  <p>Las bandas de evidencia resumen tus respuestas en cada actividad (práctica sin puntuar y 5 escenas). Son una orientación para tu búsqueda de empleo: no predicen si conseguirás un trabajo y ninguna empresa decide solo con este informe. Si algo no te representa, puedes pedir revisión humana escribiendo a contacto@teamworkz.co.</p>
 </section>
 </body>
 </html>"""

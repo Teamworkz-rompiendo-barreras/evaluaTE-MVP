@@ -25,9 +25,11 @@ from fastapi.responses import Response
 try:
     from backend.auth import get_current_user
     from backend import accounts as acc
+    from backend.deterministic_report import apply_evidence_bands, ats_band
 except ImportError:  # pragma: no cover
     from auth import get_current_user
     import accounts as acc
+    from deterministic_report import apply_evidence_bands, ats_band
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.pagesizes import A4
@@ -216,7 +218,6 @@ def _demand_badge_text(value: str) -> str:
 
 
 def _cover_band(report: dict, candidate_name: str) -> Table:
-    puntuacion = report.get("puntuacion_global")
     fecha = datetime.now().strftime("%d/%m/%Y")
 
     left_block = [
@@ -228,13 +229,12 @@ def _cover_band(report: dict, candidate_name: str) -> Table:
         _p(f"Generado el {fecha} · Informe automático sin intervención de IA generativa", "CoverMeta"),
     ]
 
-    if puntuacion is not None:
-        right_block = [
-            _p(f"{puntuacion}", "CoverScoreNumber"),
-            _p("PUNTUACIÓN<br/>GLOBAL /100", "CoverScoreLabel"),
-        ]
-    else:
-        right_block = [Spacer(1, 1)]
+    # Sin índice global: la portada no muestra ninguna nota que
+    # promedie competencias distintas.
+    right_block = [
+        _p("<font size=16><b>Bandas de<br/>evidencia</b></font>", "CoverScoreLabel"),
+        _p("POR COMPETENCIA<br/>SIN NOTA GLOBAL", "CoverScoreLabel"),
+    ]
 
     band = Table(
         [[left_block, right_block]],
@@ -341,6 +341,8 @@ def _footer(canvas, doc):
 
 
 def build_report_pdf(report: dict, candidate_name: str = "Candidato") -> bytes:
+    # Informes ya guardados o de IA: solo bandas, sin «NN/100».
+    report = apply_evidence_bands(dict(report or {}))
     buffer = BytesIO()
     doc = SimpleDocTemplate(
         buffer,
@@ -394,7 +396,7 @@ def build_report_pdf(report: dict, candidate_name: str = "Candidato") -> bytes:
                     story.append(bullets)
 
         if analisis_cv.get("ats_compatibilidad") is not None:
-            story.append(_p(f"Compatibilidad ATS: <b>{analisis_cv['ats_compatibilidad']}/100</b>", "SubSection"))
+            story.append(_p(f"Compatibilidad ATS: <b>{analisis_cv.get('ats_banda') or ats_band(analisis_cv.get('ats_compatibilidad'))}</b>", "SubSection"))
             if analisis_cv.get("ats_explicacion"):
                 story.append(_p(analisis_cv["ats_explicacion"]))
 
@@ -404,7 +406,7 @@ def build_report_pdf(report: dict, candidate_name: str = "Candidato") -> bytes:
         for categoria in perfil_competencias:
             story.append(_p(categoria.get("categoria", ""), "SubSection"))
             for comp in categoria.get("competencias", []) or []:
-                linea = f"<b>{comp.get('nombre', '')}</b> — {comp.get('puntuacion', '-')}/100 ({comp.get('nivel', '')})"
+                linea = f"<b>{comp.get('nombre', '')}</b> — {comp.get('nivel', '')}"
                 card_content = [_p(linea, "CardMeta")]
                 if comp.get("explicacion"):
                     card_content.append(_p(comp["explicacion"], "BulletBody"))
