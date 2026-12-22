@@ -51,10 +51,10 @@ const GameDashboardPage: React.FC = () => {
         {/* Header */}
         <div className="text-center mb-8">
           <h1 className="text-4xl font-bold text-gray-800 dark:text-gray-100 mb-4">
-            🎮 EvalúaTE - Minijuegos
+            EvalúaTE · Actividades de competencias
           </h1>
           <p className="text-lg text-gray-600 dark:text-gray-300 mb-6">
-            Evalúa tus 10 habilidades blandas clave a través de minijuegos interactivos
+            10 competencias laborales, una actividad por competencia
           </p>
         </div>
 
@@ -62,7 +62,7 @@ const GameDashboardPage: React.FC = () => {
         <div className="bg-blue-50 dark:bg-blue-900/30 p-4 rounded-lg mb-8 no-max-width">
           <h2 className="font-bold text-xl mb-2 dark:text-gray-100">Te damos la bienvenida a tus actividades</h2>
           <p className="text-gray-700 dark:text-gray-200">
-            Aquí podrás poner a prueba y desarrollar tus habilidades clave para el mundo laboral a través de 10 minijuegos interactivos. Cada día te enfrentarás a una situación diferente, donde no hay respuestas incorrectas: solo formas distintas de afrontar los retos del trabajo. ¡Juega, aprende y descubre tu potencial!
+            Cada actividad presenta situaciones reales de trabajo: primero un ejemplo de práctica que no puntúa y después 5 escenas. No hay temporizadores y puedes pausar y retomar cuando quieras. El informe describe la evidencia observada en cada competencia, con estrategias y ajustes útiles para el puesto.
           </p>
         </div>
 
@@ -92,13 +92,13 @@ const GameDashboardPage: React.FC = () => {
         <div className="mt-8 flex justify-center space-x-4">
           <button
             onClick={() => navigate('/register/contact')}
-            className="px-6 py-3 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition-colors"
+            className="px-6 py-3 min-h-[44px] bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition-colors"
           >
             ← Datos Personales
           </button>
           <button
             onClick={() => allCompleted && navigate('/upload-cv')}
-            className={`px-6 py-3 rounded-lg transition-colors font-semibold ${allCompleted
+            className={`px-6 py-3 min-h-[44px] rounded-lg transition-colors font-semibold ${allCompleted
                 ? 'bg-[#374ba6] text-white shadow-md hover:bg-[#2d3f96] hover:shadow-lg'
                 : 'bg-gray-300 text-gray-600 cursor-not-allowed'
               }`}

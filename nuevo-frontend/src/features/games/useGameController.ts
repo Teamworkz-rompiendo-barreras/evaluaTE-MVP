@@ -34,8 +34,9 @@ export const useGameController = () => {
     if (!currentGame) return;
     // Calcular puntuación del juego
     // La práctica y la pantalla final no puntúan: la media es solo de
-    // escenas puntuables (en Resiliencia y Empatía, evidencia 0-2 por
-    // escena, máximo 10, expresada como score 0-100).
+    // las 5 escenas puntuables (en las 10 competencias, evidencia 0-2
+    // por escena, máximo 10, expresada internamente como score 0-100;
+    // en el informe solo se muestra la banda de evidencia).
     const scoredLogs = gameLogs.filter(log => {
       const scene = currentGame.scenes.find(s => s.id === log.sceneId);
       return scene && !scene.practice && scene.id !== 'game-complete';
@@ -49,9 +50,11 @@ export const useGameController = () => {
     // Calcular confianza como porcentaje (0-100)
     const confidence = Math.round(averageScore); // Si averageScore ya es 0-100
     // Helper para tipado estricto
+    // Nivel interno alineado con las bandas de evidencia:
+    // inicial 0-4, funcional 5-7, sólida 8-10 (score interno x10).
     function getLevel(score: number): 'bajo' | 'medio' | 'alto' {
       if (score < 50) return 'bajo';
-      if (score < 75) return 'medio';
+      if (score < 80) return 'medio';
       return 'alto';
     }
     const score = Math.round(averageScore); // 0-100
@@ -70,7 +73,7 @@ export const useGameController = () => {
       icon: currentGame.icon,
       color: currentGame.color,
       gameId: currentGame.id,
-      level: averageScore < 50 ? 'bajo' : averageScore < 75 ? 'medio' : 'alto',
+      level: getLevel(averageScore),
       score: averageScore,
       confidence: confidence / 100, // Si otros lugares esperan 0-1
       logs: gameLogs

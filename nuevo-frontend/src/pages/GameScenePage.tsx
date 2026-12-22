@@ -128,7 +128,7 @@ const GameScenePage: React.FC = () => {
             <h2 className="text-2xl font-bold mb-4">¡Falta adjuntar el CV!</h2>
   
             <p className="mb-4">
-              Has completado todos los minijuegos. Para generar el informe de empleabilidad, necesitas adjuntar tu CV.
+              Has completado todas las actividades. Para generar el informe de empleabilidad, necesitas adjuntar tu CV.
             </p>
   
             <button
@@ -151,7 +151,7 @@ const GameScenePage: React.FC = () => {
         {/* Header del juego */}
         <div className="mb-8 text-center">
           <div className="flex items-center justify-center mb-4">
-            <span className="text-4xl mr-4">{currentGame.icon}</span>
+            <span className="text-4xl mr-4" aria-hidden="true">{currentGame.icon}</span>
             <div>
               <h1 className="text-3xl font-bold dark:text-gray-100" style={{ color: currentGame.color }}>
                 {currentGame.title}

@@ -70,15 +70,19 @@ const GameCard: React.FC<GameCardProps> = ({
     }
   };
 
+  const available = isUnlocked || isCurrent;
   return (
-    <div
-      className={`game-card ${getCardClasses()}`}
+    <button
+      type="button"
+      className={`game-card ${getCardClasses()} w-full text-left min-h-[44px] focus:outline-none focus:ring-4 focus:ring-blue-300`}
       style={{ fontSize: `${accessibility.fontScale}%` }}
       onClick={handleClick}
+      disabled={!available}
+      aria-label={`${game.title}. ${game.subtitle}. ${getStatusText()}`}
     >
       {/* Estado del juego */}
       <div className="absolute top-2 right-2">
-        <span className="text-lg">{getStatusIcon()}</span>
+        <span className="text-lg" aria-hidden="true">{getStatusIcon()}</span>
       </div>
 
       {/* Icono del juego */}
@@ -115,7 +119,7 @@ const GameCard: React.FC<GameCardProps> = ({
           </div>
         </div>
       )}
-    </div>
+    </button>
   );
 };
 
