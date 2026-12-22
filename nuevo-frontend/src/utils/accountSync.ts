@@ -147,6 +147,15 @@ export interface AccountSyncDeps {
   adoptLocalIdentity?: (accountId: string) => void;
   /** Registro de incidentes de aislamiento (por defecto, consola). */
   logIncident?: (message: string) => void;
+  /**
+   * EV-38: límite de un pase de sincronización. Un GET colgado
+   * (invocación serverless saturada, abort limitado en segundo
+   * plano) dejaba la promesa en vuelo para siempre y todos los
+   * pases siguientes la heredaban sin reintentar de verdad. Al
+   * cumplirse el límite el pase termina sin verificar y el
+   * siguiente reintenta con una petición nueva.
+   */
+  syncTimeoutMs?: number;
 }
 
 export type UploadOutcome =
@@ -574,8 +583,18 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     const informed = contactsKnown(accountId, accountContactKey, accountContacts);
     const existing = inFlight.get(token);
     if (existing && (existing.informed || !informed)) return existing.promise;
-    const run = (): Promise<void> => doSync(token, accountId, accountContactKey, accountContacts)
-      .catch(() => { /* sin conexión: la barrera sigue cerrada */ });
+    const run = (): Promise<void> => {
+      const timeoutMs = deps.syncTimeoutMs ?? 15000;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      });
+      return Promise.race([
+        doSync(token, accountId, accountContactKey, accountContacts)
+          .catch(() => { /* sin conexión: la barrera sigue cerrada */ }),
+        timeout,
+      ]).finally(() => { if (timer) clearTimeout(timer); });
+    };
     // EV-34: una sync informada no hereda la promesa de otra sin
     // canales en vuelo: encadena una segunda pasada con los
     // canales ya conocidos, que es la que puede reconocer un

@@ -101,7 +101,11 @@ async function apiFetch(path: string, token: string, init: RequestInit = {}): Pr
   // en el bucle acotado de reintentos y, si persiste, en el
   // estado terminal con reintento manual.
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 20000);
+  // EV-38: 12 s, no 20. Una invocación serverless colgada (BD
+  // saturada) retenía el pase y, con el single-flight de load(),
+  // también todos los reintentos: abortar antes deja que el
+  // siguiente pase caiga en una instancia sana.
+  const timer = window.setTimeout(() => controller.abort(), 12000);
   try {
     return await fetch(path, {
       ...init,
@@ -219,7 +223,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // devolverse a la cuenta siguiente: su /me nunca se pediría y
   // la segunda sesión quedaría sin resolver aunque el servidor
   // respondiera (patrón E2E: la primera entra, la segunda no).
-  const loadInFlightRef = useRef<{ token: string | null; promise: Promise<void> } | null>(null);
+  const loadInFlightRef = useRef<{ token: string | null; promise: Promise<void>; startedAt: number } | null>(null);
+  // EV-38: cuenta ya conocida al entrar (la devuelve el canje del
+  // código). load() no debe duplicar la ráfaga con un /me
+  // concurrente al GET de progreso: dos invocaciones en frío a la
+  // vez contra TiDB es justo lo que puede tumbar la inicialización
+  // de una instancia (segunda cuenta, E2E 2026-12-22). El reintento
+  // manual sí refresca /me (limpia esta ref).
+  const knownAccountRef = useRef<Account | null>(null);
+  const loadSeqRef = useRef(0);
   // EV-34: sub de la cuenta cargada. Si el token pasa a otra
   // cuenta, la anterior se olvida antes de cualquier render:
   // emparejar el token nuevo con la cuenta vieja dejaba las
@@ -235,6 +247,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       fetchProgress: async (tok) => {
         try {
           const resp = await apiFetch('/api/progress', tok);
+          // EV-38: un 401 no es un fallo transitorio que reintentar
+          // hasta el terminal: la sesión caducó o no es válida.
+          if (resp.status === 401) setExpired(true);
           if (!resp.ok) return null;
           return (await resp.json()) as ServerProgress;
         } catch {
@@ -333,9 +348,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // EV-37: solo se comparte si es del mismo token; con otro
     // token (segunda cuenta) empieza una carga nueva.
     const currentToken = getStoredToken();
-    if (loadInFlightRef.current && loadInFlightRef.current.token === currentToken) {
+    // EV-38: una carga colgada no bloquea los reintentos. Si la
+    // carga en vuelo lleva más de 12 s (su /me aborta a los 12 s,
+    // pero en segundo plano el temporizador de abort se limita),
+    // el reintento la sustituye en vez de heredar su promesa: sin
+    // esto, «Reintentar» y los ticks no hacían nada mientras la
+    // primera carga siguiera colgada.
+    if (loadInFlightRef.current && loadInFlightRef.current.token === currentToken &&
+        Date.now() - loadInFlightRef.current.startedAt < 12000) {
       return loadInFlightRef.current.promise;
     }
+    const loadSeq = ++loadSeqRef.current;
     const promise = (async () => {
       // EV-34: la pestaña del equipo no carga sesión de candidatura.
       if (window.location.pathname.startsWith('/equipo/')) {
@@ -385,6 +408,20 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         bumpStreak(restoredStreakFor(info.sub));
       }
       let syncPromise: Promise<void>;
+      // EV-38: si la cuenta ya se conoce de esta misma entrada
+      // (canje del código), no se duplica la ráfaga con /me: se
+      // sincroniza directamente con sus canales. Los pases de
+      // reintento posteriores (knownAccountRef limpiada por
+      // retrySync o tras un pase sin verificar) sí refrescan /me.
+      const known = knownAccountRef.current;
+      if (known && known.id === info.sub) {
+        knownAccountRef.current = null;
+        if (loadSeq === loadSeqRef.current) setAccount(known);
+        syncPromise = syncFromServer(tok, known);
+        setLoading(false);
+        await syncPromise;
+        return;
+      }
       try {
         const resp = await apiFetch('/api/auth/me', tok);
         if (resp.status === 401) {
@@ -397,7 +434,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         }
         if (resp.ok) {
           const data = await resp.json();
-          setAccount(data.account as Account);
+          // EV-38: una carga sustituida por un reintento no pisa
+          // la cuenta que la carga nueva ya fijó.
+          if (loadSeq === loadSeqRef.current && getStoredToken() === tok) {
+            setAccount(data.account as Account);
+          }
           syncPromise = syncFromServer(tok, data.account as Account);
         } else {
           // EV-29: /me no resolvió (p. ej. 503 en frío). Se
@@ -418,7 +459,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setLoading(false);
       await syncPromise;
     })();
-    loadInFlightRef.current = { token: currentToken, promise };
+    loadInFlightRef.current = { token: currentToken, promise, startedAt: Date.now() };
     void promise.finally(() => {
       if (loadInFlightRef.current?.promise === promise) loadInFlightRef.current = null;
     });
@@ -541,6 +582,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const retrySync = useCallback(() => {
     const sub = getTokenInfo(getStoredToken())?.sub;
     if (sub) bumpStreak(resetStreakForRetry(sub, Date.now()));
+    // EV-38: el reintento manual refresca /me de verdad y no
+    // hereda una carga colgada (load sustituye la de >12 s; aquí
+    // se fuerza además olvidando la cuenta conocida).
+    knownAccountRef.current = null;
+    loadInFlightRef.current = null;
     setSyncPending(true);
     void load();
   }, [bumpStreak, load]);
@@ -725,6 +771,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     bumpStreak(restoredStreakFor(acc.id));
     setSyncPending(true);
     setIdentityVerified(false);
+    // EV-38: la cuenta del canje ya trae sus canales; load() la
+    // usa sin duplicar la ráfaga con un /me concurrente.
+    knownAccountRef.current = acc;
     storeToken(tok, acc.id);
     setToken(tok);
     setAccount(acc);

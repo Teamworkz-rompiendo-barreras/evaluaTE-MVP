@@ -47,7 +47,7 @@ function emptyServer(): ServerProgress {
   return { progress: null, cv: null, report: null, updated_at: null };
 }
 
-function makeHarness(): Harness {
+function makeHarness(syncTimeoutMs?: number): Harness {
   const state = {
     personal: personalSlice.getInitialState(),
     game: gameReducer(undefined, { type: '@@init' }),
@@ -113,6 +113,7 @@ function makeHarness(): Harness {
         dispatch(startSession({ sessionId: accountId, contactKey: key }));
       },
       logIncident: (message) => { incidents.push(message); },
+      syncTimeoutMs,
     }),
   };
   return harness;
@@ -1099,4 +1100,29 @@ test('EV-35 secuencia 7.4 completa: C se recupera, llega a su panel y reentra co
   assert.equal(h.state.personal.firstName, C.firstName);
   assert.equal(h.state.personal.whatsapp, C.whatsapp, 'el WhatsApp mostrado es el de C');
   assert.equal(h.sync.isRecoveryFor(C.id), false, 'sin falsa recuperación al reentrar');
+});
+
+test('EV-38 segunda cuenta con GET colgado: el pase expira y el siguiente verifica', async () => {
+  const h = makeHarness(30);
+  seedServerAccount(h, A.id, { sessionId: A.id, firstName: A.firstName, whatsapp: A.whatsapp, contactKey: A.contactKey }, ['toma-decisiones']);
+  seedServerAccount(h, C.id, { sessionId: C.id, firstName: C.firstName, whatsapp: C.whatsapp, contactKey: C.contactKey });
+  // Primera cuenta entra.
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, { email: '', whatsapp: A.whatsapp });
+  assert.equal(h.sync.isIdentityVerifiedFor(A.id), true);
+  h.sync.reset();
+  h.dispatch(resetPersonalState()); h.dispatch(resetGameState()); h.dispatch(resetProgressState());
+  // Segunda cuenta: el GET se cuelga (invocación saturada). Sin
+  // límite de pase, todos los reintentos heredaban esa promesa.
+  let release: () => void = () => {};
+  h.setFetchDelay(new Promise<void>((resolve) => { release = resolve; }));
+  await h.sync.sync(tokenFor(C.id), C.id, C.contactKey, { email: '', whatsapp: C.whatsapp });
+  assert.equal(h.sync.isIdentityVerifiedFor(C.id), false, 'pase colgado termina sin verificar, sin datos');
+  assert.equal(h.state.personal.firstName, '', 'ningún dato de A bajo la sesión de C');
+  // El servidor se recupera: el siguiente pase pide de nuevo y verifica.
+  h.setFetchDelay(null);
+  release();
+  await h.sync.sync(tokenFor(C.id), C.id, C.contactKey, { email: '', whatsapp: C.whatsapp });
+  assert.equal(h.sync.isIdentityVerifiedFor(C.id), true, 'la segunda cuenta verifica igual que la primera');
+  assert.equal(h.state.personal.firstName, C.firstName);
+  assert.equal(h.state.personal.whatsapp, C.whatsapp);
 });

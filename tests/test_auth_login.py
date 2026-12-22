@@ -806,3 +806,27 @@ def test_limite_codigos_retry_after_directo():
     assert auth_login._rate_limit_message(30) == (
         "Espera 30 segundos antes de pedir otro código."
     )
+
+
+def test_ev38_motor_se_recupera_tras_fallo_de_inicializacion(monkeypatch, tmp_path):
+    """EV-38: un fallo transitorio al crear el motor (arranque en
+    frío contra TiDB) no puede envenenar la instancia: la
+    siguiente petición reintenta y, si la BD ya responde, entra.
+    Antes _engine_ready quedaba True con _engine=None y la
+    instancia caliente respondía 503 para siempre (segunda
+    cuenta sin verificar nunca, E2E 2026-12-22)."""
+    acc._engine = None
+    acc._engine_ready = False
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "mysql+pymysql://u:p@127.0.0.1:9/db?connect_timeout=1",
+    )
+    monkeypatch.delenv("BACKEND_DATABASE_URL", raising=False)
+    assert acc.get_engine() is None
+    assert acc._engine_ready is False, "el fallo no se cachea"
+    # La BD se recupera: la siguiente llamada inicializa de verdad.
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/ev38.db")
+    engine = acc.get_engine()
+    assert engine is not None
+    assert acc._engine_ready is True
+    assert acc.get_engine() is engine
