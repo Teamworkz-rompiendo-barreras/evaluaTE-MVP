@@ -16,7 +16,7 @@ const LandingPage: React.FC = () => {
     <div className="min-h-screen bg-neutral-light dark:bg-gray-900 transition-colors">
       <header className="bg-teamworkz-navy text-white">
         <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between gap-4">
-          <img src={logo} alt="Teamworkz" className="h-12 bg-white rounded px-2 py-1" />
+          <img src={logo} alt="Teamworkz" className="h-12" />
           <span className="font-bold text-lg">EvaluaTE</span>
         </div>
       </header>
@@ -91,8 +91,8 @@ const LandingPage: React.FC = () => {
           <p className="text-sm">Teamworkz · Neurodiversidad e inclusión laboral</p>
           <p className="text-sm">
             ¿Dudas? Escríbenos a{' '}
-            <a href="mailto:contacto@teamworkz.co" className="underline font-semibold focus:outline-none focus:ring-4 focus:ring-violet-300 rounded">
-              contacto@teamworkz.co
+            <a href="mailto:hola@teamworkz.co" className="underline font-semibold focus:outline-none focus:ring-4 focus:ring-violet-300 rounded">
+              hola@teamworkz.co
             </a>
           </p>
         </div>
