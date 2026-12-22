@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // src/pages/ResultadosPage.tsx
 
+import { dataUrlToBlob } from '../utils/dataUrl';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { useAppSelector } from '../app/hooks';
 import type { RootState } from '../app/store';
@@ -338,8 +339,7 @@ export default function ResultadosPage() {
         if (personal.cvAnalysis) formData.append("cv_analysis", JSON.stringify(personal.cvAnalysis));
         if (personal.cvFile && personal.cvFile.fileContent) {
           try {
-            const fileResponse = await fetch(personal.cvFile.fileContent);
-            const blob = await fileResponse.blob();
+            const blob = dataUrlToBlob(personal.cvFile.fileContent);
             formData.append("cv_file", blob, personal.cvFile.fileName || "curriculum.pdf");
           } catch (blobError) {
             console.error("Fallo reconstrucción física de archivo local:", blobError);
@@ -1001,6 +1001,9 @@ export default function ResultadosPage() {
                 </>
               )}
             </button>
+            <p className="mt-3 text-sm text-gray-700 dark:text-slate-200 max-w-md text-center">
+              Si usas lector de pantalla, lee el informe en esta página: el PDF puede no estar preparado para él.
+            </p>
 
             <div className="mt-6">
               <DeleteDeviceDataButton />
