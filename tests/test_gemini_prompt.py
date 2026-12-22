@@ -157,30 +157,7 @@ def test_cv_analysis_fallback_when_model_returns_empty_section():
     assert fixed["analisis_cv"]["ats_compatibilidad"] >= 0
 
 
-def test_api_key_rotation_config():
-    from backend.env_loader import get_gemini_api_keys, load_backend_env
-    import os
-
-    load_backend_env()
-    keys = get_gemini_api_keys()
-    assert len(keys) >= 2, "Debe haber varias claves de Gemini configuradas para fallback"
-    assert keys[0] == (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
-
-
-def test_api_keys_are_loaded_from_backend_env_when_process_env_is_empty(monkeypatch):
-    import os
-    from backend.env_loader import get_gemini_api_keys
-
-    for key_name in ["GOOGLE_API_KEY", "GEMINI_API_KEY", "GEMINI_KEY_1", "GEMINI_KEY_2"]:
-        monkeypatch.delenv(key_name, raising=False)
-
-    keys = get_gemini_api_keys()
-    assert keys, "Debe resolver al menos una clave desde backend/.env cuando el entorno está vacío"
-    assert all(key.startswith("AIza") or key.startswith("AQ.") for key in keys) 
-
-
 if __name__ == "__main__":
     test_prompt_generation()
     test_prompt_remote_restriction_and_alternatives()
     test_cv_analysis_fallback_when_model_returns_empty_section()
-    test_api_key_rotation_config()

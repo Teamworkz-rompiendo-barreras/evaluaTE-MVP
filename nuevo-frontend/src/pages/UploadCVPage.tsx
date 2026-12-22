@@ -67,8 +67,8 @@ export default function UploadCVPage() {
   if (cvFile) {
     return (
       <div className="p-6 max-w-3xl mx-auto">
-        <h1 className="text-2xl font-bold mb-4">Tu CV</h1>
-        <p className="mb-4">Documento preparado: <strong>{cvFile.fileName}</strong></p>
+        <h1 className="text-2xl font-bold mb-4 text-gray-900 dark:text-gray-100">Tu CV</h1>
+        <p className="mb-4 text-gray-800 dark:text-gray-200">Documento preparado: <strong>{cvFile.fileName}</strong></p>
 
         <object data={cvFile.fileContent} type="application/pdf" width="100%" height="600px" title="Previsualización de tu currículum">
           <p>Tu navegador no soporta la previsualización de archivos PDF.</p>
@@ -76,13 +76,13 @@ export default function UploadCVPage() {
 
         <div className="mt-6 flex gap-4">
           <Link to="/games" className="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 transition-colors focus:ring-4 focus:ring-blue-300 outline-none">
-            Volver a juegos
+            Volver a las actividades
           </Link>
           <button
             onClick={() => navigate('/resultados')}
-            className="bg-green-600 text-white px-6 py-2 rounded hover:bg-green-700 transition-colors focus:ring-4 focus:ring-green-300 outline-none"
+            className="bg-green-700 text-white px-6 py-2 rounded hover:bg-green-800 transition-colors focus:ring-4 focus:ring-green-300 outline-none"
           >
-            Generar Informe IA
+            Ver mi informe
           </button>
         </div>
       </div>
@@ -91,8 +91,8 @@ export default function UploadCVPage() {
 
   return (
     <div className="p-6 max-w-md mx-auto">
-      <h1 className="text-2xl font-bold mb-4">Sube tu CV</h1>
-      <p className="mb-6">Adjunta tu CV en formato PDF para iniciar el análisis.</p>
+      <h1 className="text-2xl font-bold mb-4 text-gray-900 dark:text-gray-100">Sube tu CV</h1>
+      <p className="mb-6 text-gray-800 dark:text-gray-200">Adjunta tu CV en formato PDF para iniciar el análisis.</p>
 
       {error && (
         <div role="alert" className="mb-4 p-4 bg-red-100 border border-red-400 text-red-700 rounded font-medium">
@@ -102,12 +102,12 @@ export default function UploadCVPage() {
 
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <div>
-          <label htmlFor="cv-upload" className="block text-sm font-medium text-gray-700 mb-1">
+          <label htmlFor="cv-upload" className="block text-sm font-medium text-gray-700 dark:text-gray-200 mb-1">
             Seleccionar archivo PDF
           </label>
           <input
             id="cv-upload" type="file" accept=".pdf" onChange={handleChange} disabled={isLoading} aria-busy={isLoading}
-            className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-violet-50 file:text-violet-700 hover:file:bg-violet-100 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-violet-600 focus:border-transparent"
+            className="block w-full text-sm text-gray-700 dark:text-gray-200 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-violet-50 file:text-violet-700 hover:file:bg-violet-100 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-violet-600 focus:border-transparent"
           />
         </div>
 

@@ -302,8 +302,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       },
       putProgress: async (tok, snapshot) => {
         try {
+          const body = JSON.stringify(snapshot);
           const resp = await apiFetch('/api/progress', tok, {
-            method: 'PUT', body: JSON.stringify(snapshot),
+            method: 'PUT', body,
+            // keepalive deja terminar el guardado aunque la página se
+            // cierre o recargue. El navegador lo limita a 64 KB.
+            keepalive: body.length < 60_000,
           });
           if (resp.status === 401) setExpired(true);
           return resp.ok;
@@ -741,9 +745,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // nunca programa subidas.
     if (getTokenInfo(token)?.sub !== account.id) return;
     let timer: number | undefined;
-    const unsubscribe = store.subscribe(() => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
+    let pendingSince = 0;
+    const flush = () => {
+        window.clearTimeout(timer);
+        timer = undefined;
+        pendingSince = 0;
         // EV-37: una subida programada por la cuenta anterior no
         // se ejecuta ni aplica estados sobre la sesión actual:
         // su uploadIfAllowed cambiaría la cuenta activa del
@@ -765,9 +771,30 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           if (outcome === 'failed') setSaveError(true);
           else if (outcome === 'uploaded' || outcome === 'unchanged') setSaveError(false);
         });
-      }, 2000);
+    };
+    const unsubscribe = store.subscribe(() => {
+      window.clearTimeout(timer);
+      // Espera 2 s de calma, pero nunca más de 10 s desde el primer
+      // cambio sin guardar: quien respondía seguido (cada cambio
+      // reiniciaba la espera) no llegaba a guardar nada en su cuenta.
+      const now = Date.now();
+      if (!pendingSince) pendingSince = now;
+      timer = window.setTimeout(flush, Math.max(0, Math.min(2000, pendingSince + 10000 - now)));
     });
-    return () => { window.clearTimeout(timer); unsubscribe(); };
+    // Al ocultar o cerrar la pestaña se guarda al momento lo que
+    // estuviera esperando. Sin esto, recargar o cerrar justo después
+    // de responder dejaba la cuenta con el estado anterior y, al
+    // volver, ese estado sustituía al del dispositivo.
+    const flushIfPending = () => { if (timer !== undefined) flush(); };
+    const onHidden = () => { if (document.visibilityState === 'hidden') flushIfPending(); };
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', flushIfPending);
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', flushIfPending);
+    };
   }, [accountSync, bumpStreak, token, account, store]);
 
   // EV-33: sincronización verificada para el paso 1 en

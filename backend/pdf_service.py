@@ -217,6 +217,15 @@ def _demand_badge_text(value: str) -> str:
     return f'Demanda laboral: <font color="{hex_color}"><b>{value}</b></font>'
 
 
+def _safe_filename_part(name: Any) -> str:
+    """Nombre apto para una cabecera HTTP: solo ASCII, sin comillas ni saltos."""
+    import unicodedata
+
+    plain = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", plain).strip("_")
+    return cleaned[:60] or "Candidato"
+
+
 def _cover_band(report: dict, candidate_name: str) -> Table:
     fecha = datetime.now().strftime("%d/%m/%Y")
 
@@ -226,7 +235,15 @@ def _cover_band(report: dict, candidate_name: str) -> Table:
         _p("Informe de Empleabilidad", "CoverTitle"),
         _p(f"Persona candidata: {candidate_name}", "CoverName"),
         Spacer(1, 4),
-        _p(f"Generado el {fecha} · Informe automático sin intervención de IA generativa", "CoverMeta"),
+        _p(
+            f"Generado el {fecha} · "
+            + (
+                "Informe automático redactado con ayuda de IA generativa"
+                if report.get("metodo_generacion") == "ia"
+                else "Informe automático sin intervención de IA generativa"
+            ),
+            "CoverMeta",
+        ),
     ]
 
     # Sin índice global: la portada no muestra ninguna nota que
@@ -586,10 +603,10 @@ async def export_pdf(request: Request, user_id: str = Depends(get_current_user))
             pdf_bytes = build_report_pdf(report, candidate_name)
         except Exception as e:
             logger.exception(f"Fallo generando PDF: {e}")
-            raise HTTPException(status_code=500, detail=f"Fallo de generación de PDF: {str(e)}")
+            raise HTTPException(status_code=500, detail="No se ha podido generar el PDF. Inténtalo de nuevo.")
 
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=Informe_EvaluaTE_{candidate_name.replace(' ', '_')}.pdf"}
+        headers={"Content-Disposition": f"attachment; filename=Informe_EvaluaTE_{_safe_filename_part(candidate_name)}.pdf"}
     )

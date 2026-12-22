@@ -72,6 +72,16 @@ a {
   text-decoration-thickness: 2px; /* Subrayado más grueso */
 }
 
+/* En modo oscuro el azul de marca no llega al contraste mínimo sobre
+   fondos oscuros. :where() no sube la especificidad: las clases de
+   color de cada enlace siguen mandando. */
+:where(.dark) a {
+  color: #93c5fd;
+}
+:where(.dark) a:hover {
+  color: #dbeafe;
+}
+
 /* Botones con mejor accesibilidad */
 button {
   @apply rounded font-semibold focus:outline-none focus:ring-2 focus:ring-primary focus:ring-opacity-50;
@@ -258,29 +268,6 @@ label:has(> input[type='checkbox']) {
 
 ::-webkit-scrollbar-thumb:hover {
   background-color: #2d3f96; /* Color más oscuro al hacer hover */
-}
-
-/* Estilos para modo de alto contraste */
-.high-contrast {
-  background-color: #000000 !important;
-  color: #ffffff !important;
-}
-
-.high-contrast * {
-  background-color: #000000 !important;
-  color: #ffffff !important;
-  border-color: #ffffff !important;
-}
-
-.high-contrast a {
-  color: #ffff00 !important; /* Amarillo para enlaces */
-  text-decoration: underline !important;
-}
-
-.high-contrast button {
-  background-color: #ffffff !important;
-  color: #000000 !important;
-  border: 2px solid #ffffff !important;
 }
 
 /* Estilos para reducir movimiento (prefers-reduced-motion) */

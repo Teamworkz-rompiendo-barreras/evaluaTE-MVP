@@ -238,13 +238,12 @@ export const personalSlice = createSlice({
         }
       }
 
-      // Mezclar entradas nuevas, priorizando el mayor score
+      // La entrada nueva sustituye a la anterior de esa competencia.
+      // Antes se quedaba la de mayor puntuación, así que cambiar una
+      // respuesta solo podía subir el resultado, nunca bajarlo.
       for (const s of incoming) {
         if (!s || !s.skill) continue;
-        const prev = bySkill[s.skill];
-        if (!prev || (typeof s.score === 'number' && s.score > (prev.score ?? 0))) {
-          bySkill[s.skill] = s;
-        }
+        bySkill[s.skill] = s;
       }
 
       state.softSkills = Object.values(bySkill);

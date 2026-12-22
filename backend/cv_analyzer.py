@@ -13,7 +13,7 @@ import logging
 import json
 import os
 import random
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from pydantic import BaseModel
 import requests
 
@@ -365,17 +365,19 @@ async def extract_pdf_info(pdf_bytes: bytes) -> Dict[str, Any]:
     if not pdf_bytes: return {}
     return {"raw_text": "Texto extraído del documento PDF para su análisis."}
 
-async def analyze_multimodal_report(pdf_bytes: bytes, report_prompt: str, api_key: str = None) -> Dict[str, Any]:
+async def analyze_multimodal_report(pdf_bytes: Optional[bytes], report_prompt: str, api_key: str = None) -> Dict[str, Any]:
     if not genai_configured and not api_key:
         return {"error": "Falta API Key o paquete google-genai."}
     
     system_instruction_base = "Eres un Mentor Ejecutivo B2B y Consultor de Talento Senior. Tu tono es profesional, analítico, inspirador y constructivo. Ejerces un escrutinio lógico implacable. NUNCA uses texto genérico."
     logger.info(f"Iniciando arquitectura MAP-REDUCE COGNITIVO (SDK V2 con {FALLBACK_MODELS[0]})...")
     
-    content_parts = [
-        types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
-        report_prompt
-    ]
+    # Con `pdf_bytes=None` solo viaja el texto del prompt (ya sin datos
+    # de contacto). El PDF original lleva nombre, correo, teléfono y a
+    # veces foto: no se envía salvo que quien llama lo pida.
+    content_parts = [report_prompt]
+    if pdf_bytes:
+        content_parts.insert(0, types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"))
 
     async def _run_map_reduce() -> Dict[str, Any]:
         # FASE 1: Construcción del Modelo Mental (Scratchpad)

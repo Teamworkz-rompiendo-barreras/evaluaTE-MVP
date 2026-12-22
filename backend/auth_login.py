@@ -63,9 +63,9 @@ async def _json_body(request: Request) -> Dict[str, Any]:
         return {}
 
 
-def _account_token(account_id: str) -> str:
+def _account_token(account: Dict[str, Any]) -> str:
     return create_access_token(
-        data={"sub": account_id, "type": "account"},
+        data={"sub": account["id"], "type": "account", "sv": acc.session_version(account)},
         expires_delta=timedelta(days=acc.ACCOUNT_TOKEN_DAYS),
     )
 
@@ -190,11 +190,24 @@ async def verify_code(request: Request):
     account = acc.find_account_by_id(engine, row["account_id"])
     if not account:
         raise HTTPException(status_code=401, detail={"errors": {"code": GENERIC_CODE_ERROR}})
-    return {
-        "access_token": _account_token(account["id"]),
+    # Primera vez que alguien prueba que el correo es suyo: se
+    # cierran las sesiones anteriores y se rota el código de
+    # recuperación. El registro entrega sesión y código sin probar
+    # el correo, así que hasta aquí podían estar en manos de quien
+    # registró un correo ajeno. El código nuevo se devuelve para que
+    # la persona lo guarde.
+    new_recovery_code = None
+    if acc.mark_email_verified(engine, account["id"]):
+        new_recovery_code = acc.issue_recovery_code(engine, account["id"])
+        account = acc.find_account_by_id(engine, account["id"]) or account
+    response: Dict[str, Any] = {
+        "access_token": _account_token(account),
         "token_type": "bearer",
         "account": acc.public_account(account),
     }
+    if new_recovery_code:
+        response["recovery_code"] = new_recovery_code
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +297,7 @@ async def recovery_login(request: Request):
     new_code = acc.issue_recovery_code(engine, account["id"])
     account = acc.find_account_by_id(engine, account["id"]) or account
     return {
-        "access_token": _account_token(account["id"]),
+        "access_token": _account_token(account),
         "token_type": "bearer",
         "account": acc.public_account(account),
         "recovery_code": new_code,

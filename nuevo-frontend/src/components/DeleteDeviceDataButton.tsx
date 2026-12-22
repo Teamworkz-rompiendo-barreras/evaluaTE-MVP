@@ -74,7 +74,7 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
         onClick={() => setConfirming(true)}
         className="text-sm font-semibold text-red-700 dark:text-red-300 underline focus:outline-none focus:ring-4 focus:ring-red-300 rounded px-2 py-2 min-h-[44px]"
       >
-        Borrar mis datos de este dispositivo
+        Borrar todos mis datos
       </button>
     );
   }
@@ -82,8 +82,9 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
   return (
     <div className="border border-red-300 dark:border-red-700 bg-red-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
       <p className="text-sm text-red-900 dark:text-red-100 mb-3">
-        Se borrarán tu borrador, tu progreso, tu CV y tu informe, tanto en este dispositivo
-        como en tu cuenta. Esta acción no se puede deshacer.
+        Se borrarán tu nombre, tu progreso, tu CV y tu informe, en este dispositivo y en
+        nuestro servidor. Solo guardaremos tu correo, por si quieres volver a entrar.
+        Esta acción no se puede deshacer.
       </p>
       {deleteError && (
         <p className="text-sm font-medium text-red-800 dark:text-red-200 mb-3">{deleteError}</p>

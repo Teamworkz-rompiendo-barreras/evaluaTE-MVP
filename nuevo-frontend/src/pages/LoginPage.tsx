@@ -21,6 +21,7 @@ export default function LoginPage() {
   const [code, setCode] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
   const [newRecoveryCode, setNewRecoveryCode] = useState('');
+  const [recoveryNotice, setRecoveryNotice] = useState('');
   const [pendingSession, setPendingSession] = useState<{ token: string; account: Account } | null>(null);
   const [errors, setErrors] = useState<Errors>({});
   const [serverError, setServerError] = useState('');
@@ -131,6 +132,16 @@ export default function LoginPage() {
         }
         return;
       }
+      // La primera vez que se entra con el código del correo, el
+      // servidor cambia el código de recuperación: el del registro
+      // deja de servir y hay que guardar el nuevo antes de entrar.
+      if (payload.recovery_code) {
+        setPendingSession({ token: payload.access_token, account: payload.account });
+        setNewRecoveryCode(payload.recovery_code);
+        setRecoveryNotice('Hemos comprobado tu correo. Por seguridad, tu código de recuperación ha cambiado y el anterior ya no sirve. Guarda este nuevo antes de continuar.');
+        setStep('recovery-saved');
+        return;
+      }
       await signIn(payload.access_token, payload.account);
       navigate(destination, { replace: true });
     } catch {
@@ -168,6 +179,7 @@ export default function LoginPage() {
       // El código usado se rota: hay que guardar el nuevo antes de entrar.
       setPendingSession({ token: payload.access_token, account: payload.account });
       setNewRecoveryCode(payload.recovery_code ?? '');
+      setRecoveryNotice('Has entrado con tu código de recuperación. Ese código ya no sirve. Guarda este nuevo antes de continuar.');
       setStep('recovery-saved');
     } catch {
       setServerError('No hay conexión con el servidor. Revisa tu acceso a internet e inténtalo de nuevo.');
@@ -239,8 +251,7 @@ export default function LoginPage() {
         {step === 'recovery-saved' && newRecoveryCode ? (
           <>
             <p className="text-sm text-gray-700 dark:text-gray-300" role="status">
-              Has entrado con tu código de recuperación. Ese código ya no sirve:
-              guarda este nuevo antes de continuar.
+              {recoveryNotice}
             </p>
             <RecoveryCodeSave
               code={newRecoveryCode}

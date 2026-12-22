@@ -41,10 +41,8 @@ export default defineConfig({
           vendor: ['react', 'react-dom'],
           router: ['react-router-dom'],
           redux: ['@reduxjs/toolkit', 'react-redux', 'redux-persist'],
-          charts: ['@nivo/radar', 'recharts'],
           sentry: ['@sentry/react'],
-          forms: ['react-hook-form', 'react-hot-toast'],
-          markdown: ['react-markdown', 'rehype-raw', 'remark-gfm'],
+          forms: ['react-hook-form'],
         }
       }
     },

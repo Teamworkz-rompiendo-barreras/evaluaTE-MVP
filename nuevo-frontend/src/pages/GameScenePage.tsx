@@ -192,7 +192,7 @@ const GameScenePage: React.FC = () => {
           <div className="flex items-center justify-center mb-4">
             <span className="text-4xl mr-4" aria-hidden="true">{currentGame.icon}</span>
             <div>
-              <h1 className="text-3xl font-bold dark:text-gray-100" style={{ color: currentGame.color }}>
+              <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">
                 {currentGame.title}
               </h1>
               <p className="text-lg text-gray-600 dark:text-gray-300">{currentGame.subtitle}</p>
@@ -323,6 +323,7 @@ const GameScenePage: React.FC = () => {
         ) : (
         <div className="bg-white dark:bg-slate-800 rounded-lg shadow-lg overflow-hidden transition-colors">
           <GameScene
+            key={currentScene!.id}
             scene={currentScene!}
             sceneIndex={Math.max(0, progressCurrent - 1)}
             totalScenes={scoredScenes.length}

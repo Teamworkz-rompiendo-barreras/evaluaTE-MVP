@@ -102,7 +102,8 @@ export default function CookieConsent() {
           </p>
           <p>
             No usamos cookies de publicidad ni de seguimiento. Si aceptas, activaremos también el
-            registro técnico de errores, que nos ayuda a corregir fallos. Si rechazas, la aplicación
+            registro técnico de errores (Sentry), que nos ayuda a corregir fallos y oculta los textos
+            y las imágenes de tu pantalla antes de enviarlos. Si rechazas, la aplicación
             seguirá funcionando con lo imprescindible.
           </p>
           <p>

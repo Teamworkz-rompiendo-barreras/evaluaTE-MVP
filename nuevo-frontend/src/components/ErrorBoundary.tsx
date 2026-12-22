@@ -1,5 +1,4 @@
 import React from 'react';
-import * as Sentry from '@sentry/react';
 import { reportError } from '../sentry';
 
 interface ErrorBoundaryState {
@@ -106,16 +105,16 @@ const DefaultErrorFallback: React.FC<{ error?: Error; resetError: () => void }> 
             </svg>
           </div>
           <h3 className="mt-4 text-base font-bold text-gray-900 dark:text-white">
-            Interrupción en el procesamiento
+            Algo ha fallado
           </h3>
           <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
-            Se ha producido una desincronización inesperada de datos. Nuestro equipo técnico ha sido notificado automáticamente.
+            Algo ha fallado al mostrar esta página. No has perdido tus respuestas. Vuelve a cargar la página y, si sigue igual, escríbenos a hola@teamworkz.co.
           </p>
           
           {error && (
             <details className="mt-5 text-left bg-gray-50 dark:bg-gray-900 p-3 rounded border border-gray-200 dark:border-gray-700">
               <summary className="cursor-pointer text-sm font-bold text-gray-700 dark:text-gray-300 hover:text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded px-1">
-                Ver diagnóstico técnico
+                Ver el detalle técnico del error
               </summary>
               <pre className="mt-3 text-xs text-red-800 dark:text-red-300 whitespace-pre-wrap font-mono break-words">
                 {error.message}
@@ -135,10 +134,6 @@ const DefaultErrorFallback: React.FC<{ error?: Error; resetError: () => void }> 
       </div>
     </div>
   );
-};
-
-export const withSentry = (Component: React.ComponentType<unknown>) => {
-  return Sentry.withProfiler(Component);
 };
 
 export default ErrorBoundary;

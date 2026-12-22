@@ -1,9 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { GameScene as GameSceneType, GameLog } from '../types/game';
 import ChoiceScene from './scenes/ChoiceScene';
-import DragDropScene from './scenes/DragDropScene';
-import AudioScene from './scenes/AudioScene';
-import VisualExplorationScene from './scenes/VisualExplorationScene';
+import { speak, stopSpeaking } from '../utils/speech';
 
 interface GameSceneProps {
   scene: GameSceneType;
@@ -31,6 +29,9 @@ const GameScene: React.FC<GameSceneProps> = ({
   // console.log('🎮 GameScene - Renderizando escena:', scene.id, scene.title);
   const [startTime] = useState(Date.now());
   const [helpUsed, setHelpUsed] = useState(false);
+
+  // Al cambiar de escena o salir se corta la lectura en voz alta.
+  useEffect(() => stopSpeaking, [scene.id]);
   const [adaptations, setAdaptations] = useState<string[]>([]);
   const titleRef = React.useRef<HTMLHeadingElement>(null);
 
@@ -89,12 +90,6 @@ const GameScene: React.FC<GameSceneProps> = ({
     switch (scene.type) {
       case 'choice':
         return <ChoiceScene {...commonProps} />;
-      case 'drag-drop':
-        return <DragDropScene {...commonProps} />;
-      case 'audio':
-        return <AudioScene {...commonProps} />;
-      case 'visual-exploration':
-        return <VisualExplorationScene {...commonProps} />;
       default:
         return <div>Escena no soportada</div>;
     }
@@ -135,6 +130,15 @@ const GameScene: React.FC<GameSceneProps> = ({
         <p className="text-lg leading-relaxed text-gray-700 dark:text-gray-200">
           {scene.description}
         </p>
+        {accessibility.audioEnabled && (
+          <button
+            type="button"
+            onClick={() => speak(`${scene.title}. ${scene.description ?? ''}`)}
+            className="mt-3 inline-flex items-center gap-2 px-4 min-h-[44px] rounded border-2 border-blue-700 text-blue-800 bg-white hover:bg-blue-50 dark:bg-slate-700 dark:text-blue-100 dark:border-blue-300 font-semibold focus:outline-none focus:ring-4 focus:ring-blue-300"
+          >
+            <span aria-hidden="true">🔊</span> Escuchar la situación
+          </button>
+        )}
       </div>
 
       {/* Contenido de la escena */}
@@ -147,7 +151,7 @@ const GameScene: React.FC<GameSceneProps> = ({
         <div className="mt-4 text-center">
           <button
             onClick={handleHelpRequest}
-            className="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600 transition-colors"
+            className="px-4 py-2 bg-blue-700 text-white rounded hover:bg-blue-800 transition-colors"
             disabled={helpUsed}
           >
             {helpUsed ? 'Ayuda ya utilizada' : '¿Necesitas ayuda?'}

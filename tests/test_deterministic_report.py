@@ -199,7 +199,7 @@ def test_competencias_get_rich_specific_content_and_categories():
     empatia = next(
         c for cat in report["perfil_competencias"] for c in cat["competencias"] if c["nombre"] == "Empatía"
     )
-    assert "sensibilidad interpersonal" in empatia["explicacion"].lower()
+    assert "comprensión y apoyo" in empatia["explicacion"].lower()
     # No debe usar la plantilla generica de respaldo para una habilidad conocida
     assert "obtiene un resultado" not in empatia["explicacion"].lower()
 
@@ -281,11 +281,14 @@ def test_nivel_badge_matches_explanation_text_tier():
         candidate_name="Test",
     )
     comp = report["perfil_competencias"][0]["competencias"][0]
-    assert comp["nivel"] == "Alto"  # 72 >= 70 -> tier "alto" con los umbrales unificados
+    # Con las bandas de evidencia (sólida 80+, funcional 50-79, inicial
+    # <50), 72 es evidencia funcional en la etiqueta, en el resultado de
+    # la actividad y en el texto.
+    assert comp["nivel"] == "Evidencia funcional"
     resultado = report["resultados_juegos"][0]
-    assert "(Alto)" in resultado["resultado"]
-    assert "alto" in resultado["interpretacion"].lower()
-    assert "adecuada" not in comp["explicacion"].lower()  # ese es el texto de nivel "medio", no debe colarse
+    assert resultado["resultado"].startswith("Evidencia funcional")
+    assert "evidencia funcional" in resultado["interpretacion"].lower()
+    assert comp["explicacion"].startswith("Evidencia funcional")
 
 
 def test_resultados_juegos_does_not_repeat_perfil_competencias_paragraph():
@@ -359,7 +362,7 @@ def test_does_not_overclaim_strength_when_all_skills_are_mediocre():
         employability_score=60,
         candidate_name="Test",
     )
-    assert "destaca todavía de forma clara" in report["interpretacion_global"] or "resultado comparativamente más alto" in report["interpretacion_global"]
+    assert "Ninguna competencia alcanza todavía evidencia sólida" in report["interpretacion_global"]
     assert "activo más sólido" not in report["interpretacion_global"]
     assert "resultado destacado" not in report["fortalezas_principales"][0]["explicacion_practica"]
     assert "apalancando tu resultado" not in report["mensaje_final"]
@@ -450,6 +453,9 @@ def test_diez_competencias_solo_banda_sin_100():
         pdf_bytes=_build_sample_pdf(), games_data=games, prefs_data={},
         employability_score=64, candidate_name="Prueba",
     )
+    # Igual que en producción: el informe siempre pasa por las bandas
+    # de evidencia antes de guardarse o mostrarse.
+    report = apply_evidence_bands(report)
     texto = json.dumps(report, ensure_ascii=False)
     assert "/100" not in texto
     for frase in ("señales no verbales", "necesidades implícitas",

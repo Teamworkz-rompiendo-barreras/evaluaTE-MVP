@@ -57,7 +57,7 @@ const LandingPage: React.FC = () => {
             <li className="bg-white dark:bg-slate-800 rounded-lg shadow p-5">
               <TimerOff aria-hidden="true" className="text-teamworkz-violet dark:text-violet-300 mb-2" size={28} />
               <h3 className="text-lg mb-1 dark:text-gray-100">2. Haz las actividades</h3>
-              <p className="text-gray-700 dark:text-gray-300">10 actividades con 6 situaciones cada una. Sin temporizadores, con pausa cuando quieras. En total, 15–30 minutos.</p>
+              <p className="text-gray-700 dark:text-gray-300">10 actividades con 6 situaciones cada una. Sin temporizadores, con pausa cuando quieras. En total, entre 30 y 45 minutos.</p>
             </li>
             <li className="bg-white dark:bg-slate-800 rounded-lg shadow p-5">
               <FileText aria-hidden="true" className="text-teamworkz-violet dark:text-violet-300 mb-2" size={28} />
@@ -91,7 +91,7 @@ const LandingPage: React.FC = () => {
           <p className="text-sm">Teamworkz · Neurodiversidad e inclusión laboral</p>
           <p className="text-sm">
             ¿Dudas? Escríbenos a{' '}
-            <a href="mailto:hola@teamworkz.co" className="underline font-semibold focus:outline-none focus:ring-4 focus:ring-violet-300 rounded">
+            <a href="mailto:hola@teamworkz.co" className="underline font-semibold text-violet-200 hover:text-white focus:outline-none focus:ring-4 focus:ring-violet-300 rounded">
               hola@teamworkz.co
             </a>
           </p>

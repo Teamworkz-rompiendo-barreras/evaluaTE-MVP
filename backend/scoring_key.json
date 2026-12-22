@@ -1,0 +1,352 @@
+{
+  "decision-making": {
+    "skill": "Toma de decisiones",
+    "scenes": {
+      "prueba-1": {
+        "pedidos-primero": 100,
+        "facturas-abiertas": 50,
+        "confirmar-orden": 100,
+        "alternar": 50
+      },
+      "prueba-2": {
+        "otra-impresora": 100,
+        "reiniciar": 50,
+        "avisar-esperar": 50,
+        "insistir": 0
+      },
+      "prueba-3": {
+        "hora-concreta": 100,
+        "buscar-ya": 50,
+        "hoja-sin-revisar": 50,
+        "responder-despues": 0
+      },
+      "prueba-4": {
+        "prueba-mitad": 100,
+        "segun-fragilidad": 50,
+        "mas-barata": 50,
+        "esperar-eleccion": 0
+      },
+      "prueba-5": {
+        "proponer-secuencia": 100,
+        "reordenar-sin-avisar": 50,
+        "informe-primero": 0,
+        "preguntar-cliente": 50
+      }
+    }
+  },
+  "analytical-thinking": {
+    "skill": "Pensamiento analítico",
+    "scenes": {
+      "prueba-1": {
+        "comparar-datos": 100,
+        "recontar": 50,
+        "igualar-sistema": 0,
+        "avisar-sin-datos": 50
+      },
+      "prueba-2": {
+        "agrupar-causa": 100,
+        "agrupar-color": 50,
+        "pedir-ejemplo": 50,
+        "todo-junto": 0
+      },
+      "prueba-3": {
+        "preguntar-criterio": 100,
+        "propuesta-importe": 50,
+        "preparar-todos": 0,
+        "preguntar-costumbre": 50
+      },
+      "prueba-4": {
+        "recomendar-b": 100,
+        "forma-rapida": 50,
+        "probar-lista": 50,
+        "mayoria": 0
+      },
+      "prueba-5": {
+        "patron-lluvia": 100,
+        "culpar-conductor": 0,
+        "solo-describir": 50,
+        "comprobar-hipotesis": 100
+      }
+    }
+  },
+  "creativity": {
+    "skill": "Creatividad",
+    "scenes": {
+      "prueba-1": {
+        "folio-doblado": 100,
+        "dos-etiquetas": 50,
+        "pedir-etiquetas": 50,
+        "manana": 0
+      },
+      "prueba-2": {
+        "propuesta-correo": 100,
+        "muchos-colores": 50,
+        "repetir-cartel": 50,
+        "preguntar": 0
+      },
+      "prueba-3": {
+        "tres-opciones": 100,
+        "adaptar-conocida": 100,
+        "resumir": 50,
+        "esperar-reunion": 0
+      },
+      "prueba-4": {
+        "dos-zonas": 100,
+        "musica": 50,
+        "tapones": 50,
+        "igual": 0
+      },
+      "prueba-5": {
+        "probar-orden": 100,
+        "formato-nuevo": 50,
+        "repartir-copia": 50,
+        "seguir-igual": 0
+      }
+    }
+  },
+  "social-influence": {
+    "skill": "Influencia social",
+    "scenes": {
+      "prueba-1": {
+        "datos-prueba": 100,
+        "obligatoria": 50,
+        "preguntar-parte": 50,
+        "dejar-usarla": 0
+      },
+      "prueba-2": {
+        "documento-ejemplo": 100,
+        "reunion-breve": 50,
+        "procedimiento-completo": 50,
+        "explique-responsable": 0
+      },
+      "prueba-3": {
+        "probar-formas": 100,
+        "aceptar-reparto": 50,
+        "insistir-metodo": 50,
+        "decida-responsable": 0
+      },
+      "prueba-4": {
+        "mensaje-con-salida": 100,
+        "esperar-mesa": 50,
+        "mensaje-equipo": 50,
+        "enviar-sin-revisar": 0
+      },
+      "prueba-5": {
+        "correo-datos": 100,
+        "reunion-mejor": 50,
+        "buscar-apoyos": 50,
+        "cambiar-solo": 0
+      }
+    }
+  },
+  "curiosity-learning": {
+    "skill": "Curiosidad y aprendizaje",
+    "scenes": {
+      "prueba-1": {
+        "pedir-programa": 100,
+        "telefonica": 50,
+        "las-dos": 50,
+        "ninguna": 0
+      },
+      "prueba-2": {
+        "manual-prueba": 100,
+        "explicacion-completa": 50,
+        "videos-seguidos": 50,
+        "pedidos-reales": 0
+      },
+      "prueba-3": {
+        "anotar-preguntar": 100,
+        "preguntar-reunion": 100,
+        "buscar-internet": 50,
+        "no-anotar": 0
+      },
+      "prueba-4": {
+        "preguntar-prioridad": 100,
+        "comparar-aprobado": 50,
+        "reescribir-todo": 50,
+        "dejar-igual": 0
+      },
+      "prueba-5": {
+        "probar-zona": 100,
+        "videos": 50,
+        "preguntar-turno": 50,
+        "mantener-metodo": 0
+      }
+    }
+  },
+  "resilience-flexibility": {
+    "skill": "Resiliencia y flexibilidad",
+    "scenes": {
+      "prueba-1": {
+        "aclarar": 100,
+        "desde-cero": 50,
+        "copia-plan": 100,
+        "apartar": 0
+      },
+      "prueba-2": {
+        "corregir-avisar": 100,
+        "lista-revisar": 100,
+        "pedir-sin-datos": 50,
+        "esperar": 0
+      },
+      "prueba-3": {
+        "guia": 100,
+        "reparto": 100,
+        "sin-guia": 50,
+        "limite-alternativas": 100
+      },
+      "prueba-4": {
+        "orden-salida": 100,
+        "renegociar": 100,
+        "sin-pausa": 50,
+        "faciles": 50
+      },
+      "prueba-5": {
+        "pausa-lista": 100,
+        "preguntar-prioridad": 100,
+        "seguir-abierta": 50,
+        "ultima-mencionada": 50
+      }
+    }
+  },
+  "self-awareness": {
+    "skill": "Autoconciencia",
+    "scenes": {
+      "prueba-1": {
+        "captura-chat": 100,
+        "limite-tiempo": 100,
+        "seguir-probando": 50,
+        "otra-tarea": 0
+      },
+      "prueba-2": {
+        "agradecer-plantilla": 100,
+        "escribir-despues": 100,
+        "quitar-importancia": 50,
+        "evitar": 0
+      },
+      "prueba-3": {
+        "pausa-avisada": 100,
+        "tarea-mecanica": 100,
+        "revisar-dos-veces": 50,
+        "mismo-ritmo": 0
+      },
+      "prueba-4": {
+        "escribir-preferencia": 100,
+        "anotar-ayuda": 100,
+        "nunca-telefono": 50,
+        "no-prestar-atencion": 0
+      },
+      "prueba-5": {
+        "corregir-voz": 100,
+        "corregir-chat": 100,
+        "avisar-despues": 50,
+        "no-corregir": 0
+      }
+    }
+  },
+  "empathy": {
+    "skill": "Empatía",
+    "scenes": {
+      "prueba-1": {
+        "comprobar": 100,
+        "cambio-turno": 100,
+        "consuelo": 50,
+        "contar-propio": 50
+      },
+      "prueba-2": {
+        "asumir-parte": 100,
+        "revisar-tablas": 100,
+        "avisar-responsable": 100,
+        "animo": 50
+      },
+      "prueba-3": {
+        "corregir-ahora": 100,
+        "elegir-ayuda": 100,
+        "error-propio": 50,
+        "minimizar": 0
+      },
+      "prueba-4": {
+        "mensaje-espacio": 100,
+        "respetar-silencio": 50,
+        "si-o-no": 100,
+        "averiguar": 0
+      },
+      "prueba-5": {
+        "revisar-confirmar": 100,
+        "seguimiento": 50,
+        "elegir-reparacion": 100,
+        "culpar-transporte": 0
+      }
+    }
+  },
+  "critical-thinking": {
+    "skill": "Pensamiento Crítico",
+    "scenes": {
+      "prueba-1": {
+        "comparar-fuentes": 100,
+        "datos-originales": 100,
+        "mas-reciente": 50,
+        "preferencia": 0
+      },
+      "prueba-2": {
+        "preguntar-datos": 100,
+        "prueba-semana": 100,
+        "buenas-ideas": 50,
+        "nunca-hecho": 0
+      },
+      "prueba-3": {
+        "reversible-preguntar": 100,
+        "escribir-datos": 100,
+        "esperar-hora": 50,
+        "cliente-sin-plazo": 0
+      },
+      "prueba-4": {
+        "separar-rumor": 100,
+        "no-difundir": 100,
+        "preguntar-varios": 50,
+        "cambiar-planes": 0
+      },
+      "prueba-5": {
+        "calcular-stock": 100,
+        "comparacion-escrita": 100,
+        "mas-rapido": 50,
+        "conocido": 0
+      }
+    }
+  },
+  "leadership": {
+    "skill": "Liderazgo",
+    "scenes": {
+      "prueba-1": {
+        "medir-ritmo": 100,
+        "preguntar-bloqueos": 100,
+        "confiar-plan": 50,
+        "mas-rapido": 0
+      },
+      "prueba-2": {
+        "asignar-experiencia": 100,
+        "documento-elegir": 100,
+        "hacer-todo": 0,
+        "alfabetico": 50
+      },
+      "prueba-3": {
+        "turnos-escritos": 100,
+        "hablar-publicar": 100,
+        "menos-protesta": 50,
+        "esperar-resuelvan": 0
+      },
+      "prueba-4": {
+        "escribir-avance": 100,
+        "preguntar-forma": 100,
+        "seguir-sin-mencionar": 50,
+        "logro-propio": 0
+      },
+      "prueba-5": {
+        "ventaja-riesgo": 100,
+        "decidir-presupuesto": 100,
+        "consenso-total": 50,
+        "no-enviar": 0
+      }
+    }
+  }
+}
