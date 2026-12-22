@@ -68,6 +68,9 @@ export default function WhatsAppVerification({ whatsapp }: { whatsapp: string })
     if (!token || !info?.isAccount || info.expired) return false;
     try {
       const resp = await fetch('/api/auth/whatsapp-verification', {
+        // EV-40: nunca desde la caché del navegador (podía ser
+        // la respuesta de la sesión anterior en este dispositivo).
+        cache: 'no-store',
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!resp.ok) return false;

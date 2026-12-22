@@ -53,6 +53,26 @@ origins = [
     "https://evalua-te-mvp.vercel.app",
 ]
 
+# EV-40: ninguna respuesta de la API se cachea. vercel.json
+# aplicaba «Cache-Control: public, max-age=3600, s-maxage=3600»
+# a /(.*), incluidas las rutas /api: el navegador (y la CDN,
+# por s-maxage) guardaban GET /api/progress y GET /api/auth/me
+# de una cuenta y los servían a la siguiente sesión en el mismo
+# dispositivo, porque la clave de caché es la URL y no el token.
+# Tras completar C su recuperación, A reentró y recibió el
+# snapshot cacheado de C: se clasificó ajeno y A cayó en falsa
+# recuperación con su fila intacta en el servidor (E2E
+# 2026-12-22, reproducido en local con la cabecera). Además de
+# corregir vercel.json, la API lo garantiza por sí misma.
+@app.middleware("http")
+async def no_store_api_responses(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Vary"] = "Authorization"
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,

@@ -876,3 +876,38 @@ def test_ev39_recuperacion_doble_canal_sustituye_y_limpia_informe_ajeno():
     body = client.get("/api/progress", headers=auth_headers(c["access_token"])).json()
     assert body["report"] == {"titular": "Prueba Tres"}
     assert body["progress"]["personal"]["firstName"] == "Prueba Tres"
+
+
+def test_ev40_respuestas_api_sin_cache():
+    """EV-40: ninguna respuesta de la API se cachea.
+
+    vercel.json aplicaba «public, max-age=3600, s-maxage=3600» a
+    /(.*), incluidas las rutas /api: el navegador servía el
+    GET /api/progress de una cuenta a la siguiente sesión en el
+    mismo dispositivo (clave de caché = URL, no el token) y,
+    tras recuperarse C, A recibió el snapshot cacheado de C y
+    cayó en falsa recuperación con su fila intacta (E2E
+    2026-12-22). La API garantiza no-store por sí misma y
+    vercel.json ya excluye /api de la cabecera pública.
+    """
+    import json as _json
+    ana = register()
+    for path in ("/api/auth/me", "/api/progress",
+                 "/api/auth/whatsapp-verification"):
+        resp = client.get(path, headers=auth_headers(ana["access_token"]))
+        assert resp.status_code == 200, (path, resp.text)
+        assert resp.headers.get("cache-control") == "no-store", path
+        assert "Authorization" in (resp.headers.get("vary") or ""), path
+    # vercel.json: la cabecera pública no alcanza /api y /api
+    # tiene su propia regla no-store.
+    vercel = _json.loads(open(os.path.join(
+        os.path.dirname(__file__), "..", "vercel.json")).read())
+    for rule in vercel["headers"]:
+        cache = [h["value"] for h in rule["headers"]
+                 if h["key"].lower() == "cache-control"]
+        if cache and "public" in cache[0] and "immutable" not in cache[0]:
+            assert "api" in rule["source"], rule["source"]
+    api_rules = [r for r in vercel["headers"] if r["source"].startswith("/api/")]
+    assert api_rules and any(
+        h["key"].lower() == "cache-control" and h["value"] == "no-store"
+        for h in api_rules[0]["headers"])
