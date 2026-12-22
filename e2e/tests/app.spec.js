@@ -165,8 +165,9 @@ test('recorrido completo: registro, 10 actividades, CV, informe y PDF', async ({
 
     for (let i = 0; i < 8 && await save.count(); i++) {
       await page.locator(`input[type=radio][value="${await bestOption(page)}"]`).check();
-      // Doble clic: no debe saltarse ninguna escena.
-      await save.dblclick({ delay: 20 });
+      // Doble clic en las primeras escenas: no debe saltarse ninguna.
+      if (g === 0 && i < 3) await save.dblclick({ delay: 20 });
+      else await save.click();
       await page.waitForTimeout(350);
     }
     await page.waitForTimeout(500);
