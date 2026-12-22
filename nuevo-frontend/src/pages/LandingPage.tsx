@@ -52,7 +52,7 @@ const LandingPage: React.FC = () => {
             <li className="bg-white dark:bg-slate-800 rounded-lg shadow p-5">
               <ListChecks aria-hidden="true" className="text-teamworkz-violet dark:text-violet-300 mb-2" size={28} />
               <h3 className="text-lg mb-1 dark:text-gray-100">1. Cuéntanos qué buscas</h3>
-              <p className="text-gray-700 dark:text-gray-300">Dos pasos cortos: tu contacto (correo o WhatsApp) y tus preferencias laborales.</p>
+              <p className="text-gray-700 dark:text-gray-300">Dos pasos cortos: tu correo y tus preferencias laborales.</p>
             </li>
             <li className="bg-white dark:bg-slate-800 rounded-lg shadow p-5">
               <TimerOff aria-hidden="true" className="text-teamworkz-violet dark:text-violet-300 mb-2" size={28} />

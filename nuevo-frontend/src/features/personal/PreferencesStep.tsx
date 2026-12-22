@@ -7,7 +7,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAppDispatch, useAppSelector } from './../../app/hooks'
 import { savePreferences } from './personalSlice'
 
-import WhatsAppVerification from '../../components/WhatsAppVerification'
+import RecoveryCodePanel from '../../components/RecoveryCodePanel'
 import ProgressBar from '../../components/ProgressBar'
 import { useAuth } from '../../context/AuthContext'
 import logo from '../../assets/Logo_teamworkz.png'
@@ -36,7 +36,7 @@ export default function PreferencesStep() {
   const current = useAppSelector((state) => state.personal)
   // EV-33: si una subida de progreso falló, se avisa aquí en vez
   // de dejar que la persona descubra al volver que nada se guardó.
-  const { saveError } = useAuth()
+  const { saveError, account } = useAuth()
 
   const submittedRef = useRef(false);
 
@@ -161,7 +161,17 @@ export default function PreferencesStep() {
           </div>
         )}
 
-        <WhatsAppVerification whatsapp={current.whatsapp || ''} />
+        {account?.needsEmailMigration && (
+          <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
+            <p className="text-sm text-amber-900 dark:text-amber-100">
+              <strong>Tu cuenta se creó con WhatsApp y ya no usamos WhatsApp para acceder.</strong>{' '}
+              Para no perder tu evaluación, vuelve al paso 1 y añade tu correo:
+              a partir de ahora entrarás con un código por correo o con tu código de recuperación.
+            </p>
+          </div>
+        )}
+
+        <RecoveryCodePanel hasRecoveryCode={account?.hasRecoveryCode} />
 
         {/* Campo: Tipo de trabajo */}
         <div>
@@ -264,7 +274,7 @@ export default function PreferencesStep() {
                   type="radio"
                   value={opt.value}
                   {...register('willingToRelocate', { required: 'Elige una opción. Puedes elegir «Prefiero no decirlo».' })}
-                  className="w-6 h-6 min-w-6 shrink-0 text-blue-700 focus:ring-4 focus:ring-blue-300"
+                  className="w-6 h-6 min-w-6 shrink-0 text-blue-700"
                 />
                 <span className="dark:text-gray-100">{opt.label}</span>
               </label>
@@ -296,7 +306,7 @@ export default function PreferencesStep() {
                   type="radio"
                   value={opt.value}
                   {...register('hasDisabilityCert', { required: 'Elige una opción. Puedes elegir «Prefiero no decirlo».' })}
-                  className="w-6 h-6 min-w-6 shrink-0 text-blue-700 focus:ring-4 focus:ring-blue-300"
+                  className="w-6 h-6 min-w-6 shrink-0 text-blue-700"
                 />
                 <span className="dark:text-gray-100">{opt.label}</span>
               </label>
@@ -328,7 +338,7 @@ export default function PreferencesStep() {
                   type="radio"
                   value={opt.value}
                   {...register('needsAccommodations', { required: 'Elige una opción. Puedes elegir «Prefiero no decirlo».' })}
-                  className="w-6 h-6 min-w-6 shrink-0 text-blue-700 focus:ring-4 focus:ring-blue-300"
+                  className="w-6 h-6 min-w-6 shrink-0 text-blue-700"
                 />
                 <span className="dark:text-gray-100">{opt.label}</span>
               </label>
@@ -374,7 +384,7 @@ export default function PreferencesStep() {
                  {...register('gdprConsent', {
                    required: requiresConsent ? 'Marca esta casilla solo si consientes el tratamiento de estos datos para adaptar tu informe.' : false
                  })}
-                 className="w-6 h-6 min-w-6 text-blue-600 mt-0.5 rounded border-gray-300 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+                 className="w-6 h-6 min-w-6 text-blue-600 mt-0.5 rounded border-gray-300 dark:border-gray-600 dark:bg-gray-700"
                />
                <label htmlFor="gdprConsent" className="text-sm font-medium text-gray-800 dark:text-slate-200 cursor-pointer">
                  Consiento explícitamente el tratamiento de mis datos de salud y adaptación para generar mi informe, según la <a href="/privacidad" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 hover:underline">Política de Privacidad</a>.

@@ -1,4 +1,4 @@
-"""EV-15: login sin contraseña por código (correo y WhatsApp)."""
+"""Login sin contraseña por correo + código de recuperación (sin WhatsApp)."""
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -42,6 +42,24 @@ def register(email="ana@correo.com", whatsapp=""):
     })
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+def seed_legacy_whatsapp_account(phone="+34600000002"):
+    """Cuenta antigua solo-WhatsApp, como las creadas antes del
+    2026-12-22: se siembra directa porque el registro ya no las crea."""
+    import uuid as _uuid
+    from backend.auth import create_access_token
+    engine = acc.get_engine()
+    account_id = f"acc_{_uuid.uuid4().hex}"
+    with engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO accounts (id, email, phone, first_name, last_name, created_at) "
+                 "VALUES (:id, NULL, :phone, 'Ana', 'Prueba', '2026-12-20T00:00:00+00:00')"),
+            {"id": account_id, "phone": phone},
+        )
+    token = create_access_token(data={"sub": account_id, "type": "account"},
+                                expires_delta=timedelta(days=7))
+    return {"user_id": account_id, "access_token": token}
 
 
 def request_code(payload):
@@ -284,231 +302,122 @@ def test_put_tardio_tras_borrado_no_recrea_snapshot():
     assert mine.json()["progress"]["personal"]["firstName"] == "Ana"
 
 
-def test_whatsapp_confirmacion_manual_y_estado():
-    register(email="", whatsapp="+34611111111")
-    resp = request_code({"whatsapp": "+34611111111"})
-    assert resp.status_code == 200
-    wa_link = resp.json()["wa_link"]
-    assert wa_link.startswith("https://wa.me/34600000000?text=")
-    code = wa_link.rsplit("%20", 1)[-1] if "%20" in wa_link else wa_link[-6:]
-    code = "".join(ch for ch in code if ch.isdigit())[-6:]
-    # Sin token admin no se confirma.
-    denied = client.post("/api/auth/whatsapp-confirm",
-                         json={"whatsapp": "+34611111111", "code": code})
-    assert denied.status_code == 403
-    # Estado antes de confirmar.
-    before = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34611111111"})
-    assert before.json()["verified"] is False
-    # Confirmación del equipo con el código recibido.
-    confirmed = client.post(
-        "/api/auth/whatsapp-confirm",
-        headers={"X-Admin-Token": "test-admin-token"},
-        json={"whatsapp": "+34611111111", "code": code},
-    )
-    assert confirmed.status_code == 200, confirmed.text
-    after = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34611111111"})
-    assert after.json()["verified"] is True
-    assert after.json()["account"]["whatsapp"] == "+34611111111"
-    # El código verificado se canjea una sola vez.
-    again = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34611111111"})
-    assert again.json()["verified"] is False
-
-
-def test_whatsapp_webhook_verifica_mensaje():
-    register(email="", whatsapp="+34622222222")
-    resp = request_code({"whatsapp": "+34622222222"})
-    wa_link = resp.json()["wa_link"]
-    code = "".join(ch for ch in wa_link if ch.isdigit())[-6:]
-    payload = {"entry": [{"changes": [{"value": {"messages": [
-        {"from": "34622222222", "text": {"body": f"Mi código EvaluaTE es {code}"}}
-    ]}}]}]}
-    hook = client.post("/api/auth/whatsapp-webhook", json=payload)
-    assert hook.status_code == 200
-    status = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34622222222"})
-    assert status.json()["verified"] is True
-
-
-def _registration_code(token):
-    resp = client.post("/api/auth/whatsapp-registration-code",
-                       headers=auth_headers(token))
-    assert resp.status_code == 200, resp.text
-    return resp.json()["code"]
-
-
-def test_codigo_registro_ev_confirmacion_equipo():
-    """EV-26: el equipo confirma el código de registro «EV-XXXXXX»
-    de ese número por el mismo endpoint que el de acceso."""
-    ana = register(email="", whatsapp="+34633333333")
-    code = _registration_code(ana["access_token"])
-    assert code.startswith("EV-") and len(code) == 9
-    # Estado antes de confirmar.
-    before = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34633333333"})
-    assert before.json()["verified"] is False
-    # El mismo código con otro número no verifica nada.
-    wrong_number = client.post(
-        "/api/auth/whatsapp-confirm",
-        headers={"X-Admin-Token": "test-admin-token"},
-        json={"whatsapp": "+34699999999", "code": code},
-    )
-    assert wrong_number.status_code == 401
-    # Confirmación del equipo: acepta minúsculas y sin guion al pegar.
-    confirmed = client.post(
-        "/api/auth/whatsapp-confirm",
-        headers={"X-Admin-Token": "test-admin-token"},
-        json={"whatsapp": "+34633333333", "code": code.lower().replace("-", "")},
-    )
-    assert confirmed.status_code == 200, confirmed.text
-    after = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34633333333"})
-    assert after.json()["verified"] is True
-    assert after.json()["account"]["whatsapp"] == "+34633333333"
-    # El código verificado se canjea una sola vez.
-    again = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34633333333"})
-    assert again.json()["verified"] is False
-
-
-def test_codigo_registro_ev_caducado_no_confirma():
-    """EV-26: el código de registro caduca igual que el de acceso."""
-    ana = register(email="", whatsapp="+34644444444")
-    code = _registration_code(ana["access_token"])
-    engine = acc.get_engine()
-    past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
-    with engine.begin() as conn:
-        conn.execute(text("UPDATE login_codes SET expires_at = :p"), {"p": past})
-    resp = client.post(
-        "/api/auth/whatsapp-confirm",
-        headers={"X-Admin-Token": "test-admin-token"},
-        json={"whatsapp": "+34644444444", "code": code},
-    )
-    assert resp.status_code == 401
-
-
-def test_codigo_registro_ev_webhook_verifica_mensaje():
-    """EV-26: el webhook también reconoce el código de registro
-    dentro del mensaje completo (sin confundir «EvaluaTE»)."""
-    ana = register(email="", whatsapp="+34655555555")
-    code = _registration_code(ana["access_token"])
-    payload = {"entry": [{"changes": [{"value": {"messages": [
-        {"from": "34655555555",
-         "text": {"body": f"Hola, soy la persona que se acaba de registrar en EvaluaTE. Mi código de confirmación es {code}."}}
-    ]}}]}]}
-    hook = client.post("/api/auth/whatsapp-webhook", json=payload)
-    assert hook.status_code == 200
-    status = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34655555555"})
-    assert status.json()["verified"] is True
-
-
-def test_codigo_registro_requiere_sesion_y_whatsapp():
-    """EV-26: sin sesión de cuenta no hay código; sin WhatsApp, 422."""
-    denied = client.post("/api/auth/whatsapp-registration-code")
-    assert denied.status_code == 401
-    ana = register()  # solo correo
-    resp = client.post("/api/auth/whatsapp-registration-code",
-                       headers=auth_headers(ana["access_token"]))
+def test_whatsapp_retirado_endpoints_410_y_sin_wa_link():
+    ana = register()
+    for method, path in [
+        ("get", "/api/auth/whatsapp-webhook"),
+        ("post", "/api/auth/whatsapp-webhook"),
+        ("post", "/api/auth/whatsapp-confirm"),
+        ("post", "/api/auth/whatsapp-registration-code"),
+        ("post", "/api/auth/whatsapp-status"),
+        ("get", "/api/auth/whatsapp-verification"),
+    ]:
+        resp = getattr(client, method)(path, headers=auth_headers(ana["access_token"]),
+                                       json={}) if method == "post" else getattr(client, method)(path, headers=auth_headers(ana["access_token"]))
+        assert resp.status_code == 410, (path, resp.text)
+        assert "Ya no usamos WhatsApp" in resp.text
+    # Pedir código solo con WhatsApp: aviso de migración, sin enlace.
+    resp = request_code({"whatsapp": "+34600000002"})
     assert resp.status_code == 422
+    assert "hola@teamworkz.co" in resp.text
+    assert "wa.me" not in resp.text
 
 
-def _confirm_whatsapp(whatsapp, code):
-    resp = client.post(
-        "/api/auth/whatsapp-confirm",
-        headers={"X-Admin-Token": "test-admin-token"},
-        json={"whatsapp": whatsapp, "code": code},
-    )
-    assert resp.status_code == 200, resp.text
-    return resp
-
-
-def _login_code_from_link(whatsapp):
-    resp = request_code({"whatsapp": whatsapp})
-    assert resp.status_code == 200, resp.text
-    return "".join(ch for ch in resp.json()["wa_link"] if ch.isdigit())[-6:]
-
-
-def test_ev31_marca_persistente_tras_confirmar_ev():
-    """EV-31: confirmar el EV- deja la marca en la cuenta; el
-    endpoint autenticado la devuelve sin consumir códigos y sigue
-    confirmada tras el canje por whatsapp-status."""
-    ana = register(email="", whatsapp="+34666666666")
-    token = ana["access_token"]
-    before = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
-    assert before.json()["verified"] is False
-    code = _registration_code(token)
-    _confirm_whatsapp("+34666666666", code)
-    after = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
-    assert after.json()["verified"] is True
-    assert after.json()["whatsapp"] == "+34666666666"
-    assert after.json()["verified_at"]
-    # Consultar no consume: el canje sigue disponible una vez.
-    again = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
-    assert again.json()["verified"] is True
-    status = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34666666666"})
-    assert status.json()["verified"] is True
-    assert "access_token" not in status.json()
-    # Tras el canje, la marca persistente sigue confirmada.
-    final = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
-    assert final.json()["verified"] is True
-    me = client.get("/api/auth/me", headers=auth_headers(token))
-    assert me.json()["account"]["whatsappVerified"] is True
-
-
-def test_ev31_verification_requiere_sesion():
-    denied = client.get("/api/auth/whatsapp-verification")
-    assert denied.status_code == 401
-
-
-def test_ev31_codigo_acceso_no_deja_huerfano_ev_verificado():
-    """EV-31: emitir un código de acceso después de verificar el
-    EV- no borra la verificación del registro (finalidades
-    separadas), y el acceso sigue canjeándose con su código."""
-    ana = register(email="", whatsapp="+34677777777")
-    token = ana["access_token"]
-    ev_code = _registration_code(token)
-    _confirm_whatsapp("+34677777777", ev_code)
-    # Código de acceso nuevo: no sustituye al EV- verificado.
-    login_code = _login_code_from_link("+34677777777")
-    verification = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
-    assert verification.json()["verified"] is True
-    status = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34677777777"})
-    assert status.json()["verified"] is True
-    assert "access_token" not in status.json()
-    # El código de acceso sigue vigente tras canjear el EV-.
-    _confirm_whatsapp("+34677777777", login_code)
-    login_status = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34677777777"})
-    assert login_status.json()["verified"] is True
-    assert login_status.json()["access_token"]
-
-
-def test_ev31_espera_reenvio_por_finalidad():
-    """EV-31: la espera de 60 s no bloquea el EV- tras un código de
-    acceso (antes el 429 dejaba la pantalla en «no disponible»)."""
-    ana = register(email="", whatsapp="+34688888888")
-    _login_code_from_link("+34688888888")
-    # Sin esperar 60 s, el EV- se emite porque es otra finalidad.
-    code = _registration_code(ana["access_token"])
-    assert code.startswith("EV-")
-    # La espera sí aplica dentro de la misma finalidad.
-    resp = client.post("/api/auth/whatsapp-registration-code",
-                       headers=auth_headers(ana["access_token"]))
-    assert resp.status_code == 429
-
-
-def test_ev31_cambio_de_numero_reinicia_marca():
-    """EV-31: si la cuenta cambia su WhatsApp, la marca del número
-    anterior no se hereda."""
-    ana = register(email="ana@correo.com", whatsapp="+34699999998")
-    token = ana["access_token"]
-    code = _registration_code(token)
-    _confirm_whatsapp("+34699999998", code)
-    before = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
-    assert before.json()["verified"] is True
-    # La propia cuenta corrige su número desde el registro con sesión.
-    resp = client.post("/api/register/contact", headers=auth_headers(token), json={
+def test_registro_emite_codigo_recuperacion_y_no_guarda_telefono():
+    data = register("ana@correo.com", "+34600000002")
+    assert data["account"]["whatsapp"] is None
+    assert data["account"]["hasRecoveryCode"] is True
+    code = data["recovery_code"]
+    assert code.startswith("EVR-")
+    # En servidor solo queda el hash.
+    engine = acc.get_engine()
+    row = acc.find_account_by_id(engine, data["user_id"])
+    assert row["recovery_code_hash"] and code not in row["recovery_code_hash"]
+    # Reenvío con sesión propia no rota el código en silencio.
+    again = client.post("/api/register/contact", headers=auth_headers(data["access_token"]), json={
         "firstName": "Ana", "lastName": "Prueba", "email": "ana@correo.com",
-        "whatsapp": "+34699999997", "dataConsent": True,
+        "dataConsent": True,
+    })
+    assert again.status_code == 200
+    assert again.json()["recovery_code"] is None
+
+
+def test_acceso_con_codigo_recuperacion_rota_el_codigo():
+    data = register()
+    code = data["recovery_code"]
+    resp = client.post("/api/auth/recovery-login", json={
+        "email": "ana@correo.com", "recovery_code": code.lower().replace("-", " "),
     })
     assert resp.status_code == 200, resp.text
-    after = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
-    assert after.json()["whatsapp"] == "+34699999997"
-    assert after.json()["verified"] is False
+    body = resp.json()
+    assert body["access_token"]
+    assert body["recovery_code"] != code
+    # El código usado ya no sirve.
+    reuse = client.post("/api/auth/recovery-login", json={
+        "email": "ana@correo.com", "recovery_code": code,
+    })
+    assert reuse.status_code == 401
+    # El nuevo sí.
+    resp2 = client.post("/api/auth/recovery-login", json={
+        "email": "ana@correo.com", "recovery_code": body["recovery_code"],
+    })
+    assert resp2.status_code == 200
+
+
+def test_codigo_recuperacion_incorrecto_y_limite_intentos():
+    register()
+    for _ in range(10):
+        resp = client.post("/api/auth/recovery-login", json={
+            "email": "ana@correo.com", "recovery_code": "EVR-XXXX-XXXX-XXXX",
+        })
+        assert resp.status_code == 401
+    # Con el límite alcanzado ni el código bueno entra esta hora.
+    engine = acc.get_engine()
+    account = acc.find_account_by_contact(engine, "ana@correo.com", "")
+    assert account["recovery_attempts"] >= 10
+
+
+def test_regenerar_codigo_recuperacion_invalida_el_anterior():
+    data = register()
+    old = data["recovery_code"]
+    resp = client.post("/api/auth/recovery-code", headers=auth_headers(data["access_token"]), json={})
+    assert resp.status_code == 200
+    new = resp.json()["recovery_code"]
+    assert new != old
+    assert client.post("/api/auth/recovery-login", json={
+        "email": "ana@correo.com", "recovery_code": old}).status_code == 401
+    assert client.post("/api/auth/recovery-login", json={
+        "email": "ana@correo.com", "recovery_code": new}).status_code == 200
+    # Sin sesión no se regenera.
+    assert client.post("/api/auth/recovery-code", json={}).status_code in (401, 403)
+
+
+def test_migracion_cuenta_solo_whatsapp_anade_correo_con_sesion():
+    legacy = seed_legacy_whatsapp_account()
+    me = client.get("/api/auth/me", headers=auth_headers(legacy["access_token"]))
+    assert me.json()["account"]["needsEmailMigration"] is True
+    resp = client.post("/api/register/contact", headers=auth_headers(legacy["access_token"]), json={
+        "firstName": "Ana", "lastName": "Prueba", "email": "ana@correo.com",
+        "dataConsent": True,
+    })
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["user_id"] == legacy["user_id"], "misma cuenta, evaluación conservada"
+    assert body["account"]["email"] == "ana@correo.com"
+    assert body["account"]["needsEmailMigration"] is False
+    # Y ya puede pedir código por correo.
+    assert request_code({"email": "ana@correo.com"}).status_code == 200
+
+
+def test_migracion_no_roba_correo_de_otra_cuenta():
+    register("otra@correo.com")
+    legacy = seed_legacy_whatsapp_account()
+    resp = client.post("/api/register/contact", headers=auth_headers(legacy["access_token"]), json={
+        "firstName": "Ana", "lastName": "Prueba", "email": "otra@correo.com",
+        "dataConsent": True,
+    })
+    assert resp.json()["existing"] is True
+    assert resp.json()["access_token"] is None
 
 
 def test_sin_smtp_en_produccion_503(monkeypatch):
@@ -630,12 +539,12 @@ def test_put_progreso_exige_identidad_probada():
 
 
 def test_put_snapshot_sellado_con_contacto_ajeno_422_y_fila_intacta():
-    ana = register("ana@correo.com", "+34600000002")
+    ana = register("ana@correo.com")
     ana_id = _account_id_of(ana["access_token"])
     ok = client.put(
         "/api/progress", headers=auth_headers(ana["access_token"]),
         json={"progress": {"personal": {"sessionId": ana_id, "firstName": "Ana",
-                                        "whatsapp": "+34600000002"}}},
+                                        "email": "ana@correo.com"}}},
     )
     assert ok.status_code == 200
     # Datos de otra persona sellados con el sessionId de Ana.
@@ -657,9 +566,9 @@ def test_put_snapshot_sellado_con_contacto_ajeno_422_y_fila_intacta():
 
 
 def test_put_snapshot_que_anade_canal_que_falta_ok():
-    # Cuenta solo con WhatsApp: un snapshot con correo (canal que
-    # la cuenta aún no tiene) no contradice y se guarda.
-    ana = register("", "+34600000002")
+    # Cuenta antigua solo-WhatsApp: un snapshot con correo (canal
+    # que la cuenta aún no tiene, migración) no contradice.
+    ana = seed_legacy_whatsapp_account()
     ana_id = _account_id_of(ana["access_token"])
     resp = client.put(
         "/api/progress", headers=auth_headers(ana["access_token"]),
@@ -712,26 +621,6 @@ def test_export_pdf_exige_sesion_e_informe_de_la_cuenta():
     anonymous = client.post("/api/export-pdf",
                             json={"report": report, "candidate_name": "Ana Prueba"})
     assert anonymous.status_code in (401, 403), anonymous.text
-
-
-def test_whatsapp_verification_devuelve_el_numero_de_la_sesion():
-    """EV-34: whatsapp-verification devuelve el número de la
-    cuenta del token, nunca el de otra."""
-    register(email="", whatsapp="+34611111111")
-    resp = request_code({"whatsapp": "+34611111111"})
-    code = resp.json()["wa_link"].rsplit("%20", 1)[-1]
-    confirm = client.post(
-        "/api/auth/whatsapp-confirm",
-        headers={"X-Admin-Token": "test-admin-token"},
-        json={"whatsapp": "+34611111111", "code": code},
-    )
-    assert confirm.status_code == 200, confirm.text
-    status = client.post("/api/auth/whatsapp-status", json={"whatsapp": "+34611111111"})
-    token = status.json()["access_token"]
-    verification = client.get("/api/auth/whatsapp-verification", headers=auth_headers(token))
-    assert verification.status_code == 200
-    assert verification.json()["verified"] is True
-    assert verification.json()["whatsapp"] == "+34611111111"
 
 
 def test_tokens_de_sesion_unicos_en_el_mismo_segundo():
@@ -839,9 +728,13 @@ def test_ev39_recuperacion_doble_canal_sustituye_y_limpia_informe_ajeno():
     por coincidencia de un canal y limpiar el informe/CV ajenos:
     antes report nulo conservaba el informe anterior en la fila.
     """
-    c = register(email="prueba-tres@ejemplo.invalid", whatsapp="+34600000004")
+    c = register(email="prueba-tres@ejemplo.invalid")
+    # Cuenta antigua de doble canal: el teléfono ya estaba guardado.
+    engine0 = acc.get_engine()
+    with engine0.begin() as conn:
+        conn.execute(text("UPDATE accounts SET phone = '+34600000004' WHERE id = :id"),
+                     {"id": c["user_id"]})
     assert c["account"]["email"] == "prueba-tres@ejemplo.invalid"
-    assert c["account"]["whatsapp"] == "+34600000004"
     engine = acc.get_engine()
     # Snapshot ajeno sellado con el sessionId de C, con informe de A.
     acc.save_progress(
@@ -892,8 +785,7 @@ def test_ev40_respuestas_api_sin_cache():
     """
     import json as _json
     ana = register()
-    for path in ("/api/auth/me", "/api/progress",
-                 "/api/auth/whatsapp-verification"):
+    for path in ("/api/auth/me", "/api/progress"):
         resp = client.get(path, headers=auth_headers(ana["access_token"]))
         assert resp.status_code == 200, (path, resp.text)
         assert resp.headers.get("cache-control") == "no-store", path

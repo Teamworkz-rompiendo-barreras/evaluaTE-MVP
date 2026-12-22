@@ -166,6 +166,13 @@ def _ensure_tables(engine) -> None:
         # snapshot borrado. Un acceso nuevo emite otro token.
         _add_column_if_missing(conn, "accounts", "deleted_token_hash", "VARCHAR(128)")
         _add_column_if_missing(conn, "accounts", "data_deleted_at", "VARCHAR(40)")
+        # Sin WhatsApp (auditoría 2026-12-22): código de recuperación
+        # personal guardado por la persona. Solo se guarda su HMAC,
+        # nunca en claro; se rota al usarlo o al regenerarlo.
+        _add_column_if_missing(conn, "accounts", "recovery_code_hash", "VARCHAR(128)")
+        _add_column_if_missing(conn, "accounts", "recovery_created_at", "VARCHAR(40)")
+        _add_column_if_missing(conn, "accounts", "recovery_attempts", "INTEGER")
+        _add_column_if_missing(conn, "accounts", "recovery_attempt_window", "VARCHAR(40)")
 
 
 def _add_column_if_missing(conn, table: str, column: str, definition: str) -> None:
@@ -242,21 +249,29 @@ def contact_key_for(email: str, whatsapp: str) -> Optional[str]:
     return None
 
 
-def validate_login_contact(email: str, whatsapp: str) -> Dict[str, str]:
-    """Mismo estilo de errores por campo que EV-02."""
+def validate_login_contact(email: str, whatsapp: str = "") -> Dict[str, str]:
+    """Acceso solo por correo (auditoría WhatsApp 2026-12-22).
+
+    WhatsApp ya no es canal de acceso ni de confirmación: si llega
+    un número sin correo se responde con el aviso de migración, sin
+    revelar si existe una cuenta con ese número.
+    """
     errors: Dict[str, str] = {}
     email_n = normalize_email(email)
-    phone_n = normalize_phone(whatsapp)
-    if not email_n and not phone_n:
-        msg = "Deja al menos un medio de contacto: correo o WhatsApp."
-        errors["email"] = msg
-        errors["whatsapp"] = msg
-        errors["contact"] = msg
+    if not email_n:
+        if normalize_phone(whatsapp):
+            msg = ("Ya no usamos WhatsApp para acceder. Entra con tu correo; "
+                   "si tu cuenta se creó solo con WhatsApp, escríbenos a "
+                   "hola@teamworkz.co y te ayudamos a pasarla a correo sin "
+                   "perder tu evaluación.")
+            errors["contact"] = msg
+            errors["email"] = "Escribe tu correo electrónico para acceder."
+            return errors
+        errors["email"] = "Escribe tu correo electrónico para acceder."
+        errors["contact"] = errors["email"]
         return errors
-    if email_n and not _EMAIL_RE.match(email_n):
+    if not _EMAIL_RE.match(email_n):
         errors["email"] = "Escribe un correo válido, por ejemplo nombre@correo.com."
-    if phone_n and not _E164_RE.match(phone_n):
-        errors["whatsapp"] = "Escribe tu número de 9 dígitos, por ejemplo 600 000 000. Si es de otro país, añade el prefijo, por ejemplo +351 912 345 678."
     return errors
 
 
@@ -289,60 +304,56 @@ def find_account_by_id(engine, account_id: str) -> Optional[Dict[str, Any]]:
 
 
 def create_or_link_account(engine, first_name: str, last_name: str,
-                           email: str, whatsapp: str,
+                           email: str, whatsapp: str = "",
                            authenticated_account_id=None):
-    """Crea la cuenta o enlaza el contacto con la existente.
+    """Crea la cuenta por correo o enlaza con la existente.
 
-    Devuelve (cuenta, ya_existia). Señalar la cuenta existente es
-    imprescindible: el registro no debe emitir sesión de una cuenta
-    ajena solo por conocer su correo o WhatsApp (EV-23).
+    Sin WhatsApp (2026-12-22): las cuentas nuevas no guardan
+    teléfono aunque el cliente lo envíe (minimización). Una cuenta
+    antigua solo-WhatsApp con sesión válida puede añadir su correo
+    aquí (migración): el correo nuevo se vincula a esa misma cuenta
+    y su evaluación se conserva. Sin sesión de esa cuenta, conocer
+    un contacto ajeno no da ningún derecho (EV-23).
+    Devuelve (cuenta, ya_existia).
     """
     email_n = normalize_email(email) or None
-    phone_n = normalize_phone(whatsapp) or None
-    account = find_account_by_contact(engine, email_n or "", phone_n or "")
     now = _iso(_now())
+    if authenticated_account_id:
+        own = find_account_by_id(engine, authenticated_account_id)
+        if own:
+            if email_n and normalize_email(own.get("email") or "") != email_n:
+                owner = find_account_by_contact(engine, email_n, "")
+                if owner and owner["id"] != own["id"]:
+                    return owner, True
+            updates = {}
+            if email_n and not own.get("email"):
+                updates["email"] = email_n
+            if first_name:
+                updates["first_name"] = first_name
+            if last_name:
+                updates["last_name"] = last_name
+            if updates:
+                assignments = ", ".join(f"{k} = :{k}" for k in updates)
+                with engine.begin() as conn:
+                    conn.execute(
+                        text(f"UPDATE accounts SET {assignments} WHERE id = :id"),
+                        {**updates, "id": own["id"]},
+                    )
+                own.update(updates)
+            return own, True
+    account = find_account_by_contact(engine, email_n or "", "")
     if account:
-        # EV-23: sin sesión válida de esta misma cuenta, el registro
-        # no toca su perfil ni sus canales: conocer el contacto de
-        # otra persona no da ningún derecho sobre su cuenta.
-        if authenticated_account_id != account["id"]:
-            return account, True
-        updates = {}
-        if email_n and not account.get("email"):
-            updates["email"] = email_n
-        if phone_n and phone_n != account.get("phone"):
-            # EV-31: la propia cuenta (sesión válida de esta cuenta)
-            # puede corregir su WhatsApp; la marca de confirmado era
-            # del número anterior y se reinicia. Nunca se toma el
-            # número de otra cuenta.
-            owner = find_account_by_contact(engine, "", phone_n)
-            if not owner or owner["id"] == account["id"]:
-                updates["phone"] = phone_n
-                updates["whatsapp_verified_at"] = None
-        if first_name:
-            updates["first_name"] = first_name
-        if last_name:
-            updates["last_name"] = last_name
-        if updates:
-            assignments = ", ".join(f"{k} = :{k}" for k in updates)
-            with engine.begin() as conn:
-                conn.execute(
-                    text(f"UPDATE accounts SET {assignments} WHERE id = :id"),
-                    {**updates, "id": account["id"]},
-                )
-            account.update(updates)
         return account, True
     account_id = f"acc_{uuid.uuid4().hex}"
     with engine.begin() as conn:
         conn.execute(
             text("INSERT INTO accounts (id, email, phone, first_name, last_name, created_at) "
-                 "VALUES (:id, :email, :phone, :fn, :ln, :created)"),
-            {"id": account_id, "email": email_n, "phone": phone_n,
+                 "VALUES (:id, :email, NULL, :fn, :ln, :created)"),
+            {"id": account_id, "email": email_n,
              "fn": first_name or None, "ln": last_name or None, "created": now},
         )
-    return ({"id": account_id, "email": email_n, "phone": phone_n,
+    return ({"id": account_id, "email": email_n, "phone": None,
              "first_name": first_name, "last_name": last_name, "created_at": now}, False)
-
 
 def public_account(account: Dict[str, Any]) -> Dict[str, Any]:
     return {
@@ -351,8 +362,11 @@ def public_account(account: Dict[str, Any]) -> Dict[str, Any]:
         "whatsapp": account.get("phone"),
         "firstName": account.get("first_name"),
         "lastName": account.get("last_name"),
-        # EV-31: marca persistente de WhatsApp confirmado.
+        # EV-31: marca histórica; WhatsApp ya no se usa para acceder.
         "whatsappVerified": bool(account.get("phone") and account.get("whatsapp_verified_at")),
+        # Migración sin WhatsApp: cuenta antigua sin correo.
+        "needsEmailMigration": bool(account.get("phone") and not account.get("email")),
+        "hasRecoveryCode": bool(account.get("recovery_code_hash")),
     }
 
 
@@ -593,6 +607,77 @@ def find_verified_code(engine, contact_key: str, purpose: str = PURPOSE_LOGIN) -
 
 
 # ---------------------------------------------------------------------------
+# Código de recuperación personal (sin WhatsApp, 2026-12-22)
+# ---------------------------------------------------------------------------
+
+RECOVERY_MAX_ATTEMPTS_PER_HOUR = 10
+_RECOVERY_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+
+def generate_recovery_code() -> str:
+    """Código largo guardado por la persona: EVR-XXXX-XXXX-XXXX."""
+    groups = ["".join(secrets.choice(_RECOVERY_ALPHABET) for _ in range(4)) for _ in range(3)]
+    return "EVR-" + "-".join(groups)
+
+
+def normalize_recovery_code(code: str) -> str:
+    compact = re.sub(r"[\s-]", "", (code or "").strip().upper())
+    if compact.startswith("EVR"):
+        compact = compact[3:]
+    return compact
+
+
+def _recovery_hash(account_id: str, code: str) -> str:
+    return hmac.new(
+        SECRET_KEY.encode(),
+        f"recovery:{account_id}:{normalize_recovery_code(code)}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def issue_recovery_code(engine, account_id: str) -> str:
+    """Emite/rota el código de recuperación. Invalida el anterior."""
+    code = generate_recovery_code()
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE accounts SET recovery_code_hash = :h, "
+                 "recovery_created_at = :now, recovery_attempts = 0, "
+                 "recovery_attempt_window = NULL WHERE id = :id"),
+            {"h": _recovery_hash(account_id, code), "now": _iso(_now()), "id": account_id},
+        )
+    return code
+
+
+def verify_recovery_code(engine, email: str, code: str):
+    """Comprueba correo + código de recuperación.
+
+    Devuelve la cuenta si es válido. Límite de 10 intentos por hora
+    y cuenta; respuesta genérica fuera (anti-enumeración).
+    """
+    account = find_account_by_contact(engine, email, "")
+    if not account or not account.get("recovery_code_hash"):
+        return None
+    now = _now()
+    window = _parse_iso(account.get("recovery_attempt_window"))
+    attempts = account.get("recovery_attempts") or 0
+    if not window or (now - window).total_seconds() >= 3600:
+        window = now
+        attempts = 0
+    if attempts >= RECOVERY_MAX_ATTEMPTS_PER_HOUR:
+        return None
+    candidate = _recovery_hash(account["id"], code)
+    if not hmac.compare_digest(str(account["recovery_code_hash"]), candidate):
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE accounts SET recovery_attempts = :a, "
+                     "recovery_attempt_window = :w WHERE id = :id"),
+                {"a": attempts + 1, "w": _iso(window), "id": account["id"]},
+            )
+        return None
+    return account
+
+
+# ---------------------------------------------------------------------------
 # Progreso por cuenta
 # ---------------------------------------------------------------------------
 
@@ -680,7 +765,9 @@ def delete_account_data(engine, account_id: str, deleted_token: str = "") -> Non
         conn.execute(text("DELETE FROM account_progress WHERE account_id = :id"), {"id": account_id})
         conn.execute(text("DELETE FROM login_codes WHERE account_id = :id"), {"id": account_id})
         conn.execute(
-            text("UPDATE accounts SET deleted_token_hash = :h, data_deleted_at = :now WHERE id = :id"),
+            text("UPDATE accounts SET deleted_token_hash = :h, data_deleted_at = :now, "
+                 "recovery_code_hash = NULL, recovery_created_at = NULL, "
+                 "recovery_attempts = 0, recovery_attempt_window = NULL WHERE id = :id"),
             {"h": token_hash(deleted_token) if deleted_token else None,
              "now": _iso(_now()), "id": account_id},
         )

@@ -76,7 +76,7 @@ const ChoiceScene: React.FC<ChoiceSceneProps> = ({
                     value={option.id}
                     checked={checked}
                     onChange={() => { setSelectedOption(option.id); setError(''); }}
-                    className="w-6 h-6 min-w-6 shrink-0 text-blue-700 focus:ring-4 focus:ring-blue-300"
+                    className="w-6 h-6 min-w-6 shrink-0"
                   />
                   {option.icon && <span className="text-2xl" aria-hidden="true">{option.icon}</span>}
                   <span

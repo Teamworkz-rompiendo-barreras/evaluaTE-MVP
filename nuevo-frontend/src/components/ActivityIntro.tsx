@@ -79,7 +79,7 @@ export default function ActivityIntro({
                   value={opt.id}
                   checked={exampleChoice === opt.id}
                   onChange={() => setExampleChoice(opt.id)}
-                  className="w-6 h-6 min-w-6 shrink-0 text-blue-700 focus:ring-4 focus:ring-blue-300"
+                  className="w-6 h-6 min-w-6 shrink-0"
                 />
                 <span className="dark:text-gray-100">{opt.text}</span>
               </label>
