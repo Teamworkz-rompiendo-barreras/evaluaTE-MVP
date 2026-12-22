@@ -889,7 +889,7 @@ export default function ResultadosPage() {
               </p>
               <p>
                 Si algo no te representa, puedes repetir las actividades o escribirnos a{' '}
-                <a href="mailto:contacto@teamworkz.co" className="underline font-semibold">contacto@teamworkz.co</a>{' '}
+                <a href="mailto:hola@teamworkz.co" className="underline font-semibold">hola@teamworkz.co</a>{' '}
                 para pedir revisión humana. Tu informe es tuyo: compártelo solo con quien tú decidas.
               </p>
             </div>

@@ -203,7 +203,7 @@ def build_report_html(report: dict, candidate_name: str) -> str:
 <section class="nota">
   <h2>Cómo se ha generado este informe</h2>
   <p>Este informe se ha generado automáticamente a partir de tus respuestas en las actividades y de tu CV, {metodo_txt}.</p>
-  <p>Las bandas de evidencia resumen tus respuestas en cada actividad (práctica sin puntuar y 5 escenas). Son una orientación para tu búsqueda de empleo: no predicen si conseguirás un trabajo y ninguna empresa decide solo con este informe. Si algo no te representa, puedes pedir revisión humana escribiendo a contacto@teamworkz.co.</p>
+  <p>Las bandas de evidencia resumen tus respuestas en cada actividad (práctica sin puntuar y 5 escenas). Son una orientación para tu búsqueda de empleo: no predicen si conseguirás un trabajo y ninguna empresa decide solo con este informe. Si algo no te representa, puedes pedir revisión humana escribiendo a hola@teamworkz.co.</p>
 </section>
 </body>
 </html>"""

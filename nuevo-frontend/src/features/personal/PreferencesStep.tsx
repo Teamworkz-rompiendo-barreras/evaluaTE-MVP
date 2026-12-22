@@ -142,7 +142,7 @@ export default function PreferencesStep() {
       >
         {/* EV-05: misma cabecera que el paso 1 */}
         <div className="flex justify-center">
-          <img src={logo} alt="Teamworkz" className="h-16" />
+          <img src={logo} alt="Teamworkz" className="h-16 bg-teamworkz-navy rounded px-3 py-2" />
         </div>
 
         <ProgressBar current={2} total={2} />

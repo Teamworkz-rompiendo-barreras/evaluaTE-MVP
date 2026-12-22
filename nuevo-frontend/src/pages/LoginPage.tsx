@@ -200,7 +200,7 @@ export default function LoginPage() {
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4">
       <main className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 space-y-6">
         <div className="flex justify-center">
-          <img src={logo} alt="Teamworkz" className="h-16" />
+          <img src={logo} alt="Teamworkz" className="h-16 bg-teamworkz-navy rounded px-3 py-2" />
         </div>
         <h1 className="text-2xl font-bold text-center dark:text-gray-100">Accede a tu evaluación</h1>
         <p className="text-center text-sm text-gray-600 dark:text-gray-400">

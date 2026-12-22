@@ -421,7 +421,7 @@ const DatosPersonalesPage: React.FC = () => {
         <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4 transition-colors">
           <div className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 text-center" role="alert">
             <div className="flex justify-center mb-6">
-              <img src={logo} alt="Teamworkz" className="h-16" />
+              <img src={logo} alt="Teamworkz" className="h-16 bg-teamworkz-navy rounded px-3 py-2" />
             </div>
             <h1 className="text-xl font-bold dark:text-gray-100 mb-3">No hemos podido comprobar tu sesión</h1>
             <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
@@ -444,7 +444,7 @@ const DatosPersonalesPage: React.FC = () => {
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4 transition-colors">
         <div className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 text-center" role="status" aria-live="polite">
           <div className="flex justify-center mb-6">
-            <img src={logo} alt="Teamworkz" className="h-16" />
+            <img src={logo} alt="Teamworkz" className="h-16 bg-teamworkz-navy rounded px-3 py-2" />
           </div>
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4" aria-hidden="true" />
           <p className="text-gray-700 dark:text-gray-200 font-medium">Cargando tu evaluación…</p>
@@ -461,7 +461,7 @@ const DatosPersonalesPage: React.FC = () => {
       <form onSubmit={handleSubmit(onSubmit, focusSummary)} className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 space-y-6 relative z-10 transition-colors" noValidate>
 
         <div className="flex justify-center">
-          <img src={logo} alt="Teamworkz" className="h-16" />
+          <img src={logo} alt="Teamworkz" className="h-16 bg-teamworkz-navy rounded px-3 py-2" />
         </div>
 
         <ProgressBar current={1} total={2} />
