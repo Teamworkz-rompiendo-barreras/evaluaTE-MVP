@@ -830,3 +830,49 @@ def test_ev38_motor_se_recupera_tras_fallo_de_inicializacion(monkeypatch, tmp_pa
     assert engine is not None
     assert acc._engine_ready is True
     assert acc.get_engine() is engine
+
+
+def test_ev39_recuperacion_doble_canal_sustituye_y_limpia_informe_ajeno():
+    """EV-39 (E2E 2026-12-22): C tiene correo y WhatsApp, su fila
+    guardaba el snapshot de A (con su informe) y el paso 1 se
+    envió solo por WhatsApp. El PUT de sustitución debe aceptarse
+    por coincidencia de un canal y limpiar el informe/CV ajenos:
+    antes report nulo conservaba el informe anterior en la fila.
+    """
+    c = register(email="prueba-tres@ejemplo.invalid", whatsapp="+34600000004")
+    assert c["account"]["email"] == "prueba-tres@ejemplo.invalid"
+    assert c["account"]["whatsapp"] == "+34600000004"
+    engine = acc.get_engine()
+    # Snapshot ajeno sellado con el sessionId de C, con informe de A.
+    acc.save_progress(
+        engine, c["user_id"],
+        progress={"personal": {
+            "sessionId": c["user_id"], "firstName": "Prueba Login",
+            "email": "", "whatsapp": "+34600000002",
+        }, "completedGames": ["toma-decisiones"]},
+        cv={"cvFile": {"fileName": "cv-a.pdf", "fileContent": "x"}, "cvAnalysis": None},
+        report={"titular": "Prueba Login"},
+    )
+    # Paso 1 de recuperación solo por WhatsApp (sin correo).
+    resp = client.put("/api/progress", headers=auth_headers(c["access_token"]), json={
+        "progress": {"personal": {
+            "sessionId": c["user_id"], "contactKey": "whatsapp:+34600000004",
+            "firstName": "Prueba Tres", "lastName": "E2E",
+            "email": "", "whatsapp": "+34600000004",
+        }, "completedGames": []},
+        "cv": {"cvFile": None, "cvAnalysis": None},
+        "report": None,
+    })
+    assert resp.status_code == 200, resp.text
+    got = client.get("/api/progress", headers=auth_headers(c["access_token"]))
+    assert got.status_code == 200
+    body = got.json()
+    assert body["progress"]["personal"]["firstName"] == "Prueba Tres"
+    assert body["report"] is None, "el informe ajeno no sobrevive a la sustitución"
+    assert body["cv"] == {"cvFile": None, "cvAnalysis": None}
+    # El guardado parcial de /api/analyze (solo informe) sigue
+    # fusionando sin tocar el progreso.
+    acc.save_progress(engine, c["user_id"], report={"titular": "Prueba Tres"})
+    body = client.get("/api/progress", headers=auth_headers(c["access_token"])).json()
+    assert body["report"] == {"titular": "Prueba Tres"}
+    assert body["progress"]["personal"]["firstName"] == "Prueba Tres"

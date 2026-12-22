@@ -537,10 +537,11 @@ async def put_progress(request: Request, account_id: str = Depends(_require_acco
         )
         if contradicts or not matches:
             _reject()
-    acc.save_progress(
-        engine, account_id,
-        progress=updates.get("progress"), cv=updates.get("cv"), report=updates.get("report"),
-    )
+    # EV-39: solo se pasan las claves presentes en el cuerpo.
+    # Un PUT completo con report nulo limpia el informe guardado
+    # (p. ej. el de un snapshot ajeno sustituido en recuperación);
+    # una clave ausente no toca lo guardado.
+    acc.save_progress(engine, account_id, **updates)
     return {"status": "guardado"}
 
 

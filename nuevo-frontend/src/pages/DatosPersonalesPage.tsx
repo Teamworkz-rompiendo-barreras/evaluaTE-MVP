@@ -52,7 +52,7 @@ const DatosPersonalesPage: React.FC = () => {
   // la cuenta: un sessionId sellado sobre campos de otra persona
   // no convierte esos campos en propios.
   const tokenInfo = getTokenInfo(getStoredToken());
-  const { recoveryNeeded, syncPending, syncFailed, retrySync, identityVerified, loading: authLoading, saveError, syncNow, account } = useAuth();
+  const { recoveryNeeded, syncPending, syncFailed, retrySync, identityVerified, loading: authLoading, saveError, syncNow, adoptAccount, account } = useAuth();
   // EV-30/EV-34: identidad válida para prerrellenar exige
   // prueba completa con sesión de cuenta: la cuenta cargada es
   // la del token, la sincronización probó la identidad y el
@@ -338,6 +338,16 @@ const DatosPersonalesPage: React.FC = () => {
           // Sin conexión en la subida inmediata: la verificación
           // posterior decide si se guardó o se muestra el error.
         }
+        // EV-39: la respuesta del registro ya trae la cuenta
+        // confirmada (canales incluidos, también en doble
+        // canal). Adoptarla antes de guardar el token evita el
+        // /me duplicado de la ráfaga del paso 1 y garantiza que
+        // la puerta del paso 2 puede abrir aunque /me falle:
+        // sin cuenta cargada, la recuperación guardaba el
+        // progreso pero preferencias quedaba en terminal.
+        if (result?.account?.id === result.user_id) {
+          adoptAccount(result.account);
+        }
         storeToken(result.access_token, result.user_id ?? '');
         // EV-33: antes de avanzar se verifica que el servidor ya
         // guarda el estado propio (la subida inmediata o la
@@ -349,7 +359,7 @@ const DatosPersonalesPage: React.FC = () => {
         // persona lo ve aquí, conserva lo escrito y reintenta
         // enviando de nuevo; si se guardó (aunque la subida
         // inmediata hubiera fallado), se avanza sin error falso.
-        const verified = await syncNow();
+        const verified = await syncNow(result?.account ?? null);
         // La verificación también exige que el estado guardado
         // siga siendo el que la persona acaba de enviar: si la
         // sincronización hidrató un snapshot propio anterior
