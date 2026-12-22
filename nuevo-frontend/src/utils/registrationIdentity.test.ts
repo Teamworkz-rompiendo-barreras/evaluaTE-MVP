@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { contactFormResetAction, isOwnSessionResubmit, shouldKeepLocalStateOnResubmit, shouldResetForNewIdentity, shouldShowPreviousSessionBanner } from './registrationIdentity.ts';
+import { contactFormResetAction, isOwnSessionResubmit, shouldKeepLocalStateOnResubmit, shouldResetForNewIdentity, shouldShowPreviousSessionBanner, latchPreviousSessionBanner } from './registrationIdentity.ts';
 
 // EV-25: el reenvío del paso 1 con sesión propia no reinicia el
 // estado, aunque el sessionId local sea legacy o contaminado.
@@ -118,4 +118,29 @@ test('EV-35 sin tocar el formulario, ganar identidad prerrellena y perderla vac�
 test('EV-35 otra cuenta distinta probada sustituye los valores aunque esté tocado', () => {
   assert.equal(contactFormResetAction({ prevOwner: 'acc_a', nextOwner: 'acc_c', isDirty: true }), 'reset-prefill');
   assert.equal(contactFormResetAction({ prevOwner: 'acc_c', nextOwner: 'acc_c', isDirty: true }), 'keep');
+});
+
+test('la elección de sesión anterior no desaparece cuando la sincronización termina', () => {
+  // Secuencia del feedback: estado previo en el dispositivo, la
+  // ventana se muestra; la sync completa (descarta/hidrata el
+  // estado local o verifica identidad) y la condición en vivo
+  // pasa a false. La elección debe permanecer hasta elegir.
+  let shown = latchPreviousSessionBanner(false, shouldShowPreviousSessionBanner({
+    hasAccountToken: false, hasPreviousSessionData: true, dismissed: false, recoveryNeeded: false,
+  }), false);
+  assert.equal(shown, true, 'con estado previo se ofrece la elección');
+  shown = latchPreviousSessionBanner(shown, shouldShowPreviousSessionBanner({
+    hasAccountToken: true, hasPreviousSessionData: false, dismissed: false, recoveryNeeded: false,
+  }), false);
+  assert.equal(shown, true, 'la sync no desmonta la elección sin que la persona elija');
+  shown = latchPreviousSessionBanner(shown, shouldShowPreviousSessionBanner({
+    hasAccountToken: false, hasPreviousSessionData: false, dismissed: false, recoveryNeeded: true,
+  }), false);
+  assert.equal(shown, true, 'ni la recuperación la pisa una vez mostrada');
+  shown = latchPreviousSessionBanner(shown, false, true);
+  assert.equal(shown, false, 'solo desaparece cuando la persona elige');
+});
+
+test('sin estado previo la elección nunca aparece por el latch', () => {
+  assert.equal(latchPreviousSessionBanner(false, false, false), false);
 });
