@@ -19,6 +19,7 @@ import { GAME_NAME_MAP } from '../config/reportConfig';
 import { contactsContradict, contactsMatch, getStoredToken, getTokenInfo } from '../utils/session';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 import { usePageTitle } from '../hooks/usePageTitle';
+import { bandForSkill } from '../utils/evidenceBands';
 
 interface AdvancedReport {
   // EV-10: 'ia' si el texto se redactó con modelo de IA, 'reglas' si no
@@ -149,8 +150,8 @@ export default function ResultadosPage() {
   // EV-09: bandas orientativas derivadas de la puntuación de cada
   // competencia (mismos umbrales que ya usa el motor: 45/70). No son
   // baremos poblacionales: describen tus respuestas en las actividades.
-  const bandFor = (score: number): string =>
-    score >= 70 ? 'Sólido' : score >= 45 ? 'Funcional' : 'En desarrollo';
+  // Resiliencia y Empatía usan bandas de evidencia (0-10).
+  const bandFor = bandForSkill;
   const [errorIa, setErrorIa] = useState<string>('');
   
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -651,7 +652,7 @@ export default function ResultadosPage() {
                       <div key={cIdx} className="border-b border-gray-50 dark:border-slate-700 pb-3 last:border-0 w-full">
                         <div className="flex justify-between items-end mb-1">
                           <span className="text-sm font-bold text-gray-800 dark:text-white">{formatText(comp.nombre)}</span>
-                          <span className="text-[10px] font-black text-[#374BA6] dark:text-slate-900 bg-blue-50 dark:bg-blue-200 px-2 py-0.5 rounded">{bandFor(comp.puntuacion || 0)} · {comp.puntuacion || 0}/100</span>
+                          <span className="text-[10px] font-black text-[#374BA6] dark:text-slate-900 bg-blue-50 dark:bg-blue-200 px-2 py-0.5 rounded">{bandFor(comp.puntuacion || 0, comp.nombre)} · {comp.puntuacion || 0}/100</span>
                         </div>
                         <div className="w-full bg-gray-200 dark:bg-slate-700 rounded-full h-1.5 mb-2" aria-hidden="true">
                           <div className="bg-[#374BA6] dark:bg-blue-400 h-1.5 rounded-full" style={{ width: `${comp.puntuacion || 0}%` }}></div>

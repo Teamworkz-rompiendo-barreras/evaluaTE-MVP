@@ -33,15 +33,19 @@ export const useGameController = () => {
   const handleCompleteGame = useCallback(() => {
     if (!currentGame) return;
     // Calcular puntuación del juego
-    const totalScore = gameLogs.reduce((sum, log) => {
+    // La práctica y la pantalla final no puntúan: la media es solo de
+    // escenas puntuables (en Resiliencia y Empatía, evidencia 0-2 por
+    // escena, máximo 10, expresada como score 0-100).
+    const scoredLogs = gameLogs.filter(log => {
       const scene = currentGame.scenes.find(s => s.id === log.sceneId);
-      if (scene?.options) {
-        const option = scene.options.find(o => o.id === log.selectedOptionId);
-        return sum + (option?.score || 0);
-      }
-      return sum;
+      return scene && !scene.practice && scene.id !== 'game-complete';
+    });
+    const totalScore = scoredLogs.reduce((sum, log) => {
+      const scene = currentGame.scenes.find(s => s.id === log.sceneId);
+      const option = scene?.options?.find(o => o.id === log.selectedOptionId);
+      return sum + (option?.score || 0);
     }, 0);
-    const averageScore = gameLogs.length > 0 ? totalScore / gameLogs.length : 0;
+    const averageScore = scoredLogs.length > 0 ? totalScore / scoredLogs.length : 0;
     // Calcular confianza como porcentaje (0-100)
     const confidence = Math.round(averageScore); // Si averageScore ya es 0-100
     // Helper para tipado estricto

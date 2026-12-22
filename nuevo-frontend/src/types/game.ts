@@ -37,6 +37,8 @@ export interface GameScene {
   visualConfig?: VisualConfig;
   timeLimit?: number; // en segundos
   adaptiveHelp?: boolean;
+  /** Escena de práctica: se responde igual, pero no puntúa. */
+  practice?: boolean;
   nextSceneId?: string;
 }
 
@@ -45,6 +47,8 @@ export interface GameOption {
   text: string;
   icon?: string;
   score: number; // 0-100
+  /** Evidencia 0-2 en competencias reescritas (score = evidence * 50). */
+  evidence?: 0 | 1 | 2;
   feedback?: string;
   nextSceneId?: string;
 }

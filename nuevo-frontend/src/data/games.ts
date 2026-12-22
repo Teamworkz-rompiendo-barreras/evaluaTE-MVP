@@ -1,4 +1,4 @@
-import { Game, GameProgress } from '../types/game';
+import type { Game, GameProgress } from '../types/game.ts';
 
 export const games: Game[] = [
   {
@@ -424,81 +424,100 @@ export const games: Game[] = [
   },
   {
     id: 'resilience-flexibility',
-    title: 'Resiliencia y Flexibilidad',
-    subtitle: 'Día 6',
-    description: 'Hoy surgen cambios inesperados, errores y tareas nuevas de última hora. ¿Cómo te adaptas?',
+    title: 'Resiliencia y flexibilidad',
+    subtitle: 'Día 6 · Recuperar una vía de trabajo viable tras un cambio, un error o más carga',
+    description: 'Situaciones laborales con cambios, errores y aumento de carga. No hay tiempo límite y puedes pausar.',
     softSkill: 'Resiliencia y flexibilidad',
     day: 'Lunes',
-    scenario: 'Sexto día en IntegraPro. Te enfrentas a cambios y retos imprevistos.',
+    scenario: 'Cambios y retos imprevistos en el trabajo.',
     icon: '🔄',
     color: '#F2A6D1',
     completed: false,
     logs: [],
     scenes: [
       {
+        id: 'practica',
+        title: 'Práctica (no puntúa)',
+        description: 'La reunión de las 12:00 cambia de planta. Te avisan por chat 20 minutos antes.',
+        type: 'choice',
+        practice: true,
+        options: [
+          { id: 'nota', text: 'Apuntas la dirección y sales con tiempo.', score: 0, evidence: 0 },
+          { id: 'en-linea', text: 'Preguntas por chat si puedes seguirla en línea.', score: 0, evidence: 0 },
+          { id: 'acompanamiento', text: 'Pides que alguien te acompañe la primera vez.', score: 0, evidence: 0 },
+          { id: 'seguir', text: 'Sigues a otra persona del equipo.', score: 0, evidence: 0 },
+        ],
+        nextSceneId: 'prueba-1'
+      },
+      {
         id: 'prueba-1',
-        title: 'Prueba 1',
-        description: 'Te avisan de que han cambiado una tarea que ya tenías casi terminada.',
+        title: 'Escena 1 de 5',
+        description: 'Informe para mañana a las 10:00. Tu responsable escribe por correo: cambian dos apartados. El resto sirve.',
         type: 'choice',
         options: [
-          { id: 'interrogacion', text: 'Preguntas por qué han hecho el cambio y te cuesta aceptarlo. ❓', score: 50 },
-          { id: 'cara-triste', text: 'Te frustras y prefieres que lo haga otra persona. 😞', score: 20 },
-          { id: 'flecha-circulo', text: 'Te adaptas, revisas lo hecho y lo modificas sin problema. 🔄', score: 100 }
+          { id: 'aclarar', text: 'Respondes preguntando qué resultado deben lograr esos apartados y rehaces solo eso.', score: 100, evidence: 2 },
+          { id: 'desde-cero', text: 'Rehaces todo el informe desde cero.', score: 50, evidence: 1 },
+          { id: 'copia-plan', text: 'Haces una copia, marcas las partes afectadas y escribes un plan breve.', score: 100, evidence: 2 },
+          { id: 'apartar', text: 'Apartas el informe hasta sentirte capaz, sin avisar.', score: 0, evidence: 0 },
         ],
         nextSceneId: 'prueba-2'
       },
       {
         id: 'prueba-2',
-        title: 'Prueba 2',
-        description: 'Cometes un error y, aunque un poco tarde, te das cuenta.',
+        title: 'Escena 2 de 5',
+        description: 'Ayer copiaste mal tres códigos. Los pedidos salen hoy a las 16:00 y hay tiempo. Una compañera está en otra sala y podéis hablar por chat.',
         type: 'choice',
         options: [
-          { id: 'telefono', text: 'Lo avisas pero dejas que lo corrija otra persona. ☎️', score: 50 },
-          { id: 'manos-cara', text: 'Intentas ocultarlo o te bloqueas. 🙈', score: 20 },
-          { id: 'mano-levantada', text: 'Lo reconoces, buscas cómo solucionarlo y avisas. ✋', score: 100 }
+          { id: 'corregir-avisar', text: 'Corriges los códigos y avisas por chat de qué ha cambiado.', score: 100, evidence: 2 },
+          { id: 'lista-revisar', text: 'Avisas por chat, corriges y envías la lista para que la revisen.', score: 100, evidence: 2 },
+          { id: 'pedir-sin-datos', text: 'Pides a tu compañera que lo corrija, sin decirle qué códigos son.', score: 50, evidence: 1 },
+          { id: 'esperar', text: 'Esperas a que alguien lo detecte.', score: 0, evidence: 0 },
         ],
         nextSceneId: 'prueba-3'
       },
       {
         id: 'prueba-3',
-        title: 'Prueba 3',
-        description: 'Te piden hacer una tarea urgente que nunca has hecho.',
+        title: 'Escena 3 de 5',
+        description: 'Te piden una hoja de cálculo nueva en 2 horas. Nunca has usado esa plantilla. Hay una guía escrita de 2 páginas y una compañera experta por videollamada.',
         type: 'choice',
         options: [
-          { id: 'libro-abierto', text: 'Lo intentas, pides instrucciones y te adaptas. 📖', score: 100 },
-          { id: 'dos-personas', text: 'Prefieres que alguien con experiencia lo haga. 👥', score: 50 },
-          { id: 'cruz', text: 'Dices que no puedes y te retiras. ❌', score: 20 }
+          { id: 'guia', text: 'Sigues la guía paso a paso y marcas los pasos hechos.', score: 100, evidence: 2 },
+          { id: 'reparto', text: 'Tu compañera hace la hoja y tú preparas los datos.', score: 100, evidence: 2 },
+          { id: 'sin-guia', text: 'Empiezas sin leer la guía.', score: 50, evidence: 1 },
+          { id: 'limite-alternativas', text: 'Escribes por chat: «No sé usarla. Puedo seguir la guía o preparar los datos, ¿qué prefieres?».', score: 100, evidence: 2 },
         ],
         nextSceneId: 'prueba-4'
       },
       {
         id: 'prueba-4',
-        title: 'Prueba 4',
-        description: 'Hoy hay mucho más trabajo de lo habitual.',
+        title: 'Escena 4 de 5',
+        description: 'La carga sube de 20 a 35 pedidos. Salen mañana. Tu responsable está en una reunión y podéis hablar por chat interno.',
         type: 'choice',
         options: [
-          { id: 'mano-levantada', text: 'Haces lo que puedes y pides ayuda si te desbordas. ✋', score: 50 },
-          { id: 'exclamacion', text: 'Te agobias y no sabes por dónde empezar. ❗', score: 20 },
-          { id: 'lista-check', text: 'Priorizar, organizar y mantener la calma. ✅', score: 100 }
+          { id: 'orden-salida', text: 'Ordenas los pedidos por hora de salida y empiezas por los primeros.', score: 100, evidence: 2 },
+          { id: 'renegociar', text: 'Escribes: «Puedo hacer unos 25. ¿Qué 10 pasan a otra persona o a mañana?».', score: 100, evidence: 2 },
+          { id: 'sin-pausa', text: 'Intentas hacer los 35 sin pausa.', score: 50, evidence: 1 },
+          { id: 'faciles', text: 'Empiezas por los pedidos más fáciles.', score: 50, evidence: 1 },
         ],
         nextSceneId: 'prueba-5'
       },
       {
         id: 'prueba-5',
-        title: 'Prueba 5',
-        description: 'El plan del día cambia varias veces por causas externas.',
+        title: 'Escena 5 de 5',
+        description: 'Tienes tres tareas. El orden ha cambiado tres veces esta mañana y no sabes la prioridad final. Tu responsable responde por correo. La entrega es a las 15:00.',
         type: 'choice',
         options: [
-          { id: 'pausa', text: 'Te bloqueas y necesitas parar. ⏸️', score: 20 },
-          { id: 'puente', text: 'Te adaptas y buscas soluciones alternativas. 🌉', score: 100 },
-          { id: 'cara-neutra', text: 'Te adaptas, aunque te molesta. 😐', score: 50 }        
+          { id: 'pausa-lista', text: 'Paras 10 minutos, avisas por correo y vuelves con una lista ordenada por plazo.', score: 100, evidence: 2 },
+          { id: 'preguntar-prioridad', text: 'Escribes preguntando qué debe estar terminado a las 15:00.', score: 100, evidence: 2 },
+          { id: 'seguir-abierta', text: 'Sigues con la tarea abierta hasta terminarla.', score: 50, evidence: 1 },
+          { id: 'ultima-mencionada', text: 'Cambias a la última tarea mencionada sin guardar el punto en el que estabas.', score: 50, evidence: 1 },
         ],
         nextSceneId: 'game-complete'
       },
       {
         id: 'game-complete',
-        title: '¡Magnífico!',
-        description: '¡Felicidades! Has completado exitosamente este minijuego. ¡Lo estás logrando!',
+        title: 'Actividad terminada',
+        description: 'Respuesta guardada. Puedes volver al menú de actividades.',
         type: 'choice',
         options: [
           { id: 'volver-menu', text: 'Volver al menú', score: 0 }
@@ -593,80 +612,99 @@ export const games: Game[] = [
   {
     id: 'empathy',
     title: 'Empatía',
-    subtitle: 'Día 8',
-    description: 'Hoy tus colegas te cuentan situaciones personales y profesionales. ¿Cómo respondes?',
+    subtitle: 'Día 8 · Comprensión y apoyo a otras personas en el trabajo',
+    description: 'Situaciones laborales en las que otra persona puede necesitar apoyo, información o espacio. No hay tiempo límite y puedes pausar.',
     softSkill: 'Empatía',
     day: 'Miércoles',
-    scenario: 'Octavo día en IntegraPro. Escuchas y apoyas a otros empleados de la empresa.',
+    scenario: 'Apoyo a compañeras, compañeros y clientes en el trabajo.',
     icon: '💞',
     color: '#F2A6A6',
     completed: false,
     logs: [],
     scenes: [
       {
+        id: 'practica',
+        title: 'Práctica (no puntúa)',
+        description: 'Una compañera escribe por chat: «Necesito terminar sin interrupciones». Tu pregunta puede esperar a mañana.',
+        type: 'choice',
+        practice: true,
+        options: [
+          { id: 'manana', text: 'Respondes: «Vale, te pregunto mañana».', score: 0, evidence: 0 },
+          { id: 'anotar', text: 'Anotas tu pregunta y sigues con otra tarea.', score: 0, evidence: 0 },
+          { id: 'por-escrito', text: 'Preguntas si prefiere recibir la pregunta por escrito.', score: 0, evidence: 0 },
+          { id: 'acercarse', text: 'Te acercas y le preguntas en voz baja.', score: 0, evidence: 0 },
+        ],
+        nextSceneId: 'prueba-1'
+      },
+      {
         id: 'prueba-1',
-        title: 'Prueba 1',
-        description: 'Una compañera se muestra preocupada por un familiar enfermo.',
+        title: 'Escena 1 de 5',
+        description: 'En el descanso de 10 minutos, una compañera te dice que su madre está ingresada. No pide consejo. Podéis hablar ahora o por mensajes, y quizá necesite cambiar un turno.',
         type: 'choice',
         options: [
-          { id: 'oido-corazon', text: 'Le escuchas y te interesas sinceramente. 👂❤️', score: 100 },
-          { id: 'pulgar-arriba', text: 'Le animas, pero cambias de tema. 👍', score: 50 },
-          { id: 'cara-seria', text: 'Le dices que "todos tenemos problemas" y sigues a lo tuyo. 😐', score: 20 }
+          { id: 'comprobar', text: 'Dices: «Siento que estés pasando por esto. ¿Quieres contarme o hablar de otra cosa?».', score: 100, evidence: 2 },
+          { id: 'cambio-turno', text: 'Le escribes después ofreciendo mirar un cambio de turno.', score: 100, evidence: 2 },
+          { id: 'consuelo', text: 'Dices: «Seguro que se recupera pronto» y cambias de tema.', score: 50, evidence: 1 },
+          { id: 'contar-propio', text: 'Cuentas con detalle una enfermedad parecida en tu familia.', score: 50, evidence: 1 },
         ],
         nextSceneId: 'prueba-2'
       },
       {
         id: 'prueba-2',
-        title: 'Prueba 2',
-        description: 'Una persona del equipo está sobrecargada de trabajo.',
+        title: 'Escena 2 de 5',
+        description: 'Un compañero tiene 3 informes para hoy y dice que no le da tiempo. Tu tarea puede esperar 1 hora. Uno de los informes no lo conoces. Tu responsable puede cambiar las prioridades.',
         type: 'choice',
         options: [
-          { id: 'bocadillo', text: 'Le das ánimos, pero no cambias tu rutina. 💬', score: 50 },
-          { id: 'cara-neutra', text: 'Ignoras la situación, no es tu problema. 😐', score: 20 },
-          { id: 'manos-ayuda', text: 'Te ofreces a ayudar si puedes. 🤲', score: 100 }
+          { id: 'asumir-parte', text: 'Preguntas: «¿Qué parte puedo asumir durante una hora?».', score: 100, evidence: 2 },
+          { id: 'revisar-tablas', text: 'Dices: «El que no conozco no puedo hacerlo, pero reviso las tablas de otro».', score: 100, evidence: 2 },
+          { id: 'avisar-responsable', text: 'Avisáis juntos a tu responsable para cambiar la prioridad.', score: 100, evidence: 2 },
+          { id: 'animo', text: 'Dices: «Ánimo, seguro que llegas» y sigues con tu tarea.', score: 50, evidence: 1 },
         ],
         nextSceneId: 'prueba-3'
       },
       {
         id: 'prueba-3',
-        title: 'Prueba 3',
-        description: 'Un miembro del equipo comete un error y se siente mal.',
+        title: 'Escena 3 de 5',
+        description: 'Una compañera ha enviado un archivo con datos antiguos y dice: «Qué desastre, siempre me equivoco». El archivo correcto se prepara en 5 minutos y el cliente aún no ha respondido.',
         type: 'choice',
         options: [
-          { id: 'pulgar-arriba', text: 'Le dices que no pasa nada y cambias de tema. 👍', score: 50 },
-          { id: 'manos-hombro', text: 'Le apoyas y le cuentas que tú también te equivocas a veces. 🤝', score: 100 },
-          { id: 'carcajada', text: 'Te ríes o haces un comentario sarcástico. 😂', score: 20 }
+          { id: 'corregir-ahora', text: 'Dices: «Enviamos el correcto ahora. Después vemos cómo evitarlo».', score: 100, evidence: 2 },
+          { id: 'elegir-ayuda', text: 'Preguntas: «¿Lo corregimos juntas o lo haces tú y lo reviso?».', score: 100, evidence: 2 },
+          { id: 'error-propio', text: 'Cuentas un error parecido tuyo.', score: 50, evidence: 1 },
+          { id: 'minimizar', text: 'Dices: «No pasa nada» y cambias de tema.', score: 0, evidence: 0 },
         ],
         nextSceneId: 'prueba-4'
       },
       {
         id: 'prueba-4',
-        title: 'Prueba 4',
-        description: 'Alguien del equipo se muestra callado y distante.',
+        title: 'Escena 4 de 5',
+        description: 'Un compañero que suele participar hoy está callado con el teléfono. No ha dicho que le pase algo. Lleváis 3 meses trabajando juntos y puedes escribirle un mensaje.',
         type: 'choice',
         options: [
-          { id: 'mano-hombro', text: 'Te acercas y le preguntas si necesita algo. 🤲', score: 100 },
-          { id: 'cara-amable', text: 'Respetas su silencio pero estás disponible. 🙂', score: 50 },
-          { id: 'cara-otro-lado', text: 'Prefieres no intervenir. 🙄', score: 20 }
+          { id: 'mensaje-espacio', text: 'Le escribes: «Te noto más callado. Si necesitas algo, dime. Si prefieres espacio, también vale».', score: 100, evidence: 2 },
+          { id: 'respetar-silencio', text: 'Respetas su silencio y estás disponible.', score: 50, evidence: 1 },
+          { id: 'si-o-no', text: 'Preguntas: «¿Te pasa algo? Puedes decir sí o no».', score: 100, evidence: 2 },
+          { id: 'averiguar', text: 'Pides a otra compañera que averigüe qué le pasa.', score: 0, evidence: 0 },
         ],
         nextSceneId: 'prueba-5'
       },
       {
         id: 'prueba-5',
-        title: 'Prueba 5',
-        description: 'Un cliente se queja por un error.',
+        title: 'Escena 5 de 5',
+        description: 'Un cliente escribe por correo: su pedido llega 2 días tarde y era material para un evento. Puedes consultar el envío, pero no autorizar una devolución.',
         type: 'choice',
         options: [
-          { id: 'oido-bocadillo', text: 'Escuchas su queja y reconoces su molestia. 👂💬', score: 100 },
-          { id: 'bocadillo', text: 'Le explicas que no es grave y que tenga paciencia. 💬', score: 50 },
-          { id: 'cruz', text: 'Le dices que no tienes la culpa y te molestas. ❌', score: 20 }
+          { id: 'revisar-confirmar', text: 'Respondes: «Lamento el retraso y el problema para su evento. Reviso el envío y hoy le confirmo las opciones».', score: 100, evidence: 2 },
+          { id: 'seguimiento', text: 'Envías el seguimiento y el formulario de devolución.', score: 50, evidence: 1 },
+          { id: 'elegir-reparacion', text: 'Preguntas: «¿Prefiere un envío urgente o la devolución?».', score: 100, evidence: 2 },
+          { id: 'culpar-transporte', text: 'Culpas a la empresa de transporte y cierras el correo.', score: 0, evidence: 0 },
         ],
         nextSceneId: 'game-complete'
       },
       {
         id: 'game-complete',
-        title: '¡Maravilloso!',
-        description: '¡Felicidades! Un nuevo minijuego completado. ¡Tu objetivo está cada vez más cerca!',
+        title: 'Actividad terminada',
+        description: 'Respuesta guardada. Puedes volver al menú de actividades.',
         type: 'choice',
         options: [
           { id: 'volver-menu', text: 'Volver al menú', score: 0 }
