@@ -20,6 +20,7 @@ import { usePageTitle } from '../hooks/usePageTitle';
 import LoginLink from '../components/LoginLink';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 import { useAuth } from '../context/AuthContext';
+import { isValidWhatsapp, normalizeWhatsapp, WHATSAPP_ERROR, WHATSAPP_HELP } from '../utils/whatsapp';
 
 type ContactForm = {
   firstName: string;
@@ -30,10 +31,8 @@ type ContactForm = {
 };
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const E164_PATTERN = /^\+[1-9]\d{7,14}$/;
 const CHANNEL_MSG = 'Deja al menos un medio de contacto: correo o WhatsApp.';
 
-const normalizeWhatsapp = (value: string) => value.replace(/[\s-]/g, '');
 
 const DatosPersonalesPage: React.FC = () => {
   usePageTitle('Registro · Paso 1 de 2 · EvaluaTE');
@@ -205,8 +204,8 @@ const DatosPersonalesPage: React.FC = () => {
       focusSummary();
       return;
     }
-    if (whatsapp && !E164_PATTERN.test(whatsapp)) {
-      setError('whatsapp', { type: 'manual', message: 'Escribe tu WhatsApp en formato internacional, por ejemplo +34 600 000 000.' });
+    if (whatsapp && !isValidWhatsapp(data.whatsapp)) {
+      setError('whatsapp', { type: 'manual', message: WHATSAPP_ERROR });
       focusSummary();
       return;
     }
@@ -664,18 +663,18 @@ const DatosPersonalesPage: React.FC = () => {
 
           <div>
             <label htmlFor="whatsapp" className="block font-medium dark:text-gray-200">
-              WhatsApp
+              WhatsApp (+34 por defecto)
             </label>
             <input
               id="whatsapp"
               type="tel"
               autoComplete="tel"
               inputMode="tel"
-              placeholder="+34 600 000 000"
+              placeholder="600 000 000"
               {...register('whatsapp', {
                 validate: (v) => {
                   if (!v.trim() && !getValues('email')?.trim()) return CHANNEL_MSG;
-                  return !v.trim() || E164_PATTERN.test(normalizeWhatsapp(v.trim())) || 'Escribe tu WhatsApp en formato internacional, por ejemplo +34 600 000 000.';
+                  return !v.trim() || isValidWhatsapp(v) || WHATSAPP_ERROR;
                 },
               })}
               className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.whatsapp ? 'border-red-500' : ''}`}
@@ -683,7 +682,7 @@ const DatosPersonalesPage: React.FC = () => {
               aria-describedby={errors.whatsapp ? "whatsapp-error" : "whatsapp-help"}
             />
             <p id="whatsapp-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-              Te enviaremos tu informe por WhatsApp. Formato: +34 600 000 000.
+              Te enviaremos tu informe por WhatsApp. {WHATSAPP_HELP}
             </p>
             {errors.whatsapp && (
               <p id="whatsapp-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.whatsapp.message}</p>

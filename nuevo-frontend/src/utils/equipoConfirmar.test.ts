@@ -6,8 +6,8 @@ test('normalizeWhatsapp quita espacios y guiones', () => {
   assert.equal(normalizeWhatsapp(' +34 600-000 003 '), '+34600000003');
 });
 
-test('validateEquipoForm exige clave, WhatsApp internacional y código de 6 dígitos', () => {
-  const errors = validateEquipoForm('', '600000003', '123');
+test('validateEquipoForm exige clave, WhatsApp válido y código de 6 dígitos', () => {
+  const errors = validateEquipoForm('', '123', '123');
   assert.ok(errors.token);
   assert.ok(errors.whatsapp);
   assert.ok(errors.code);
@@ -15,6 +15,7 @@ test('validateEquipoForm exige clave, WhatsApp internacional y código de 6 díg
 
 test('validateEquipoForm acepta un formulario completo y válido', () => {
   assert.deepEqual(validateEquipoForm('clave-equipo', '+34 600 000 003', '449106'), {});
+  assert.deepEqual(validateEquipoForm('clave-equipo', '600 000 003', '449106'), {});
 });
 
 test('EV-26 normalizeConfirmCode acepta acceso y registro y normaliza al pegar', () => {

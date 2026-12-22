@@ -2,16 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import logo from '../assets/Logo_teamworkz.png';
+import { isValidWhatsapp, normalizeWhatsapp, WHATSAPP_ERROR, WHATSAPP_HELP } from '../utils/whatsapp';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const E164_PATTERN = /^\+[1-9]\d{7,14}$/;
 const CHANNEL_MSG = 'Deja al menos un medio de contacto: correo o WhatsApp.';
 
 type Errors = Partial<Record<'email' | 'whatsapp' | 'code' | 'contact', string>>;
-
-function normalizeWhatsapp(value: string): string {
-  return value.trim().replace(/[\s-]/g, '');
-}
 
 function validateContact(email: string, whatsapp: string): Errors {
   const errors: Errors = {};
@@ -25,8 +21,8 @@ function validateContact(email: string, whatsapp: string): Errors {
   if (e && !EMAIL_PATTERN.test(e)) {
     errors.email = 'Escribe un correo válido, por ejemplo nombre@correo.com.';
   }
-  if (w && !E164_PATTERN.test(w)) {
-    errors.whatsapp = 'Escribe tu WhatsApp en formato internacional, por ejemplo +34 600 000 000.';
+  if (w && !isValidWhatsapp(whatsapp)) {
+    errors.whatsapp = WHATSAPP_ERROR;
   }
   return errors;
 }
@@ -275,13 +271,13 @@ export default function LoginPage() {
                 )}
               </div>
               <div>
-                <label htmlFor="whatsapp" className="block font-medium dark:text-gray-200">WhatsApp</label>
+                <label htmlFor="whatsapp" className="block font-medium dark:text-gray-200">WhatsApp (+34 por defecto)</label>
                 <input
                   id="whatsapp"
                   type="tel"
                   autoComplete="tel"
                   inputMode="tel"
-                  placeholder="+34 600 000 000"
+                  placeholder="600 000 000"
                   value={whatsapp}
                   onChange={(e) => setWhatsapp(e.target.value)}
                   className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.whatsapp ? 'border-red-500' : ''}`}
@@ -289,7 +285,7 @@ export default function LoginPage() {
                   aria-describedby={errors.whatsapp ? 'whatsapp-error' : 'whatsapp-help'}
                 />
                 <p id="whatsapp-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                  Formato internacional, por ejemplo +34 600 000 000.
+                  {WHATSAPP_HELP}
                 </p>
                 {errors.whatsapp && (
                   <p id="whatsapp-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.whatsapp}</p>
