@@ -43,6 +43,11 @@ const DatosPersonalesPage: React.FC = () => {
   const completedGames = useAppSelector(state => state.game.completedGames);
   const [submitting, setSubmitting] = useState(false);
   const [existingAccount, setExistingAccount] = useState(false);
+  // Código de recuperación recién emitido: mientras se muestra, la persona
+  // acaba de registrarse aquí y los avisos de «sesión anterior» y de
+  // «ya tienes cuenta» no le corresponden.
+  const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
+  const justRegistered = submitting || Boolean(recoveryCode);
   // EV-23: los datos guardados solo son «de esta persona» si hay un
   // token válido cuyo titular es la sesión guardada. Sin eso, son de
   // una sesión anterior (quizá de otra persona en este dispositivo)
@@ -91,7 +96,7 @@ const DatosPersonalesPage: React.FC = () => {
   // el foco en la ventana para teclado y lector de pantalla.
   const shouldShowBannerNow = shouldShowPreviousSessionBanner({
     hasAccountToken: Boolean(tokenInfo?.isAccount && !tokenInfo.expired),
-    hasPreviousSessionData,
+    hasPreviousSessionData: hasPreviousSessionData && !justRegistered,
     dismissed: previousSessionDismissed,
     recoveryNeeded: showRecoveryNotice,
   });
@@ -120,7 +125,6 @@ const DatosPersonalesPage: React.FC = () => {
     navigate(current.completed ? '/games' : '/register/preferences');
   };
   const [serverError, setServerError] = useState('');
-  const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
 
   const { register, handleSubmit, setError, reset, formState: { errors, isDirty } } = useForm<ContactForm>({
@@ -495,7 +499,7 @@ const DatosPersonalesPage: React.FC = () => {
 
         <ProgressBar current={1} total={2} />
 
-        {isResumingOwnRegistration && (
+        {isResumingOwnRegistration && !recoveryCode && (
           <div className="border border-blue-300 dark:border-blue-600 bg-blue-50 dark:bg-slate-900 rounded-lg p-4" role="status">
             <p className="text-sm text-blue-900 dark:text-blue-100 mb-3">
               <strong>Ya tienes cuenta: completa tu registro.</strong>{' '}

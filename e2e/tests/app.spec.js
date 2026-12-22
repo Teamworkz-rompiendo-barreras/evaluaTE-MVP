@@ -58,6 +58,10 @@ async function register(page, email) {
   await page.check('#dataConsent');
   await page.locator('button[type=submit]').click();
   await expect(page.getByText(/EVR-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}/)).toBeVisible();
+  // Recién registrada, la persona solo ve su código: ni «sesión anterior» ni «ya tienes cuenta».
+  await page.waitForTimeout(1500);
+  await expect(page.getByText(/datos de una sesión anterior/)).toHaveCount(0);
+  await expect(page.getByText(/Ya tienes cuenta/)).toHaveCount(0);
 }
 
 async function confirmRecoveryCode(page) {

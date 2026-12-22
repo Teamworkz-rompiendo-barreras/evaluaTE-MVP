@@ -31,7 +31,7 @@ export default {
         },
         // EV-08: marca Teamworkz
         teamworkz: {
-          violet: '#5b21b6',    // Violeta principal — ratio 8.7:1 sobre blanco ✓
+          violet: '#5137e4',    // Violeta de teamworkz.co — ratio 6,6:1 sobre blanco ✓
           'violet-dark': '#3a24b8',
           navy: '#1c2340',      // Azul marino para encabezados y fondos oscuros
           yellow: '#f2d680',    // Amarillo de acento (solo con texto azul marino encima)
