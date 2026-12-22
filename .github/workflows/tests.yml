@@ -94,7 +94,7 @@ jobs:
           curl -sI http://127.0.0.1:18080/ | head -20
       - name: Pruebas en navegador
         working-directory: e2e
-        run: npx playwright test
+        run: npx playwright test || { echo "--- registro del servidor"; tail -80 server.log; exit 1; }
       - name: Registro del servidor
         if: always()
         run: tail -40 e2e/server.log || true

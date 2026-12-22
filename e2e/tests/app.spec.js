@@ -20,9 +20,13 @@ function watch(page, baseURL) {
     const url = r.url();
     if (url.startsWith('http') && !url.startsWith(baseURL)) problems.push(`origen externo: ${url.slice(0, 120)}`);
   });
-  page.on('response', (r) => {
-    if (r.url().includes('/api/') && r.status() >= 500) problems.push(`${r.status()} ${r.url().replace(baseURL, '')}`);
+  page.on('response', async (r) => {
+    if (!r.url().includes('/api/')) return;
+    const line = `${r.status()} ${r.request().method()} ${r.url().replace(baseURL, '')}`;
+    problems.api.push(line);
+    if (r.status() >= 500) problems.push(`${line} ${(await r.text().catch(() => '')).slice(0, 300)}`);
   });
+  problems.api = [];
   return problems;
 }
 
@@ -190,7 +194,13 @@ test('recorrido completo: registro, 10 actividades, CV, informe y PDF', async ({
   await page.setInputFiles('#cv-upload', CV);
   await page.getByRole('button', { name: 'Subir y continuar' }).click();
   await page.waitForURL('**/resultados');
-  await expect(page.locator('#resumen-ejecutivo')).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator('#resumen-ejecutivo')).toBeVisible({ timeout: 90_000 }).catch(async (error) => {
+    // Diagnóstico: qué se ve y qué ha contestado la API.
+    console.log('PANTALLA:', (await page.locator('body').innerText()).slice(0, 1500));
+    console.log('API:', problems.api.slice(-25).join('\n'));
+    console.log('PROBLEMAS:', problems.join('\n'));
+    throw error;
+  });
   await page.waitForTimeout(1000);
 
   const text = await page.locator('body').innerText();
