@@ -90,6 +90,11 @@ const LandingPage: React.FC = () => {
         <div className="max-w-5xl mx-auto px-4 py-6 flex flex-col sm:flex-row gap-3 items-center justify-between">
           <p className="text-sm">Teamworkz · Neurodiversidad e inclusión laboral</p>
           <p className="text-sm">
+            <Link to="/privacidad" className="underline font-semibold text-violet-200 hover:text-white focus:outline-none focus:ring-4 focus:ring-violet-300 rounded">Privacidad</Link>
+            {' · '}
+            <Link to="/accesibilidad" className="underline font-semibold text-violet-200 hover:text-white focus:outline-none focus:ring-4 focus:ring-violet-300 rounded">Accesibilidad</Link>
+          </p>
+          <p className="text-sm">
             ¿Dudas? Escríbenos a{' '}
             <a href="mailto:hola@teamworkz.co" className="underline font-semibold text-violet-200 hover:text-white focus:outline-none focus:ring-4 focus:ring-violet-300 rounded">
               hola@teamworkz.co

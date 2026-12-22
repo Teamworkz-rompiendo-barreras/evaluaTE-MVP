@@ -1,0 +1,13 @@
+{
+  "name": "evaluate-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Pruebas en navegador de EvalúaTE: recorrido completo y accesibilidad (axe, WCAG 2.2 AA).",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.10.1",
+    "@playwright/test": "1.49.1"
+  }
+}

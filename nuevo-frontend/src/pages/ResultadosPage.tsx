@@ -1001,6 +1001,9 @@ export default function ResultadosPage() {
                 </>
               )}
             </button>
+            <p className="mt-3 text-sm text-gray-700 dark:text-slate-200 max-w-md text-center">
+              Si usas lector de pantalla, lee el informe en esta página: el PDF puede no estar preparado para él.
+            </p>
 
             <div className="mt-6">
               <DeleteDeviceDataButton />

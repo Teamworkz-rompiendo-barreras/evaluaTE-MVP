@@ -4,7 +4,7 @@ import ReactDOM from 'react-dom/client';
 import { Provider } from 'react-redux';
 import { store, persistor } from './app/store';
 import { PersistGate } from 'redux-persist/integration/react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 
 import { AuthProvider } from './context/AuthContext';
 
@@ -38,6 +38,8 @@ const GameDashboardPage = lazyWithRetry(() => import('./pages/GameDashboardPage'
 const GameScenePage = lazyWithRetry(() => import('./pages/GameScenePage'));
 const GameAnswersPage = lazyWithRetry(() => import('./pages/GameAnswersPage'));
 const PrivacidadPage = lazyWithRetry(() => import('./pages/PrivacidadPage'));
+const AccesibilidadPage = lazyWithRetry(() => import('./pages/AccesibilidadPage'));
+const NotFoundPage = lazyWithRetry(() => import('./pages/NotFoundPage'));
 const UploadCVPage = lazyWithRetry(() => import('./pages/UploadCVPage'));
 const ResultadosPage = lazyWithRetry(() => import('./pages/ResultadosPage'));
 
@@ -183,6 +185,7 @@ root.render(
 
                   {/* Política de privacidad */}
                   <Route path="/privacidad" element={<PrivacidadPage />} />
+                  <Route path="/accesibilidad" element={<AccesibilidadPage />} />
 
                   {/* 2) Registro: preferencias */}
                   <Route
@@ -245,7 +248,7 @@ root.render(
                   />
 
                   {/* Cualquier otra ruta → vuelta al registro */}
-                  <Route path="*" element={<Navigate to="/register/contact" replace />} />
+                  <Route path="*" element={<NotFoundPage />} />
                 </Routes>
                 </React.Suspense>
 
