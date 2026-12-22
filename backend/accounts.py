@@ -57,29 +57,58 @@ def is_development() -> bool:
 
 
 def get_engine():
-    """Motor SQLAlchemy perezoso. None si no hay base de datos usable."""
+    """Motor SQLAlchemy perezoso. None si no hay base de datos usable.
+
+    EV-38 (E2E 2026-12-22, segunda cuenta sin verificar nunca): un
+    fallo transitorio al inicializar (arranque en frío serverless
+    contra TiDB: límite de conexiones, timeout) dejaba
+    _engine_ready=True con _engine=None: la instancia caliente
+    respondía 503 para siempre y todos los reintentos —incluida la
+    recarga— caían en la misma instancia envenenada. La primera
+    cuenta entraba en una instancia sana; la ráfaga de la segunda
+    (me + progress concurrentes) podía crear la instancia que
+    fallaba al nacer. Ahora un fallo de inicialización no se
+    cachea: la siguiente petición reintenta, y el pool no retiene
+    conexiones entre invocaciones (NullPool), que en serverless
+    agota el límite de TiDB con instancias congeladas.
+    """
     global _engine, _engine_ready
     if _engine_ready:
         return _engine
-    _engine_ready = True
     url = os.getenv("BACKEND_DATABASE_URL", "") or os.getenv("DATABASE_URL", "")
     if url:
         # Neon/Heroku entregan postgres://; SQLAlchemy 2 exige postgresql://
         if url.startswith("postgres://"):
             url = "postgresql://" + url[len("postgres://"):]
         try:
-            _engine = create_engine(url, pool_pre_ping=True, pool_recycle=300)
-            _ensure_tables(_engine)
+            from sqlalchemy.pool import NullPool
+
+            connect_args = {}
+            if url.startswith(("mysql", "mariadb")):
+                # Sin timeouts, una conexión a TiDB saturada cuelga
+                # la invocación hasta el límite de la plataforma y
+                # el cliente aborta sin que el reintento progrese.
+                connect_args = {
+                    "connect_timeout": 10,
+                    "read_timeout": 20,
+                    "write_timeout": 20,
+                }
+            engine = create_engine(url, poolclass=NullPool, connect_args=connect_args)
+            _ensure_tables(engine)
+            _engine = engine
+            _engine_ready = True
             logger.info("Base de datos de cuentas inicializada.")
             return _engine
-        except Exception as exc:  # pragma: no cover - depende del entorno
+        except Exception as exc:
             logger.error("No se pudo inicializar la base de datos de cuentas: %s", exc)
             _engine = None
+            _engine_ready = False
             return None
     if is_development():
         path = os.path.join(tempfile.gettempdir(), "evaluate-dev-accounts.db")
         _engine = create_engine(f"sqlite:///{path}")
         _ensure_tables(_engine)
+        _engine_ready = True
         logger.warning(
             "APP_ENV=development sin DATABASE_URL: cuentas en SQLite temporal (%s). "
             "No usar en producción.", path,
