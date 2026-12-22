@@ -251,7 +251,14 @@ async def get_latest_report(user_id: str = Depends(get_current_user)) -> Dict[st
 
         row = dict(result._mapping)
         raw_json = row.get("report_json")
-        return json.loads(raw_json) if isinstance(raw_json, str) else (raw_json or {})
+        stored = json.loads(raw_json) if isinstance(raw_json, str) else (raw_json or {})
+        # Informe ya guardado: al renderizarlo, solo bandas de
+        # evidencia, sin «NN/100» ni textos antiguos con sesgo.
+        try:
+            from backend.deterministic_report import apply_evidence_bands
+        except ImportError:
+            from deterministic_report import apply_evidence_bands
+        return apply_evidence_bands(stored) if isinstance(stored, dict) else stored
     except HTTPException:
         raise
     except Exception as e:
@@ -347,9 +354,9 @@ async def analyze_cv(
     except Exception:
         pass
 
-    # EV-09: el índice global es la media de las competencias, sin
-    # bonificaciones arbitrarias (antes sumaba +10 y podía superar a
-    # todas las competencias sin explicación).
+    # Sin índice global visible: este valor interno solo decide el
+    # nivel Junior/Mid de los roles; el informe muestra bandas por
+    # competencia y nunca promedia competencias distintas.
     employability_score = min(100, avg_soft)
     level = "alto" if employability_score >= 80 else "medio"
 

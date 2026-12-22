@@ -40,6 +40,15 @@ def test_html_semantico_con_idioma():
     assert "Cómo se ha generado este informe" in html
 
 
+def test_html_sin_indice_global_ni_100():
+    html = build_report_html(REPORT, "Persona de prueba")
+    assert "/100" not in html
+    assert "de 100" not in html
+    assert "Índice global" not in html
+    assert "Compatibilidad alta" in html  # ATS en banda, sin porcentaje
+    assert "80" not in html.split("Compatibilidad estimada")[1].split("</p>")[0]
+
+
 def test_pdf_etiquetado_con_idioma():
     pdf = build_accessible_report_pdf(REPORT, "Persona de prueba")
     reader = PdfReader(io.BytesIO(pdf))

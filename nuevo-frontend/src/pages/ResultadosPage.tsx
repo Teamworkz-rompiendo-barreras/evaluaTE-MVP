@@ -3,10 +3,8 @@
 // src/pages/ResultadosPage.tsx
 
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import processRadarData from './processRadarData';
 import { useAppSelector } from '../app/hooks';
 import type { RootState } from '../app/store';
-import { ResponsiveRadar } from '@nivo/radar';
 import logo from '../assets/Logo_teamworkz.png';
 import '../styles/print.css';
 import '../styles/report.css';
@@ -19,14 +17,16 @@ import { GAME_NAME_MAP } from '../config/reportConfig';
 import { contactsContradict, contactsMatch, getStoredToken, getTokenInfo } from '../utils/session';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { bandForSkill, isEvidenceSkill, evidenceText, stripEvidenceScores } from '../utils/evidenceBands';
+import { bandForSkill, isEvidenceSkill, evidenceText, evidenceDefinition, evidenceSummary, atsBand, cleanReportText, stripEvidenceScores, hasBiasedPhrase, normalizeSkillName } from '../utils/evidenceBands';
 
 interface AdvancedReport {
   // EV-10: 'ia' si el texto se redactó con modelo de IA, 'reglas' si no
   metodo_generacion?: string;
   datos_personales: Record<string, string>;
   resumen_ejecutivo: string;
-  puntuacion_global: number;
+  // Campo interno de compatibilidad: nunca se muestra (sin índice global).
+  puntuacion_global?: number;
+  resumen_evidencia?: string;
   interpretacion_global: string;
   perfil_competencias: Array<{ categoria: string, competencias: Array<{nombre: string, puntuacion: number, nivel: string, explicacion: string}> }>;
   fortalezas_principales: Array<{nombre: string, explicacion_practica: string}>;
@@ -41,6 +41,7 @@ interface AdvancedReport {
     puntos_fuertes: string[];
     aspectos_mejorar: string[];
     ats_compatibilidad: number;
+    ats_banda?: string;
     ats_explicacion: string;
   };
   entornos_ideales: string[];
@@ -147,10 +148,9 @@ export default function ResultadosPage() {
   const [loadingIa, setLoadingIa] = useState<boolean>(false);
   const [loadingMessage, setLoadingMessage] = useState<string>('Preparando tu informe…');
 
-  // EV-09: bandas orientativas derivadas de la puntuación de cada
-  // competencia (mismos umbrales que ya usa el motor: 45/70). No son
-  // baremos poblacionales: describen tus respuestas en las actividades.
-  // Resiliencia y Empatía usan bandas de evidencia (0-10).
+  // Las 10 competencias se muestran solo con banda de evidencia
+  // (sólida/funcional/inicial): describen tus respuestas en las
+  // actividades, no son baremos poblacionales ni una nota global.
   const bandFor = bandForSkill;
   const [errorIa, setErrorIa] = useState<string>('');
   
@@ -217,19 +217,6 @@ export default function ResultadosPage() {
       }
     };
   }, [isExportingPdf]);
-
-  const radarData = useMemo(() => {
-    const combined = softSkillsData.map(s => ({ softskill: s.skill as string, score: Number(s.score) || 0 }));
-    return processRadarData(combined);
-  }, [softSkillsData]);
-
-  const safeRadarData = useMemo(() => {
-    if (!Array.isArray(radarData)) return [];
-    const sanitized = radarData.filter((item: any) => item && typeof item.softskill === 'string' && item.softskill.trim() !== '');
-    return sanitized;
-  }, [radarData]);
-
-  const hasAnyRadarValue = safeRadarData.length >= 3 && safeRadarData.some((item: any) => Number(item?.score) > 0);
 
   const candidateName = useMemo(() => {
     if (personal?.firstName) {
@@ -493,6 +480,30 @@ export default function ResultadosPage() {
 
   if (!reportData) return null;
 
+  // Limpieza al renderizar, también para informes ya guardados o
+  // redactados por IA con el formato antiguo: ninguna sección
+  // muestra «NN/100» ni textos sesgados anteriores.
+  const scoreBySkill = new Map<string, number>();
+  safeArray(reportData.perfil_competencias).forEach((grupo: any) =>
+    safeArray(grupo?.competencias).forEach((comp: any) => {
+      if (comp?.nombre) scoreBySkill.set(normalizeSkillName(comp.nombre), Number(comp.puntuacion) || 0);
+    }),
+  );
+  const scoreFor = (nombre: any): number | undefined =>
+    scoreBySkill.get(normalizeSkillName(String(nombre ?? '')));
+  const ct = (value: any): string => cleanReportText(String(value ?? ''));
+  const ctSkill = (value: any, nombre: any): string =>
+    cleanReportText(String(value ?? ''), String(nombre ?? ''), scoreFor(nombre));
+  const cleanList = (items: any): string[] =>
+    safeArray(items)
+      .map((item: any) => stripEvidenceScores(String(item ?? '')))
+      .filter((item: string) => item && !hasBiasedPhrase(item));
+  const perfilScores = Array.from(scoreBySkill.values());
+  const resumenEvidencia =
+    ct(reportData.resumen_evidencia) || evidenceSummary(perfilScores);
+  const interpretacion =
+    ct(reportData.interpretacion_global) || resumenEvidencia;
+
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-slate-900 py-8 font-sans text-gray-900 dark:text-slate-50 print:bg-white print:py-0">
       {/* Overlay modal to reassure users while PDF is being generated */}
@@ -550,20 +561,18 @@ export default function ResultadosPage() {
         <div className="html2pdf__page-break"></div>
 
         <main className="p-12 space-y-12 print:p-10">
-          <section aria-labelledby="indice-global" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
+          <section aria-labelledby="resumen-evidencia" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
             <div className="flex flex-col items-center bg-gray-50 dark:bg-slate-900 rounded-xl p-8 border border-gray-200/50 dark:border-slate-600">
-              <span id="indice-global" className="text-xs font-bold uppercase tracking-wider text-[#374BA6] dark:text-blue-300 block mb-2">Índice Global</span>
-              <div className="text-6xl font-black text-gray-900 dark:text-white tabular-nums mb-4" aria-label={`Puntuación de empleabilidad: ${reportData.puntuacion_global || 0} de 100`}>
-                {reportData.puntuacion_global || 0}<span className="text-2xl text-gray-600 dark:text-slate-300 font-normal" aria-hidden="true">/100</span>
-              </div>
+              <span id="resumen-evidencia" className="text-xs font-bold uppercase tracking-wider text-[#374BA6] dark:text-blue-300 block mb-4">Resumen de evidencia por competencias</span>
               <p className="text-gray-700 dark:text-slate-100 leading-relaxed font-semibold text-sm text-justify">
-                {formatText(reportData.interpretacion_global)}
+                {formatText(interpretacion)}
               </p>
               <p className="text-xs text-gray-600 dark:text-slate-300 mt-3 text-center">
-                Banda orientativa: <strong>{bandFor(reportData.puntuacion_global || 0)}</strong>.
-                Este índice es la media de tus competencias en las actividades: resume el conjunto,
-                por eso puede no coincidir con ninguna puntuación individual. No es una nota oficial
-                ni una medición clínica.
+                Cada competencia se lee por separado con su banda de evidencia
+                (sólida, funcional o inicial), a partir de 5 escenas tras un ejemplo
+                de práctica que no puntúa. No hay una nota global que las promedie:
+                son competencias distintas. Es orientación para tu búsqueda de
+                empleo, no una medición clínica ni psicométrica.
               </p>
             </div>
           </section>
@@ -571,7 +580,7 @@ export default function ResultadosPage() {
           <section aria-labelledby="resumen-ejecutivo" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
             <h2 id="resumen-ejecutivo" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#374BA6]/10">1. Resumen Ejecutivo</h2>
             <p className="text-sm leading-relaxed text-gray-700 dark:text-slate-100 text-justify font-medium">
-              {formatText(reportData.resumen_ejecutivo)}
+              {formatText(ct(reportData.resumen_ejecutivo) || resumenEvidencia)}
             </p>
           </section>
 
@@ -591,54 +600,24 @@ export default function ResultadosPage() {
 
           <section aria-labelledby="perfil-competencias" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
             <h2 id="perfil-competencias" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-6 uppercase tracking-wider border-b border-[#374BA6]/10">3. Perfil de Competencias</h2>
-            <div style={{ width: '600px', height: '480px', margin: '0 auto', display: 'block', position: 'relative' }} className="nivo-radar-wrapper bg-white dark:bg-slate-900 mb-8 border border-gray-50 dark:border-slate-600 rounded-xl" aria-hidden="true">
-              <style dangerouslySetInnerHTML={{__html: `
-                .dark .nivo-radar-wrapper text { fill: #ffffff !important; font-weight: 700 !important; font-size: 11px !important; }
-                .dark .nivo-radar-wrapper line, .dark .nivo-radar-wrapper path[stroke-dasharray] { stroke: #64748b !important; }
-                .dark .nivo-radar-wrapper path:not([stroke-dasharray]) { fill: #3b82f6 !important; fill-opacity: 0.4 !important; stroke: #93c5fd !important; stroke-width: 2px !important; }
-                .dark .nivo-radar-wrapper circle { fill: #0f172a !important; stroke: #93c5fd !important; stroke-width: 2px !important; r: 4 !important; }
-              `}} />
-              {hasAnyRadarValue ? (
-                <ResponsiveRadar
-                  data={safeRadarData as unknown as Array<Record<string, unknown>>}
-                  keys={["score"]}
-                  indexBy="softskill"
-                  margin={{ top: 70, right: 140, bottom: 70, left: 140 }}
-                  maxValue={100}
-                  gridLevels={5}
-                  theme={{
-                    text: { fill: 'var(--radar-text-color, #1e293b)', fontSize: 10, fontWeight: 700 },
-                    grid: { line: { stroke: 'var(--radar-grid-color, #cbd5e1)', strokeWidth: 1, strokeDasharray: "3 3" } }
-                  }}
-                  borderColor="#374BA6"
-                  gridLabelOffset={22}
-                  dotSize={8}
-                  dotColor="#ffffff"
-                  dotBorderWidth={3}
-                  dotBorderColor="#374BA6"
-                  colors={["#374BA6"]}
-                  fillOpacity={0.2}
-                  animate={false}
-                  isInteractive={false}
-                />
-              ) : (
-                <p className="text-gray-600 dark:text-slate-300 italic text-xs text-center mt-20">Datos no disponibles para graficar.</p>
-              )}
-            </div>
-
-            {/* WCAG 2.2 AA (1.1.1): TABLA OCULTA SEMÁNTICA GARANTIZADA PARA LECTORES DE PANTALLA */}
-            <table className="sr-only">
-              <caption>Puntuación detallada del perfil de competencias (gráfico de radar)</caption>
+            <table className="w-full mb-8 border border-gray-200 dark:border-slate-600 rounded-xl overflow-hidden">
+              <caption className="text-left text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">
+                Banda de evidencia de cada competencia en las actividades
+              </caption>
               <thead>
-                <tr><th scope="col">Competencia</th><th scope="col">Resultado</th></tr>
+                <tr className="bg-gray-50 dark:bg-slate-900">
+                  <th scope="col" className="text-left text-xs font-bold uppercase tracking-wider text-gray-600 dark:text-slate-300 px-4 py-2">Competencia</th>
+                  <th scope="col" className="text-left text-xs font-bold uppercase tracking-wider text-gray-600 dark:text-slate-300 px-4 py-2">Banda de evidencia</th>
+                </tr>
               </thead>
               <tbody>
-                {safeRadarData.length > 0 ? (
-                  safeRadarData.map((item: any, i: number) => (
-                    <tr key={i}><td>{item.softskill}</td><td>{isEvidenceSkill(item.softskill) ? bandFor(item.score, item.softskill) : `${item.score} sobre 100`}</td></tr>
-                  ))
-                ) : (
-                  <tr><td colSpan={2}>No hay datos de competencias registrados para esta evaluación.</td></tr>
+                {safeArray(reportData.perfil_competencias).flatMap((grupo: any) =>
+                  safeArray(grupo?.competencias).map((comp: any, i: number) => (
+                    <tr key={`${comp.nombre}-${i}`} className="border-t border-gray-100 dark:border-slate-700">
+                      <td className="text-sm font-semibold text-gray-800 dark:text-white px-4 py-2">{formatText(comp.nombre)}</td>
+                      <td className="text-sm text-gray-700 dark:text-slate-100 px-4 py-2">{bandFor(comp.puntuacion || 0, comp.nombre)}</td>
+                    </tr>
+                  )),
                 )}
               </tbody>
             </table>
@@ -652,14 +631,9 @@ export default function ResultadosPage() {
                       <div key={cIdx} className="border-b border-gray-50 dark:border-slate-700 pb-3 last:border-0 w-full">
                         <div className="flex justify-between items-end mb-1">
                           <span className="text-sm font-bold text-gray-800 dark:text-white">{formatText(comp.nombre)}</span>
-                          <span className="text-[10px] font-black text-[#374BA6] dark:text-slate-900 bg-blue-50 dark:bg-blue-200 px-2 py-0.5 rounded">{isEvidenceSkill(comp.nombre) ? bandFor(comp.puntuacion || 0, comp.nombre) : `${bandFor(comp.puntuacion || 0, comp.nombre)} · ${comp.puntuacion || 0}/100`}</span>
+                          <span className="text-[10px] font-black text-[#374BA6] dark:text-slate-900 bg-blue-50 dark:bg-blue-200 px-2 py-0.5 rounded">{bandFor(comp.puntuacion || 0, comp.nombre)}</span>
                         </div>
-                        {!isEvidenceSkill(comp.nombre) && (
-                        <div className="w-full bg-gray-200 dark:bg-slate-700 rounded-full h-1.5 mb-2" aria-hidden="true">
-                          <div className="bg-[#374BA6] dark:bg-blue-400 h-1.5 rounded-full" style={{ width: `${comp.puntuacion || 0}%` }}></div>
-                        </div>
-                        )}
-                        <p className="text-xs text-gray-700 dark:text-slate-100 leading-relaxed text-justify">{formatText(isEvidenceSkill(comp.nombre) ? evidenceText(comp.nombre, comp.puntuacion || 0) : comp.explicacion)}</p>
+                        <p className="text-xs text-gray-700 dark:text-slate-100 leading-relaxed text-justify">{formatText(isEvidenceSkill(comp.nombre) ? evidenceText(comp.nombre, comp.puntuacion || 0) : ct(comp.explicacion))}</p>
                       </div>
                     ))}
                   </div>
@@ -676,7 +650,7 @@ export default function ResultadosPage() {
               {safeArray(reportData.fortalezas_principales).map((f, idx) => (
                 <div key={idx} className="bg-emerald-50/40 dark:bg-slate-900 p-5 rounded-lg border-l-4 border-emerald-500 w-full">
                   <h3 className="text-sm font-bold text-emerald-900 dark:text-emerald-200 mb-2 uppercase tracking-wider">{formatText(f.nombre)}</h3>
-                  <p className="text-xs text-emerald-800 dark:text-slate-100 leading-relaxed text-justify">{formatText(isEvidenceSkill(f.nombre) ? stripEvidenceScores(String(f.explicacion_practica ?? '')) : f.explicacion_practica)}</p>
+                  <p className="text-xs text-emerald-800 dark:text-slate-100 leading-relaxed text-justify">{formatText(ctSkill(f.explicacion_practica, f.nombre))}</p>
                 </div>
               ))}
             </div>
@@ -688,11 +662,11 @@ export default function ResultadosPage() {
               {safeArray(reportData.areas_mejora).map((m, idx) => (
                 <div key={idx} className="bg-amber-50/30 dark:bg-slate-900 p-5 rounded-lg border-l-4 border-amber-500 w-full">
                   <h3 className="text-sm font-bold text-amber-900 dark:text-amber-200 mb-2 uppercase tracking-wider">{formatText(m.nombre)}</h3>
-                  <p className="text-xs text-amber-800 dark:text-slate-100 mb-3 text-justify">{formatText(isEvidenceSkill(m.nombre) ? stripEvidenceScores(String(m.porque_afecta ?? '')) : m.porque_afecta)}</p>
+                  <p className="text-xs text-amber-800 dark:text-slate-100 mb-3 text-justify">{formatText(ctSkill(m.porque_afecta, m.nombre))}</p>
                   <div className="mt-3 pt-3 border-t border-amber-200/50 dark:border-amber-700/50">
-                    <p className="text-[10px] font-bold text-amber-900 dark:text-amber-200 uppercase tracking-widest mb-2">Plan de capacitación inmediata:</p>
+                    <p className="text-[10px] font-bold text-amber-900 dark:text-amber-200 uppercase tracking-widest mb-2">Apoyos y próximos pasos:</p>
                     <ul className="list-disc list-inside text-xs text-amber-800 dark:text-slate-100 space-y-1.5">
-                      {safeArray(m.acciones_concretas).map((acc, aIdx) => <li key={aIdx} className="text-justify">{formatText(acc)}</li>)}
+                      {cleanList(m.acciones_concretas).map((acc, aIdx) => <li key={aIdx} className="text-justify">{formatText(acc)}</li>)}
                     </ul>
                   </div>
                 </div>
@@ -707,18 +681,15 @@ export default function ResultadosPage() {
             <div className="flex flex-col items-center gap-4 mb-8 bg-gray-50 dark:bg-slate-900 p-6 rounded-xl border border-gray-100 dark:border-slate-600 w-full">
               <div className="flex flex-col items-center justify-center w-full max-w-[320px] bg-white dark:bg-slate-800 p-4 rounded-lg border border-gray-200/60 dark:border-slate-600">
                 <span className="text-xs font-bold text-gray-700 dark:text-slate-200 uppercase tracking-wide text-center">Compatibilidad con sistemas de filtrado (ATS)</span>
-                <div className="text-4xl font-black text-[#374BA6] dark:text-blue-300 my-1">{reportData.analisis_cv?.ats_compatibilidad || 0}%</div>
-                <div className="w-full bg-gray-200 dark:bg-slate-700 rounded-full h-1.5" aria-hidden="true">
-                  <div className="h-1.5 rounded-full bg-[#374BA6] dark:bg-blue-400" style={{ width: `${reportData.analisis_cv?.ats_compatibilidad || 0}%` }}></div>
-                </div>
+                <div className="text-2xl font-black text-[#374BA6] dark:text-blue-300 my-1">{reportData.analisis_cv?.ats_banda || atsBand(reportData.analisis_cv?.ats_compatibilidad || 0)}</div>
                 <p className="text-xs text-gray-600 dark:text-slate-300 mt-2 text-center">
                   Estimación de lo fácil que resulta leer tu CV para los programas automáticos que usan algunas empresas para clasificar candidaturas. Es orientativa: cada empresa usa criterios distintos.
                 </p>
                 {reportData.analisis_cv?.ats_explicacion && (
-                  <p className="text-xs text-gray-700 dark:text-slate-200 mt-2 text-center">{formatText(reportData.analisis_cv.ats_explicacion)}</p>
+                  <p className="text-xs text-gray-700 dark:text-slate-200 mt-2 text-center">{formatText(ct(reportData.analisis_cv.ats_explicacion).replace(/\s+(?:del|de un|de)\s+\d+\s*%/g, '').replace(/\d+\s*%/g, ''))}</p>
                 )}
               </div>
-              <p className="text-sm text-gray-700 dark:text-slate-100 italic border-l-4 border-gray-400 dark:border-slate-500 pl-4 text-justify mt-2">"{formatText(reportData.analisis_cv?.resumen)}"</p>
+              <p className="text-sm text-gray-700 dark:text-slate-100 italic border-l-4 border-gray-400 dark:border-slate-500 pl-4 text-justify mt-2">"{formatText(ct(reportData.analisis_cv?.resumen))}"</p>
             </div>
             
             <div className="flex flex-col space-y-6 w-full">
@@ -749,13 +720,13 @@ export default function ResultadosPage() {
               <div className="bg-emerald-50/40 dark:bg-slate-900 p-4 rounded-lg border border-emerald-200 dark:border-emerald-600 w-full">
                 <h4 className="font-bold text-emerald-800 dark:text-emerald-300 text-xs uppercase tracking-wider mb-2">Puntos Fuertes</h4>
                 <ul className="list-disc list-inside text-sm text-emerald-800 dark:text-slate-100 space-y-1">
-                  {safeArray(reportData.analisis_cv?.puntos_fuertes).map((p, i) => <li key={i}>{formatText(p)}</li>)}
+                  {cleanList(reportData.analisis_cv?.puntos_fuertes).map((p, i) => <li key={i}>{formatText(p)}</li>)}
                 </ul>
               </div>
               <div className="bg-rose-50/40 dark:bg-slate-900 p-4 rounded-lg border border-rose-200 dark:border-rose-600 w-full">
                 <h4 className="font-bold text-rose-800 dark:text-rose-300 text-xs uppercase tracking-wider mb-2">Aspectos a Corregir</h4>
                 <ul className="list-disc list-inside text-sm text-rose-800 dark:text-slate-100 space-y-1">
-                  {safeArray(reportData.analisis_cv?.aspectos_mejorar).map((p, i) => <li key={i}>{formatText(p)}</li>)}
+                  {cleanList(reportData.analisis_cv?.aspectos_mejorar).map((p, i) => <li key={i}>{formatText(p)}</li>)}
                 </ul>
               </div>
             </div>
@@ -766,7 +737,7 @@ export default function ResultadosPage() {
             <ul className="space-y-3 bg-gray-50/80 dark:bg-slate-900 p-5 rounded-lg border border-gray-200 dark:border-slate-600 w-full">
               {safeArray(reportData.entornos_ideales).map((e, idx) => (
                 <li key={idx} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100 leading-relaxed text-justify">
-                  <span className="text-[#374BA6] dark:text-blue-300 shrink-0 mt-0.5" aria-hidden="true">▪</span> <span>{formatText(e)}</span>
+                  <span className="text-[#374BA6] dark:text-blue-300 shrink-0 mt-0.5" aria-hidden="true">▪</span> <span>{formatText(ct(e))}</span>
                 </li>
               ))}
             </ul>
@@ -784,7 +755,7 @@ export default function ResultadosPage() {
                     <span className="bg-blue-100 dark:bg-blue-200 text-blue-800 dark:text-slate-900 text-[10px] font-bold px-2 py-0.5 rounded">{formatText(rol.nivel)}</span>
                     <span className="bg-purple-100 dark:bg-purple-200 text-purple-800 dark:text-slate-900 text-[10px] font-bold px-2 py-0.5 rounded">{formatText(rol.modalidad)}</span>
                   </div>
-                  <p className="text-sm text-gray-700 dark:text-slate-100 text-justify"><strong className="text-gray-900 dark:text-white">Justificación de encaje temporal:</strong> {formatText(rol.por_que_encaja)}</p>
+                  <p className="text-sm text-gray-700 dark:text-slate-100 text-justify"><strong className="text-gray-900 dark:text-white">Justificación de encaje temporal:</strong> {formatText(ct(rol.por_que_encaja))}</p>
                   <p className="text-[10px] font-bold text-gray-600 dark:text-slate-300 uppercase tracking-wider mt-3">DEMANDA EN MERCADO: {formatText(rol.demanda_laboral)}</p>
                 </div>
               ))}
@@ -800,7 +771,7 @@ export default function ResultadosPage() {
                 <div className="bg-blue-950 dark:bg-slate-950 text-white px-5 py-3 font-bold uppercase tracking-wider text-sm border-b dark:border-slate-700">Fase 1: Primeros 30 Días</div>
                 <ul className="p-5 space-y-3">
                   {safeArray(reportData.plan_accion?.dias_30).map((a, i) => (
-                    <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100"><span className="text-blue-700 dark:text-blue-300 font-bold shrink-0" aria-hidden="true">✓</span> <span className="text-justify">{formatText(a)}</span></li>
+                    <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100"><span className="text-blue-700 dark:text-blue-300 font-bold shrink-0" aria-hidden="true">✓</span> <span className="text-justify">{formatText(ct(a))}</span></li>
                   ))}
                 </ul>
               </div>
@@ -808,7 +779,7 @@ export default function ResultadosPage() {
                 <div className="bg-blue-800 dark:bg-slate-950 text-white px-5 py-3 font-bold uppercase tracking-wider text-sm border-b dark:border-slate-700">Fase 2: Días 31 a 60</div>
                 <ul className="p-5 space-y-3">
                   {safeArray(reportData.plan_accion?.dias_60).map((a, i) => (
-                    <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100"><span className="text-blue-600 dark:text-blue-300 font-bold shrink-0" aria-hidden="true">✓</span> <span className="text-justify">{formatText(a)}</span></li>
+                    <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100"><span className="text-blue-600 dark:text-blue-300 font-bold shrink-0" aria-hidden="true">✓</span> <span className="text-justify">{formatText(ct(a))}</span></li>
                   ))}
                 </ul>
               </div>
@@ -816,7 +787,7 @@ export default function ResultadosPage() {
                 <div className="bg-blue-600 dark:bg-slate-950 text-white px-5 py-3 font-bold uppercase tracking-wider text-sm border-b dark:border-slate-700">Fase 3: Días 61 a 90</div>
                 <ul className="p-5 space-y-3">
                   {safeArray(reportData.plan_accion?.dias_90).map((a, i) => (
-                    <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100"><span className="text-blue-500 dark:text-blue-300 font-bold shrink-0" aria-hidden="true">✓</span> <span className="text-justify">{formatText(a)}</span></li>
+                    <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100"><span className="text-blue-500 dark:text-blue-300 font-bold shrink-0" aria-hidden="true">✓</span> <span className="text-justify">{formatText(ct(a))}</span></li>
                   ))}
                 </ul>
               </div>
@@ -828,7 +799,7 @@ export default function ResultadosPage() {
             <div className="flex flex-col space-y-3 w-full">
               {safeArray(reportData.estrategia_busqueda).map((est, i) => (
                 <div key={i} className="text-sm text-gray-800 dark:text-slate-100 p-4 bg-gray-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-600 rounded-lg text-justify">
-                  {formatText(est)}
+                  {formatText(ct(est))}
                 </div>
               ))}
             </div>
@@ -840,7 +811,7 @@ export default function ResultadosPage() {
               {safeArray(reportData.herramientas_recomendadas).map((tool, i) => (
                 <div key={i} className="flex flex-col bg-white dark:bg-slate-900 border p-4 rounded-lg border-gray-200 dark:border-slate-600 shadow-sm w-full">
                   <span className="text-sm font-bold text-gray-900 dark:text-white mb-1">{formatText(tool.nombre)}</span>
-                  <span className="text-sm text-gray-700 dark:text-slate-100 text-justify">{formatText(tool.para_que_sirve)}</span>
+                  <span className="text-sm text-gray-700 dark:text-slate-100 text-justify">{formatText(ct(tool.para_que_sirve))}</span>
                 </div>
               ))}
             </div>
@@ -850,16 +821,16 @@ export default function ResultadosPage() {
 
           {safeArray(reportData.resultados_juegos).length > 0 && (
             <section aria-labelledby="insights-juegos" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-              <h2 id="insights-juegos" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#374BA6]/20 dark:border-slate-600">12. Insights de los Minijuegos</h2>
+              <h2 id="insights-juegos" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#374BA6]/20 dark:border-slate-600">12. Detalle por actividad</h2>
               <div className="flex flex-col space-y-5 w-full">
                 {safeArray(reportData.resultados_juegos).map((juego, idx) => (
                   <div key={idx} className="bg-white dark:bg-slate-900 border p-5 rounded-lg border-gray-200 dark:border-slate-600 shadow-sm relative overflow-hidden break-inside-avoid w-full">
                     <div className="absolute top-0 left-0 w-1.5 h-full bg-[#374BA6] dark:bg-blue-400"></div>
                     <h3 className="text-base font-bold text-gray-900 dark:text-white mb-1 pl-2">{formatText(formatGameName(juego.juego))}</h3>
-                    <p className="text-[10px] font-bold text-gray-600 dark:text-slate-300 uppercase tracking-wider mb-3 pl-2">DIMENSIÓN: {formatText(juego.que_mide)}</p>
-                    <p className="text-sm text-gray-800 dark:text-slate-100 mb-4 leading-relaxed text-justify pl-2"><strong>Qué significa:</strong> {formatText(isEvidenceSkill(formatGameName(juego.juego)) ? stripEvidenceScores(String(juego.interpretacion ?? '')) : juego.interpretacion)}</p>
+                    <p className="text-[10px] font-bold text-gray-600 dark:text-slate-300 uppercase tracking-wider mb-3 pl-2">QUÉ SE OBSERVA: {formatText(evidenceDefinition(formatGameName(juego.juego)) || ct(juego.que_mide))}</p>
+                    <p className="text-sm text-gray-800 dark:text-slate-100 mb-4 leading-relaxed text-justify pl-2"><strong>Qué significa:</strong> {formatText(isEvidenceSkill(formatGameName(juego.juego)) && scoreFor(formatGameName(juego.juego)) !== undefined ? `${bandFor(scoreFor(formatGameName(juego.juego)) || 0, formatGameName(juego.juego))} en las escenas de esta competencia. ${evidenceText(formatGameName(juego.juego), scoreFor(formatGameName(juego.juego)) || 0)}` : ct(juego.interpretacion))}</p>
                     <div className="bg-blue-50/50 dark:bg-slate-800 p-4 rounded text-sm text-blue-950 dark:text-slate-100 border border-blue-200/60 dark:border-slate-600 ml-2">
-                      <strong className="block mb-1 text-[#374BA6] dark:text-blue-300 font-bold">Transferencia a Entrevista:</strong> <span className="text-justify block">{formatText(juego.aplicacion_entrevista)}</span>
+                      <strong className="block mb-1 text-[#374BA6] dark:text-blue-300 font-bold">Transferencia a Entrevista:</strong> <span className="text-justify block">{formatText(ctSkill(juego.aplicacion_entrevista, formatGameName(juego.juego)))}</span>
                     </div>
                   </div>
                 ))}
@@ -872,7 +843,7 @@ export default function ResultadosPage() {
             <ul className="flex flex-col space-y-3 w-full">
               {safeArray(reportData.recomendaciones_personalizadas).map((rec, i) => (
                 <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100 bg-gray-50 dark:bg-slate-900 p-4 rounded border border-gray-200 dark:border-slate-600 text-justify">
-                  <span className="text-[#374BA6] dark:text-blue-300 font-bold shrink-0 mt-0.5" aria-hidden="true">▪</span> <span>{formatText(rec)}</span>
+                  <span className="text-[#374BA6] dark:text-blue-300 font-bold shrink-0 mt-0.5" aria-hidden="true">▪</span> <span>{formatText(ct(rec))}</span>
                 </li>
               ))}
             </ul>
@@ -887,7 +858,7 @@ export default function ResultadosPage() {
                     <span className="text-sm font-bold text-gray-900 dark:text-white">{formatText(rec.nombre)}</span>
                     <span className="text-[10px] font-black uppercase tracking-wider bg-blue-100 dark:bg-blue-200 px-2 py-0.5 rounded text-[#374BA6] dark:text-slate-900 whitespace-nowrap">{formatText(rec.tipo)}</span>
                   </div>
-                  <p className="text-sm text-gray-700 dark:text-slate-100 leading-relaxed text-justify">{formatText(rec.descripcion)}</p>
+                  <p className="text-sm text-gray-700 dark:text-slate-100 leading-relaxed text-justify">{formatText(ct(rec.descripcion))}</p>
                 </div>
               ))}
             </div>
@@ -896,7 +867,7 @@ export default function ResultadosPage() {
           <section aria-labelledby="veredicto" className="break-inside-avoid bg-[#374BA6] dark:bg-slate-950 text-white p-10 rounded-xl text-center shadow border dark:border-slate-700">
             <h2 id="veredicto" className="text-xl font-bold text-blue-200 mb-4 uppercase tracking-widest">Veredicto de Orientación</h2>
             <p className="text-base font-medium leading-relaxed italic max-w-3xl mx-auto text-justify dark:text-slate-100">
-              "{formatText(reportData.mensaje_final)}"
+              "{formatText(ct(reportData.mensaje_final) || resumenEvidencia)}"
             </p>
           </section>
 
@@ -911,8 +882,9 @@ export default function ResultadosPage() {
                   : ', con reglas fijas de redacción (sin inteligencia artificial generativa)'}.
               </p>
               <p>
-                Las puntuaciones comparan tus respuestas con los criterios de cada actividad. Son una
-                orientación para tu búsqueda de empleo: no son una medición clínica, no predicen si
+                Las bandas de evidencia resumen tus respuestas en cada actividad (práctica sin
+                puntuar y 5 escenas). Son una orientación para tu búsqueda de empleo: no son una
+                medición clínica ni psicométrica, no predicen si
                 conseguirás un trabajo y ninguna empresa decide solo con este informe.
               </p>
               <p>

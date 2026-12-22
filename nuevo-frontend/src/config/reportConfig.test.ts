@@ -266,14 +266,17 @@ test('generateNewFormatReport includes required sections', () => {
   });
 });
 
-test('generateNewFormatReport includes radarData block', () => {
+test('generateNewFormatReport includes bandas de evidencia, sin scores', () => {
   const report = generateNewFormatReport(mockNewFormat);
   const match = report.match(/```json\n([\s\S]*?)\n```/);
-  assert.ok(match?.[1], 'radarData block not found');
+  assert.ok(match?.[1], 'bandasEvidencia block not found');
   const parsed = JSON.parse(match![1]!);
-  assert.deepEqual(parsed, {
-    radarData: mockNewFormat.soft_skills.map(s => ({ softskill: s.skill, score: s.score }))
-  });
+  assert.ok(Array.isArray(parsed.bandasEvidencia));
+  for (const item of parsed.bandasEvidencia) {
+    assert.ok(['Evidencia sólida', 'Evidencia funcional', 'Evidencia inicial'].includes(item.banda));
+    assert.equal(item.score, undefined, 'nunca un score sobre 100 en el informe');
+  }
+  assert.ok(!report.includes('/100'));
 });
 
 test('generateNewFormatReport renders CV scores as stars', () => {

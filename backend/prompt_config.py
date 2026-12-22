@@ -39,7 +39,14 @@ class PromptConfig:
                 continue
             lines.append(f"{cat}:")
             for s in items:
-                lines.append(f"- {s.get('skill', '')}: {s.get('score', 0)}/100 (Nivel: {s.get('level', '')})")
+                # Solo banda de evidencia: el score interno nunca se
+                # muestra ni se cita en los textos del informe.
+                try:
+                    score = float(s.get('score', 0) or 0)
+                except (TypeError, ValueError):
+                    score = 0
+                banda = "Evidencia sólida" if score >= 80 else "Evidencia funcional" if score >= 50 else "Evidencia inicial"
+                lines.append(f"- {s.get('skill', '')}: {banda}")
             lines.append("")
         return "\n".join(lines).strip()
 
@@ -108,7 +115,6 @@ Genera un informe ejecutivo de talento para {full_name}.
 # DATOS
 - Objetivo: {pref_role}
 - Modalidad: {pref_modality}
-- Nota global: {employability_score}/100
 - Debilidad clave: {lowest_skills_str}
 - CV:
 \"\"\"
@@ -120,6 +126,7 @@ Genera un informe ejecutivo de talento para {full_name}.
 {games_text}
 
 # REGLAS OBLIGATORIAS
+0. Las 10 competencias se presentan SOLO con su banda de evidencia (Evidencia sólida, Evidencia funcional o Evidencia inicial) y textos de estrategias observadas y ajustes útiles para el puesto. PROHIBIDO citar cualquier número sobre 100, porcentaje de puntuación, nota o índice global en cualquier texto: no se promedian competencias distintas. Tono adulto y empleable, nunca infantil ni escolar; sin etiquetas sobre la persona. La compatibilidad ATS se describe en banda (alta, funcional o a reforzar), sin porcentaje en el texto.
 1. {viability_note}
 2. Si el rol principal es inviable en remoto, explica por qué y ofrece un pivote realista del mismo sector. La alternativa debe ser clara y concreta: por ejemplo, 'Profesora online de maquillaje' o 'Asesora de belleza online'.
 3. En 'roles_recomendados' incluye al menos dos alternativas viables; si es maquillaje, incluye 'Profesora online de maquillaje'.
@@ -131,9 +138,9 @@ Genera un informe ejecutivo de talento para {full_name}.
   "resumen_ejecutivo": "...",
   "puntuacion_global": {employability_score},
   "interpretacion_global": "...",
-  "perfil_competencias": [{{"categoria": "COMPETENCIAS COGNITIVAS", "competencias": [{{"nombre": "...", "puntuacion": 80, "nivel": "Alto", "explicacion": "..."}}]}}],
+  "perfil_competencias": [{{"categoria": "COMPETENCIAS COGNITIVAS", "competencias": [{{"nombre": "...", "puntuacion": 80, "nivel": "Evidencia sólida", "explicacion": "estrategias observadas y ajustes, sin números sobre 100"}}]}}],
   "fortalezas_principales": [{{"nombre": "...", "explicacion_practica": "..."}}],
-  "areas_mejora": [{{"nombre": "{lowest_skills_str}", "porque_afecta": "...", "como_mejorar": "PLAN DE CAPACITACIÓN INMEDIATA:", "acciones_concretas": ["...", "...", "..."]}}],
+  "areas_mejora": [{{"nombre": "{lowest_skills_str}", "porque_afecta": "...", "como_mejorar": "APOYOS Y PRÓXIMOS PASOS:", "acciones_concretas": ["...", "...", "..."]}}],
   "analisis_cv": {{"resumen": "...", "experiencia": ["..."], "formacion": ["..."], "idiomas": ["..."], "software": ["..."], "valoraciones": {{"formato": 4, "claridad": 4, "coherencia": 3, "info_clave": 4, "ortografia": 5}}, "puntos_fuertes": ["..."], "aspectos_mejorar": ["..."], "ats_compatibilidad": 65, "ats_explicacion": "..."}},
   "entornos_ideales": ["...", "..."],
   "roles_recomendados": [{{"titulo": "Profesora online de maquillaje", "nivel": "Junior/Mid", "modalidad": "Remoto", "por_que_encaja": "Justificación de encaje temporal: ...", "demanda_laboral": "ALTA"}}, {{"titulo": "Asesora de belleza online", "nivel": "Junior/Mid", "modalidad": "Remoto", "por_que_encaja": "Justificación de encaje temporal: ...", "demanda_laboral": "MEDIA-ALTA"}}],
