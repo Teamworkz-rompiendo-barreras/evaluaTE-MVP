@@ -48,15 +48,11 @@ import CookieConsent from './components/CookieConsent';
 // EV-08: Atkinson Hyperlegible autoalojada (Fontsource, OFL) — sin CDN.
 import '@fontsource/atkinson-hyperlegible/400.css';
 import '@fontsource/atkinson-hyperlegible/700.css';
-// Montserrat también autoalojada: antes se cargaba de Google Fonts en
-// index.html, que recibe la IP de cada visitante antes del consentimiento.
-import '@fontsource/montserrat/400.css';
-import '@fontsource/montserrat/500.css';
-import '@fontsource/montserrat/600.css';
-import '@fontsource/montserrat/700.css';
-import '@fontsource/montserrat/800.css';
-import '@fontsource/montserrat/400-italic.css';
-import '@fontsource/montserrat/600-italic.css';
+// Epilogue, la tipografía de titulares de teamworkz.co, autoalojada: no
+// se carga de Google Fonts, que recibiría la IP de cada visitante.
+import '@fontsource/epilogue/400.css';
+import '@fontsource/epilogue/700.css';
+import '@fontsource/epilogue/800.css';
 import './index.css';
 import { useAppDispatch, useAppSelector } from './app/hooks';
 import { toggleAudioAssistiveMode } from './app/accessibilitySlice';
@@ -138,7 +134,7 @@ function DarkZoomWidget() {
 
       {canSpeak() && (
         <button
-          style={{ ...S.btn(audio ? '#1d4ed8' : bg, audio ? '#1d4ed8' : border, audio ? '#fff' : color), fontSize: 15 }}
+          style={{ ...S.btn(audio ? '#5137e4' : bg, audio ? '#5137e4' : border, audio ? '#fff' : color), fontSize: 15 }}
           onClick={toggleAudio}
           title={audio ? 'Quitar la lectura en voz alta' : 'Leer en voz alta'}
           aria-label="Lectura en voz alta"

@@ -28,6 +28,7 @@ h4,
 h5,
 h6 {
   @apply font-bold;
+  font-family: 'Epilogue', 'Atkinson Hyperlegible', system-ui, sans-serif;
   /* Mejoras específicas para accesibilidad cognitiva */
   line-height: 1.4; /* Espaciado más amplio para encabezados */
   letter-spacing: 0.02em; /* Mayor espaciado de letras */
@@ -50,7 +51,7 @@ p {
   /* Mejoras para accesibilidad cognitiva */
   line-height: 1.7; /* Espaciado de línea más amplio */
   /* Quitar límite global para evitar "cajones" con huecos. Aplicar límites solo en contenedores específicos */
-  text-align: justify; /* Texto justificado para mejor flujo */
+  text-align: left; /* Sin justificar: el justificado abre huecos entre palabras y dificulta la lectura */
 }
 
 /* En contenedores del informe profesional y cajas informativas, los párrafos deben ocupar todo el ancho */
@@ -76,10 +77,10 @@ a {
    fondos oscuros. :where() no sube la especificidad: las clases de
    color de cada enlace siguen mandando. */
 :where(.dark) a {
-  color: #93c5fd;
+  color: #c4b8ff;
 }
 :where(.dark) a:hover {
-  color: #dbeafe;
+  color: #ece9fd;
 }
 
 /* Botones con mejor accesibilidad */
@@ -138,7 +139,7 @@ input[type='checkbox'] {
   outline: none;
   flex: 0 0 24px;
   align-self: center;
-  accent-color: #374ba6;
+  accent-color: #5137e4;
   cursor: pointer;
 }
 input[type='radio']:focus:not(:focus-visible),
@@ -148,7 +149,7 @@ input[type='checkbox']:focus:not(:focus-visible) {
 }
 input[type='radio']:focus-visible,
 input[type='checkbox']:focus-visible {
-  outline: 3px solid #374ba6;
+  outline: 3px solid #5137e4;
   outline-offset: 2px;
   border-radius: 50%;
 }
@@ -199,11 +200,11 @@ label:has(> input[type='checkbox']) {
    Tailwind genera a partir del theme, dando lugar a colores inconsistentes
    según qué regla ganara la cascada. */
 .bg-primary {
-  background-color: #374BA6;
+  background-color: #5137E4;
 }
 
 .text-primary {
-  color: #374BA6;
+  color: #5137E4;
 }
 
 .bg-secondary {
@@ -215,7 +216,7 @@ label:has(> input[type='checkbox']) {
 }
 
 .btn-primary {
-  @apply bg-primary text-white hover:bg-[#2d3f96] active:bg-[#2a3b8c];
+  @apply bg-primary text-white hover:bg-[#3a24b8] active:bg-[#2f1d96];
   /* Mejoras para accesibilidad cognitiva */
   font-weight: 600; /* Peso de fuente más visible */
   text-transform: none; /* Sin transformación de texto */
@@ -267,7 +268,7 @@ label:has(> input[type='checkbox']) {
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: #2d3f96; /* Color más oscuro al hacer hover */
+  background-color: #3a24b8; /* Color más oscuro al hacer hover */
 }
 
 /* Estilos para reducir movimiento (prefers-reduced-motion) */
@@ -312,8 +313,8 @@ label:has(> input[type='checkbox']) {
 /* Badges / chips con fondo claro en modo oscuro */
 .dark .bg-green-100 { background-color: #14532d !important; }
 .dark .text-green-800 { color: #86efac !important; } /* green-300, ratio 7.2:1 sobre green-950 */
-.dark .bg-blue-100  { background-color: #1e3a5f !important; }
-.dark .text-blue-800 { color: #93c5fd !important; }
+.dark .bg-blue-100  { background-color: #2a2466 !important; }
+.dark .text-blue-800 { color: #c4b8ff !important; }
 .dark .bg-yellow-100 { background-color: #451a03 !important; }
 .dark .text-yellow-800 { color: #fde68a !important; }
 .dark .bg-red-100   { background-color: #450a0a !important; }

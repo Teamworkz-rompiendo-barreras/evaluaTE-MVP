@@ -10,7 +10,7 @@
 
 /* Estilos específicos para el renderizado profesional con accesibilidad cognitiva */
 .professional-report {
-  font-family: 'Montserrat', 'OpenDyslexic', 'Verdana', 'Arial', 'Helvetica', system-ui, sans-serif;
+  font-family: 'Epilogue', 'OpenDyslexic', 'Verdana', 'Arial', 'Helvetica', system-ui, sans-serif;
   line-height: 1.8; /* Espaciado de línea más amplio para mejor legibilidad */
   color: #374151;
   overflow-wrap: break-word;
@@ -69,7 +69,7 @@
 /* Párrafos profesionales con accesibilidad cognitiva */
 .professional-report p {
   margin-bottom: 1.5rem; /* Más espaciado entre párrafos */
-  text-align: justify;
+  text-align: left;
   line-height: 1.8; /* Espaciado de línea más amplio */
   max-width: 65ch; /* Ancho máximo para mejor legibilidad */
   overflow-wrap: break-word;
@@ -277,7 +277,7 @@
 
 /* Estilos para el contenido del markdown con accesibilidad cognitiva */
 .report-content {
-  font-family: 'Montserrat', 'OpenDyslexic', 'Verdana', 'Arial', 'Helvetica', system-ui, sans-serif;
+  font-family: 'Epilogue', 'OpenDyslexic', 'Verdana', 'Arial', 'Helvetica', system-ui, sans-serif;
   line-height: 1.8; /* Espaciado de línea más amplio */
   color: #374151;
   overflow-wrap: break-word;
@@ -336,7 +336,7 @@
 /* Párrafos con accesibilidad cognitiva */
 .report-content p {
   margin-bottom: 1.25rem; /* Más espaciado */
-  text-align: justify;
+  text-align: left;
   line-height: 1.8; /* Espaciado de línea más amplio */
   max-width: 65ch; /* Ancho máximo para mejor legibilidad */
   font-size: 1.125rem; /* Tamaño más grande */
@@ -658,7 +658,7 @@
   
   .report-content p {
     margin-bottom: 1rem; /* Espaciado generoso */
-    text-align: justify;
+    text-align: left;
   }
   
   .report-content ul,
@@ -754,7 +754,7 @@
 
 /* Mejoras para párrafos largos con accesibilidad cognitiva */
 .informe-empleabilidad .report-content p {
-  text-align: justify;
+  text-align: left;
   hyphens: auto;
   word-wrap: break-word;
   overflow-wrap: break-word;
@@ -864,7 +864,7 @@
    ===================================================== */
 
 .report-portada {
-  background: linear-gradient(145deg, #8095F2  0%, #374BA6  60%, #1F2937 100%);
+  background: linear-gradient(145deg, #8095F2  0%, #5137E4  60%, #1F2937 100%);
   border-radius: 1rem;
   overflow: hidden;
   margin-bottom: 1.5rem;
@@ -985,7 +985,7 @@
 .report-section-title {
   font-size: 1.2rem;
   font-weight: 700;
-  color: #374BA6 ;
+  color: #5137E4 ;
   margin-bottom: 1.25rem;
   display: flex;
   align-items: center;
@@ -1069,7 +1069,7 @@
 
 .strength-tag {
   background: #F0E8D1;
-  color: #374BA6;
+  color: #5137E4;
   border: 1px solid #8095F2;
   border-radius: 2rem;
   padding: 0.35rem 1rem;

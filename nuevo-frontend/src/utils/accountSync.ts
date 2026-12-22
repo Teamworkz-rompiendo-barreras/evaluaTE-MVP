@@ -156,6 +156,26 @@ export interface AccountSyncDeps {
    * siguiente reintenta con una petición nueva.
    */
   syncTimeoutMs?: number;
+  /**
+   * Momento (ms) del último cambio local de esta cuenta que aún no
+   * se ha guardado en el servidor, o null si no hay ninguno. Si es
+   * posterior al snapshot del servidor, al sincronizar se sube el
+   * estado local en vez de sustituirlo: cerrar o recargar antes de
+   * que terminase el guardado hacía perder las últimas respuestas.
+   */
+  unsavedLocalSince?: (accountId: string) => number | null;
+}
+
+/** true si el snapshot del servidor es anterior al instante dado. */
+function serverOlderThan(updatedAt: string | null | undefined, at: number): boolean {
+  if (!updatedAt) return true;
+  let iso = String(updatedAt).trim().replace(' ', 'T');
+  // El servidor guarda la fecha en UTC sin zona horaria.
+  if (!/(Z|[+-]\d\d:?\d\d)$/.test(iso)) iso += 'Z';
+  const time = Date.parse(iso);
+  // Fecha ilegible: no se puede probar que lo local sea más nuevo.
+  if (Number.isNaN(time)) return false;
+  return time <= at;
 }
 
 export type UploadOutcome =
@@ -478,6 +498,28 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
       return;
     }
     if (data.progress) {
+      // Cambios locales sin guardar y más recientes que el snapshot
+      // del servidor: se suben en vez de perderse. Solo con estado
+      // probado de esta cuenta (sessionId exacto y contacto que
+      // coincide con el de la cuenta); si no, sigue el camino normal.
+      const unsavedAt = deps.unsavedLocalSince?.(accountId) ?? null;
+      if (unsavedAt !== null && serverOlderThan(data.updated_at, unsavedAt) &&
+          deps.getState().personal.sessionId === accountId &&
+          hasMeaningfulLocalData(deps.getState()) &&
+          contactCoherent(accountId, contactKey, contacts) &&
+          contactMatchesAccount(accountId, contactKey, contacts)) {
+        const snapshot = buildSnapshot(deps.getState());
+        const ok = await deps.putProgress(token, snapshot);
+        if (gen !== generation) return;
+        if (ok) {
+          recoveryFor = null;
+          lastSynced = JSON.stringify(snapshot);
+          verifiedFor = accountId;
+          hydratedFor = accountId;
+          return;
+        }
+        // Si el servidor no lo acepta, manda el servidor como antes.
+      }
       const result = hydrateFromServer(deps.dispatch, data, {
         accountId,
         accountContactKey: contactKey,

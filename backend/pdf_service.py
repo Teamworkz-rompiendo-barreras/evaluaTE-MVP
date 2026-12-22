@@ -50,13 +50,13 @@ from reportlab.platypus import (
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-# --- Paleta de marca (azul EvalúaTE, la misma que usa ResultadosPage.tsx) --
+# --- Paleta de marca (violeta de teamworkz.co, la misma que usa ResultadosPage.tsx) --
 # reportlab's mini-XML de <font color="..."> exige "#RRGGBB" o un nombre --
 # Color.hexval() devuelve "0x..." y rompe el parseo, así que se guardan
 # también las cadenas hex tal cual para usarlas dentro de <font>.
-PRIMARY_HEX = "#374BA6"      # Azul principal (igual que ResultadosPage.tsx)
-SECONDARY_HEX = "#2d3f96"    # Azul oscuro (hover de btn-primary en index.css)
-ACCENT_HEX = "#2a3b8c"       # Azul más oscuro (active de btn-primary en index.css)
+PRIMARY_HEX = "#5137E4"      # Violeta de marca (igual que ResultadosPage.tsx)
+SECONDARY_HEX = "#3a24b8"    # Violeta oscuro
+ACCENT_HEX = "#2f1d96"       # Violeta más oscuro
 WARNING_HEX = "#b45309"      # 4.8:1 sobre blanco
 ERROR_HEX = "#b91c1c"        # 5.9:1 sobre blanco
 INFO_HEX = "#0369a1"         # 5.8:1 sobre blanco

@@ -124,15 +124,15 @@ def build_report_html(report: dict, candidate_name: str) -> str:
 <style>
   @page {{ size: A4; margin: 2cm; @bottom-center {{ content: "EvaluaTE · Teamworkz — página " counter(page) " de " counter(pages); font-size: 9pt; color: #555; }} }}
   body {{ font-family: "Atkinson Hyperlegible", "DejaVu Sans", sans-serif; font-size: 11pt; line-height: 1.5; color: #1a1a1a; }}
-  h1 {{ color: #14213d; font-size: 22pt; }}
-  h2 {{ color: #5b21b6; font-size: 15pt; border-bottom: 2px solid #5b21b6; padding-bottom: 4px; margin-top: 28px; }}
-  h3 {{ color: #14213d; font-size: 12pt; margin-top: 16px; }}
+  h1 {{ color: #1c2340; font-size: 22pt; }}
+  h2 {{ color: #5137e4; font-size: 15pt; border-bottom: 2px solid #5137e4; padding-bottom: 4px; margin-top: 28px; }}
+  h3 {{ color: #1c2340; font-size: 12pt; margin-top: 16px; }}
   h4 {{ font-size: 11pt; margin: 12px 0 4px; }}
   table {{ border-collapse: collapse; width: 100%; margin: 12px 0; }}
   th, td {{ border: 1px solid #bbb; padding: 6px 8px; text-align: left; }}
-  th {{ background: #eef2ff; }}
-  .global {{ font-size: 20pt; font-weight: bold; color: #14213d; }}
-  .nota {{ background: #f5f3ff; border-left: 4px solid #5b21b6; padding: 10px 14px; }}
+  th {{ background: #f4f3ff; }}
+  .global {{ font-size: 20pt; font-weight: bold; color: #1c2340; }}
+  .nota {{ background: #f4f3ff; border-left: 4px solid #5137e4; padding: 10px 14px; }}
 </style>
 </head>
 <body>

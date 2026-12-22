@@ -172,7 +172,7 @@ const GameScenePage: React.FC = () => {
   
             <button
               onClick={() => navigate('/upload-cv')}
-              className="px-6 py-3 bg-[#374ba6] text-white rounded-lg hover:bg-[#2d3f96]"
+              className="px-6 py-3 bg-[#5137e4] text-white rounded-lg hover:bg-[#2d3f96]"
             >
               Ir a adjuntar CV
             </button>
