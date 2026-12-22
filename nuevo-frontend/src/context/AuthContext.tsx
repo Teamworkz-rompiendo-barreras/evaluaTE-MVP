@@ -120,6 +120,15 @@ async function apiFetch(path: string, token: string, init: RequestInit = {}): Pr
   try {
     return await fetch(path, {
       ...init,
+      // EV-40: las respuestas de sesión nunca salen de la caché
+      // del navegador. La cabecera pública de vercel.json hacía
+      // que GET /api/progress de una cuenta se sirviera a la
+      // siguiente sesión en el mismo dispositivo (la clave de
+      // caché es la URL, no el token): tras recuperarse C, A
+      // recibió el snapshot cacheado de C y cayó en falsa
+      // recuperación. Servidor y vercel.json ya dicen no-store;
+      // esto lo garantiza también desde el cliente.
+      cache: 'no-store',
       signal: init.signal ?? controller.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
     });
@@ -472,13 +481,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         }
         if (resp.ok) {
           const data = await resp.json();
+          // EV-40: una cuenta que no es la del token nunca se
+          // adopta ni se persiste (una respuesta /me cacheada de
+          // la sesión anterior en este dispositivo traía la
+          // cuenta de otra persona). Sin cuenta probada se
+          // sincroniza por el sub y el reintento refresca /me.
+          const fresh = knownAccountForToken(data.account as Account, info.sub);
           // EV-38: una carga sustituida por un reintento no pisa
           // la cuenta que la carga nueva ya fijó.
-          if (loadSeq === loadSeqRef.current && getStoredToken() === tok) {
-            setAccount(data.account as Account);
-            persistKnownAccount(data.account as Account);
+          if (fresh && loadSeq === loadSeqRef.current && getStoredToken() === tok) {
+            setAccount(fresh);
+            persistKnownAccount(fresh);
           }
-          syncPromise = syncFromServer(tok, data.account as Account);
+          syncPromise = syncFromServer(tok, fresh);
         } else {
           // EV-29: /me no resolvió (p. ej. 503 en frío). Se
           // sincroniza igualmente por el sub del token para no
