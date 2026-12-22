@@ -4,7 +4,7 @@ import {
 import { useDispatch, useStore } from 'react-redux';
 import type { AppDispatch, RootState } from '../app/store';
 import { persistor } from '../app/store';
-import { resetPersonalState, startSession } from '../features/personal/personalSlice';
+import { resetPersonalState, saveContact, startSession } from '../features/personal/personalSlice';
 import { resetGameState } from '../features/games/gameSlice';
 import { resetProgressState } from '../features/progress/progressSlice';
 import {
@@ -23,6 +23,7 @@ import type { SyncStreak } from '../utils/syncRetry';
 import {
   ACCOUNT_STORAGE_KEY, knownAccountForToken, parseKnownAccount, serializeKnownAccount,
 } from '../utils/accountSession';
+import { accountContactToSeed } from '../utils/registrationResume';
 
 export interface Account {
   id: string;
@@ -369,6 +370,23 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     if (getStoredToken() !== tok) return;
     setRecoveryNeeded(accountSync.isRecoveryFor(accountId));
     const verified = accountSync.isIdentityVerifiedFor(accountId);
+    // EV-41: identidad verificada pero estado local sin contacto
+    // (dispositivo nuevo, estado reiniciado o snapshot apartado):
+    // se siembra desde la propia cuenta, que ya guarda nombre,
+    // apellidos y correo desde el registro. Sin esto, «Continuar
+    // mi evaluación» devolvía al paso 1 en blanco a pedir otra
+    // vez datos ya dados. La subida con debounce guarda después
+    // el snapshot ya con su contacto.
+    if (verified && ownAccount) {
+      const seed = accountContactToSeed(store.getState().personal, ownAccount);
+      if (seed) {
+        dispatch(saveContact(seed));
+        dispatch(startSession({
+          sessionId: accountId,
+          contactKey: contactKeyFor(seed.email, seed.whatsapp),
+        }));
+      }
+    }
     setIdentityVerified(verified);
     setSyncPending(!verified);
     // EV-36: el pase completado se registra en la racha. Verificar
@@ -382,7 +400,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     bumpStreak(verified && ownAccount
       ? recordVerified(streakRef.current, accountId)
       : recordUnresolvedPass(streakRef.current, accountId, Date.now()));
-  }, [accountSync, bumpStreak]);
+  }, [accountSync, bumpStreak, dispatch, store]);
 
   const load = useCallback((): Promise<void> => {
     // EV-36: single-flight. Las llamadas concurrentes (tick de
