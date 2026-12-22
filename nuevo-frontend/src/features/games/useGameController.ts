@@ -5,7 +5,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { GameLog, SoftSkill } from '../../types/game';
 import { games, getGameById } from '../../data/games';
 import { RootState } from '../../app/store';
-import { updateGameProgress, addGameLog, completeGame, resetGameLogs } from './gameSlice';
+import { updateGameProgress, addGameLog, completeGame } from './gameSlice';
 import { saveSoftSkills } from '../personal/personalSlice';
 
 export const useGameController = () => {
@@ -20,11 +20,15 @@ export const useGameController = () => {
   
   const gameLogs = useMemo(() => currentGame ? (gameState.gameLogs[currentGame.id] || []) : [], [currentGame, gameState.gameLogs]);
 
-  // Inicializar un juego
+  // Inicializar un juego. Feedback 2026-12-22: abrir una actividad
+  // no debe borrar sus respuestas. Antes se limpiaban los logs al
+  // entrar, así que una actividad completada se reiniciaba en
+  // silencio y no había modo lectura posible (y pausar y volver
+  // también perdía lo respondido). La posición se deriva de los
+  // logs guardados: se retoma donde se dejó.
   const startGame = useCallback((gameId: string) => {
     const game = getGameById(gameId);
     if (game) {
-      dispatch(resetGameLogs(gameId)); // Limpiar logs previos
       dispatch(updateGameProgress({ currentGameId: gameId }));
     }
   }, [dispatch]);

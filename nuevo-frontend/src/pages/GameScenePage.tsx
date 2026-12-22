@@ -14,7 +14,7 @@ import { GameLog } from '../types/game';
 import { games } from '../data/games'
 import { usePageTitle } from '../hooks/usePageTitle'
 import ActivityIntro from '../components/ActivityIntro'
-import { removeLastGameLog } from '../features/games/gameSlice'
+import { removeLastGameLog, clearCurrentGame } from '../features/games/gameSlice'
 
 const GameScenePage: React.FC = () => {
   const { id } = useParams<{ id: string }>()
@@ -27,6 +27,7 @@ const GameScenePage: React.FC = () => {
     startGame,
     completeScene,
     goToScene,
+    completeGame: markGameComplete,
   } = useGameController()
 
   usePageTitle(currentGame ? `${currentGame.title} · EvaluaTE` : 'Actividad · EvaluaTE')
@@ -61,13 +62,32 @@ const GameScenePage: React.FC = () => {
     }
   }, [personal, navigate]);
 
-  // El juego ha terminado (no quedan escenas): volver automáticamente al menú,
-  // salvo que toque mostrar el aviso de "falta adjuntar CV".
+  // Feedback 2026-12-22: al responder la última escena se llega a
+  // la pantalla de cierre y la actividad queda marcada como
+  // terminada ahí mismo, sin tener que «responder» un radio falso
+  // de «Volver al menú» ni pulsar «Guardar y seguir» otra vez.
+  const isCompletionScreen = Boolean(
+    currentGame && (
+      currentScene?.id === 'game-complete' ||
+      (!currentScene && completedGames.includes(currentGame.id))
+    ),
+  );
   useEffect(() => {
-    if (currentGame && !currentScene && !(allGamesCompleted && !hasCv)) {
+    if (currentGame && currentScene?.id === 'game-complete' &&
+        !completedGames.includes(currentGame.id)) {
+      markGameComplete();
+    }
+  }, [currentGame, currentScene, completedGames, markGameComplete]);
+
+  // Sin escenas y sin completar (estado heredado): volver al menú,
+  // salvo que toque mostrar el aviso de "falta adjuntar CV". Una
+  // actividad completada muestra su pantalla de cierre, no salta sola.
+  useEffect(() => {
+    if (currentGame && !currentScene && !completedGames.includes(currentGame.id) &&
+        !(allGamesCompleted && !hasCv)) {
       navigate('/games');
     }
-  }, [currentGame, currentScene, allGamesCompleted, hasCv, navigate]);
+  }, [currentGame, currentScene, completedGames, allGamesCompleted, hasCv, navigate]);
 
   const handleSceneComplete = (log: GameLog) => {
     completeScene(log)
@@ -100,14 +120,22 @@ const GameScenePage: React.FC = () => {
     : -1;
   const sceneLabel = currentScene?.practice
     ? 'Ejemplo de práctica (no puntúa)'
-    : currentScene?.id === 'game-complete'
+    : isCompletionScreen
       ? 'Actividad terminada'
       : `Escena ${scoredIndex + 1} de ${scoredScenes.length}`;
   const progressCurrent = currentScene?.practice
     ? 0
-    : currentScene?.id === 'game-complete'
+    : isCompletionScreen
       ? scoredScenes.length
       : scoredIndex + 1;
+
+  const currentGameIndex = games.findIndex(g => g.id === currentGame?.id);
+  const nextGame = currentGameIndex >= 0 ? games[currentGameIndex + 1] : undefined;
+  const effectiveCompletedCount = new Set([
+    ...completedGames,
+    ...(currentGame ? [currentGame.id] : []),
+  ]).size;
+  const allDoneAfterThis = effectiveCompletedCount >= games.length;
 
   if (!currentGame) {
     return (
@@ -120,7 +148,7 @@ const GameScenePage: React.FC = () => {
     )
   }
 
-  if (!currentScene) {
+  if (!currentScene && !isCompletionScreen) {
     if (allGamesCompleted && !hasCv) {
       return (
         <div className="flex items-center justify-center min-h-screen">
@@ -184,13 +212,14 @@ const GameScenePage: React.FC = () => {
           )}
         </div>
 
-        {answeredScenes > 0 && (
+        {answeredScenes > 0 && !isCompletionScreen && (
           <p role="status" className="text-center text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
             Respuesta guardada
           </p>
         )}
 
         {/* EV-06: pausa visible y respuesta reversible */}
+        {!isCompletionScreen && (
         <div className="flex flex-wrap justify-center gap-3 mb-4">
           <button
             type="button"
@@ -209,9 +238,68 @@ const GameScenePage: React.FC = () => {
             </button>
           )}
         </div>
+        )}
 
-        {/* EV-06: pantalla previa con ejemplo no puntuado */}
-        {showIntro ? (
+        {/* Cierre claro de actividad (feedback 2026-12-22): qué ha
+            pasado y qué sigue, con botones. Sin radio falso ni
+            «Guardar y seguir». Tono adulto. */}
+        {isCompletionScreen ? (
+          <div className="bg-white dark:bg-slate-800 rounded-lg shadow-lg p-8 text-center transition-colors">
+            <h2 className="text-2xl font-bold mb-3 dark:text-gray-100" tabIndex={-1} autoFocus>
+              Actividad terminada
+            </h2>
+            <p role="status" className="text-lg text-gray-700 dark:text-gray-200 mb-2">
+              Tus respuestas están guardadas.
+            </p>
+            <p className="text-gray-600 dark:text-gray-300 mb-6">
+              {allDoneAfterThis
+                ? 'Has completado las 10 actividades. El siguiente paso es adjuntar tu currículum para generar tu informe.'
+                : `Llevas ${effectiveCompletedCount} de ${games.length} actividades completadas. Puedes seguir con la siguiente o volver al menú y continuar cuando quieras.`}
+            </p>
+            <div className="flex flex-col sm:flex-row flex-wrap justify-center gap-3">
+              {allDoneAfterThis ? (
+                <button
+                  type="button"
+                  onClick={() => navigate('/upload-cv')}
+                  className="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
+                >
+                  Adjuntar mi currículum
+                </button>
+              ) : nextGame ? (
+                <button
+                  type="button"
+                  onClick={() => { dispatch(clearCurrentGame()); navigate(`/games/${nextGame.id}`); }}
+                  className="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
+                >
+                  Siguiente actividad: {nextGame.title}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => navigate(`/games/${currentGame.id}/respuestas`)}
+                className="border border-gray-300 dark:border-gray-500 font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100 min-h-[44px]"
+              >
+                Ver mis respuestas
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/games')}
+                className="border border-gray-300 dark:border-gray-500 font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100 min-h-[44px]"
+              >
+                Volver al menú de actividades
+              </button>
+            </div>
+            {answeredScenes > 0 && (
+              <button
+                type="button"
+                onClick={handleChangePreviousAnswer}
+                className="mt-5 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 underline min-h-[44px]"
+              >
+                Cambiar mi última respuesta
+              </button>
+            )}
+          </div>
+        ) : showIntro ? (
           <ActivityIntro
             activityTitle={currentGame.title}
             activityNumber={games.findIndex(g => g.id === currentGame.id) + 1}
@@ -224,7 +312,7 @@ const GameScenePage: React.FC = () => {
         ) : (
         <div className="bg-white dark:bg-slate-800 rounded-lg shadow-lg overflow-hidden transition-colors">
           <GameScene
-            scene={currentScene}
+            scene={currentScene!}
             sceneIndex={Math.max(0, progressCurrent - 1)}
             totalScenes={scoredScenes.length}
             onSceneComplete={handleSceneComplete}

@@ -78,7 +78,7 @@ const GameCard: React.FC<GameCardProps> = ({
       style={{ fontSize: `${accessibility.fontScale}%` }}
       onClick={handleClick}
       disabled={!available}
-      aria-label={`${game.title}. ${game.subtitle}. ${getStatusText()}`}
+      aria-label={`${game.title}. ${game.subtitle}. ${getStatusText()}${isCompleted ? '. Ver respuestas' : ''}`}
     >
       {/* Estado del juego */}
       <div className="absolute top-2 right-2">
@@ -117,6 +117,9 @@ const GameCard: React.FC<GameCardProps> = ({
           <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1 transition-colors">
             <div className="bg-green-500 dark:bg-green-400 h-1 rounded-full" style={{ width: '100%' }} />
           </div>
+          <span className="mt-3 inline-block rounded-lg border border-green-600 dark:border-green-400 text-green-800 dark:text-green-200 text-sm font-semibold px-4 py-2">
+            Ver respuestas
+          </span>
         </div>
       )}
     </button>

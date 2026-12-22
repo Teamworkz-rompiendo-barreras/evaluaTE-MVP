@@ -103,23 +103,47 @@ textarea {
 }
 
 /* Radio y checkbox: indicador nativo claro de 24px, foco visible.
-   El área táctil de 44px la da la etiqueta que los acompaña. */
+   El área táctil de 44px la da la etiqueta que los acompaña.
+   Feedback 2026-12-22: seguía viéndose un sobrecírculo ovalado
+   azul alrededor del radio marcado. Era el contorno de foco
+   siguiendo una caja estirada en vertical por la etiqueta
+   flexible. La caja se fija cuadrada y sin estirar, sin sombra
+   ni contorno al marcar con ratón o dedo: ya se ve la opción
+   marcada por el propio indicador y la tarjeta. El foco solo
+   aparece al navegar con teclado (focus-visible) y redondo. */
 input[type='radio'],
 input[type='checkbox'] {
+  appearance: auto;
   width: 24px;
   height: 24px;
   min-width: 24px;
   min-height: 24px;
+  max-width: 24px;
+  max-height: 24px;
+  aspect-ratio: 1 / 1;
   padding: 0;
   margin: 0;
-  flex-shrink: 0;
+  border: none;
+  box-shadow: none;
+  outline: none;
+  flex: 0 0 24px;
+  align-self: center;
   accent-color: #374ba6;
   cursor: pointer;
+}
+input[type='radio']:focus:not(:focus-visible),
+input[type='checkbox']:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
 }
 input[type='radio']:focus-visible,
 input[type='checkbox']:focus-visible {
   outline: 3px solid #374ba6;
   outline-offset: 2px;
+  border-radius: 50%;
+}
+input[type='checkbox']:focus-visible {
+  border-radius: 4px;
 }
 label:has(> input[type='radio']),
 label:has(> input[type='checkbox']) {

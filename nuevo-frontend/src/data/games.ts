@@ -105,11 +105,9 @@ export const games: Game[] = [
       {
         id: 'game-complete',
         title: 'Actividad terminada',
-        description: 'Respuesta guardada. Puedes volver al menú de actividades.',
+        description: 'Actividad terminada. Tus respuestas están guardadas.',
         type: 'choice',
-        options: [
-          { id: 'volver-menu', text: 'Volver al menú', score: 0 }
-        ]
+        options: []
       }
     ]
   },
@@ -208,11 +206,9 @@ export const games: Game[] = [
       {
         id: 'game-complete',
         title: 'Actividad terminada',
-        description: 'Respuesta guardada. Puedes volver al menú de actividades.',
+        description: 'Actividad terminada. Tus respuestas están guardadas.',
         type: 'choice',
-        options: [
-          { id: 'volver-menu', text: 'Volver al menú', score: 0 }
-        ]
+        options: []
       }
     ]
   },
@@ -311,11 +307,9 @@ export const games: Game[] = [
       {
         id: 'game-complete',
         title: 'Actividad terminada',
-        description: 'Respuesta guardada. Puedes volver al menú de actividades.',
+        description: 'Actividad terminada. Tus respuestas están guardadas.',
         type: 'choice',
-        options: [
-          { id: 'volver-menu', text: 'Volver al menú', score: 0 }
-        ]
+        options: []
       }
     ]
   },
@@ -414,11 +408,9 @@ export const games: Game[] = [
       {
         id: 'game-complete',
         title: 'Actividad terminada',
-        description: 'Respuesta guardada. Puedes volver al menú de actividades.',
+        description: 'Actividad terminada. Tus respuestas están guardadas.',
         type: 'choice',
-        options: [
-          { id: 'volver-menu', text: 'Volver al menú', score: 0 }
-        ]
+        options: []
       }
     ]
   },
@@ -517,11 +509,9 @@ export const games: Game[] = [
       {
         id: 'game-complete',
         title: 'Actividad terminada',
-        description: 'Respuesta guardada. Puedes volver al menú de actividades.',
+        description: 'Actividad terminada. Tus respuestas están guardadas.',
         type: 'choice',
-        options: [
-          { id: 'volver-menu', text: 'Volver al menú', score: 0 }
-        ]
+        options: []
       }
     ]
   },
@@ -620,11 +610,9 @@ export const games: Game[] = [
       {
         id: 'game-complete',
         title: 'Actividad terminada',
-        description: 'Respuesta guardada. Puedes volver al menú de actividades.',
+        description: 'Actividad terminada. Tus respuestas están guardadas.',
         type: 'choice',
-        options: [
-          { id: 'volver-menu', text: 'Volver al menú', score: 0 }
-        ]
+        options: []
       }
     ]
   },
@@ -723,11 +711,9 @@ export const games: Game[] = [
       {
         id: 'game-complete',
         title: 'Actividad terminada',
-        description: 'Respuesta guardada. Puedes volver al menú de actividades.',
+        description: 'Actividad terminada. Tus respuestas están guardadas.',
         type: 'choice',
-        options: [
-          { id: 'volver-menu', text: 'Volver al menú', score: 0 }
-        ]
+        options: []
       }
     ]
   },
@@ -826,11 +812,9 @@ export const games: Game[] = [
       {
         id: 'game-complete',
         title: 'Actividad terminada',
-        description: 'Respuesta guardada. Puedes volver al menú de actividades.',
+        description: 'Actividad terminada. Tus respuestas están guardadas.',
         type: 'choice',
-        options: [
-          { id: 'volver-menu', text: 'Volver al menú', score: 0 }
-        ]
+        options: []
       }
     ]
   },
@@ -929,11 +913,9 @@ export const games: Game[] = [
       {
         id: 'game-complete',
         title: 'Actividad terminada',
-        description: 'Respuesta guardada. Puedes volver al menú de actividades.',
+        description: 'Actividad terminada. Tus respuestas están guardadas.',
         type: 'choice',
-        options: [
-          { id: 'volver-menu', text: 'Volver al menú', score: 0 }
-        ]
+        options: []
       }
     ]
   },
@@ -1032,11 +1014,9 @@ export const games: Game[] = [
       {
         id: 'game-complete',
         title: 'Actividad terminada',
-        description: 'Respuesta guardada. Puedes volver al menú de actividades.',
+        description: 'Actividad terminada. Tus respuestas están guardadas.',
         type: 'choice',
-        options: [
-          { id: 'volver-menu', text: 'Volver al menú', score: 0 }
-        ]
+        options: []
       }
     ]
   }

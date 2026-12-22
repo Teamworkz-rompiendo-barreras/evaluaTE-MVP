@@ -1,5 +1,5 @@
 // src/features/personal/components/PreferencesStep.tsx
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm, SubmitHandler } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 
@@ -36,7 +36,9 @@ export default function PreferencesStep() {
   const current = useAppSelector((state) => state.personal)
   // EV-33: si una subida de progreso falló, se avisa aquí en vez
   // de dejar que la persona descubra al volver que nada se guardó.
-  const { saveError, account } = useAuth()
+  const { saveError, account, syncNow } = useAuth()
+  const [saving, setSaving] = useState(false)
+  const [localSaveError, setLocalSaveError] = useState(false)
 
   const submittedRef = useRef(false);
 
@@ -96,7 +98,7 @@ export default function PreferencesStep() {
   // Siempre requerimos consentimiento explícito para categorías especiales (datos de salud)
   const requiresConsent = (watchDisability === 'si' || watchNeedsAnswer === 'si' || Boolean(watchNeeds && watchNeeds.trim().length > 0));
 
-  const onSubmit: SubmitHandler<PrefData> = (data) => {
+  const onSubmit: SubmitHandler<PrefData> = async (data) => {
     if (submittedRef.current) return;
     
     if (!data.jobPreferences || data.jobPreferences.trim().length < 3) return;
@@ -131,6 +133,23 @@ export default function PreferencesStep() {
     }));
     
     submittedRef.current = true;
+    setLocalSaveError(false);
+    // Feedback 2026-12-22: el tipo de trabajo no se guardaba. Antes
+    // se avanzaba al instante y la subida iba con debounce: una
+    // recarga o una hidratación con el snapshot del paso 1 podía
+    // pisar las preferencias. Como en el paso 1, se espera al
+    // guardado verificado en el servidor antes de avanzar; si
+    // falla, el error se ve aquí con el formulario intacto.
+    if (account) {
+      setSaving(true);
+      const verified = await syncNow(account);
+      setSaving(false);
+      if (!verified) {
+        submittedRef.current = false;
+        setLocalSaveError(true);
+        return;
+      }
+    }
     navigate('/games');
   }
 
@@ -152,7 +171,7 @@ export default function PreferencesStep() {
           <p className="text-gray-600 dark:text-gray-400 mb-4">Nos ayudan a adaptar tu informe a lo que buscas.</p>
         </div>
 
-        {saveError && (
+        {(saveError || localSaveError) && (
           <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
             <p className="text-sm text-amber-900 dark:text-amber-100">
               <strong>No hemos podido guardar tu progreso todavía.</strong>{' '}
@@ -407,9 +426,10 @@ export default function PreferencesStep() {
           </button>
           <button
             type="submit"
-            className="bg-blue-600 text-white py-2 px-6 rounded hover:bg-blue-700 transition-colors focus:ring-4 focus:ring-blue-300 dark:focus:ring-blue-800 font-medium"
+            disabled={saving}
+            className="bg-blue-600 text-white py-2 px-6 rounded hover:bg-blue-700 transition-colors focus:ring-4 focus:ring-blue-300 dark:focus:ring-blue-800 font-medium disabled:opacity-60"
           >
-            Continuar
+            {saving ? 'Guardando…' : 'Continuar'}
           </button>
         </div>
       </form>

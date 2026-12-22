@@ -355,3 +355,51 @@ test('EV-32 el WhatsApp se compara por dígitos canónicos', async () => {
   assert.equal(contactsContradict({ email: '', whatsapp: '34600000003' }, account), false);
   assert.equal(contactsContradict({ email: '', whatsapp: '+34600000004' }, account), true);
 });
+
+test('feedback 2026-12-22 el tipo de trabajo recién guardado sobrevive a la hidratación con snapshot del paso 1', () => {
+  const { actions, dispatch } = captureDispatch();
+  // Snapshot del servidor tras el paso 1: contacto, sin preferencias.
+  const result = hydrateFromServer(dispatch, serverData({
+    sessionId: 'acc_a', contactKey: 'email:prueba@ejemplo.invalid',
+    firstName: 'Prueba', lastName: 'E2E', email: 'prueba@ejemplo.invalid', whatsapp: '',
+    jobPreferences: '', workMode: 'remoto', availability: 'completa', startDate: 'inmediata',
+    completed: false,
+  }), {
+    accountId: 'acc_a',
+    accountContacts: { email: 'prueba@ejemplo.invalid', whatsapp: '' },
+    // Estado local tras enviar el paso 2, aún sin subir (debounce).
+    localPersonal: {
+      sessionId: 'acc_a', firstName: 'Prueba', lastName: 'E2E',
+      email: 'prueba@ejemplo.invalid', whatsapp: '', dataConsent: true,
+      jobPreferences: { areas: ['Logística'], needs: [], willingToRelocate: false, hasDisabilityCert: false },
+      workMode: 'presencial', availability: 'mañana', startDate: '15_días',
+    },
+  });
+  assert.equal(result.status, 'hydrated');
+  const payload = personalPayload(actions);
+  assert.deepEqual(payload['jobPreferences'], { areas: ['Logística'], needs: [], willingToRelocate: false, hasDisabilityCert: false });
+  assert.equal(payload['workMode'], 'presencial');
+  assert.equal(payload['availability'], 'mañana');
+  assert.equal(payload['startDate'], '15_días');
+});
+
+test('feedback 2026-12-22 las preferencias del servidor no se sustituyen por las locales', () => {
+  const { actions, dispatch } = captureDispatch();
+  hydrateFromServer(dispatch, serverData({
+    sessionId: 'acc_a', contactKey: 'email:prueba@ejemplo.invalid',
+    firstName: 'Prueba', lastName: 'E2E', email: 'prueba@ejemplo.invalid', whatsapp: '',
+    jobPreferences: { areas: ['Administración'], needs: [] }, workMode: 'remoto',
+    completed: true,
+  }), {
+    accountId: 'acc_a',
+    accountContacts: { email: 'prueba@ejemplo.invalid', whatsapp: '' },
+    localPersonal: {
+      sessionId: 'acc_a', firstName: 'Prueba', lastName: 'E2E',
+      email: 'prueba@ejemplo.invalid', whatsapp: '', dataConsent: true,
+      jobPreferences: { areas: ['Logística'], needs: [], willingToRelocate: false, hasDisabilityCert: false }, workMode: 'presencial',
+    },
+  });
+  const payload = personalPayload(actions);
+  assert.deepEqual(payload['jobPreferences'], { areas: ['Administración'], needs: [] });
+  assert.equal(payload['workMode'], 'remoto');
+});

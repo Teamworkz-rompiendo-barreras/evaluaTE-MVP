@@ -76,7 +76,9 @@ for (const id of EXPECTED_IDS) {
       // Máximo alcanzable por competencia: 10 (5 escenas x 2).
     });
     const complete = game.scenes.find((s) => s.id === 'game-complete');
-    assert.match(complete?.description ?? '', /Respuesta guardada/);
+    assert.match(complete?.description ?? '', /Actividad terminada\. Tus respuestas están guardadas\./);
+    // Cierre sin radio falso «Volver al menú»: la pantalla final es de botones.
+    assert.deepEqual(complete?.options, []);
     assert.ok(!/¡|felicidades|enhorabuena|muy bien/i.test(complete?.description ?? ''));
   });
 }
