@@ -20,6 +20,9 @@ import {
   resetStreakForRetry, restoreStreak, serializeStreak, shouldScheduleSyncRetry,
 } from '../utils/syncRetry';
 import type { SyncStreak } from '../utils/syncRetry';
+import {
+  ACCOUNT_STORAGE_KEY, knownAccountForToken, parseKnownAccount, serializeKnownAccount,
+} from '../utils/accountSession';
 
 export interface Account {
   id: string;
@@ -79,7 +82,15 @@ interface AuthState {
    * El paso 1 lo usa para no avanzar al paso 2 hasta verificar
    * que la sustitución del snapshot ajeno se guardó.
    */
-  syncNow: () => Promise<boolean>;
+  syncNow: (knownAccount?: Account | null) => Promise<boolean>;
+  /**
+   * EV-39: adopta la cuenta que el servidor acaba de confirmar
+   * (respuesta del registro paso 1) antes de guardar el token:
+   * load() sincroniza con sus canales sin duplicar /me en la
+   * ráfaga del paso 1, y la puerta puede abrir aunque /me
+   * falle después.
+   */
+  adoptAccount: (account: Account) => void;
   signIn: (token: string, account: Account) => Promise<void>;
   signOut: () => Promise<void>;
   /**
@@ -138,6 +149,26 @@ function accountContactsOf(acc: Account | null | undefined): { email: string; wh
   const whatsapp = acc.whatsapp ?? '';
   if (!email.trim() && !whatsapp.trim()) return undefined;
   return { email, whatsapp };
+}
+
+// EV-39: la cuenta confirmada se persiste junto al token. Al
+// recargar, la puerta no depende de que /me responda: con la
+// cuenta persistida (solo si su id es el sub del token) y el
+// snapshot verificado por contacto, la sesión abre igual que
+// antes de recargar. Se limpia al cerrar sesión.
+function persistKnownAccount(acc: Account | null): void {
+  try {
+    if (acc) localStorage.setItem(ACCOUNT_STORAGE_KEY, serializeKnownAccount(acc));
+    else localStorage.removeItem(ACCOUNT_STORAGE_KEY);
+  } catch { /* ignore */ }
+}
+
+function readKnownAccount(sub: string): Account | null {
+  try {
+    return knownAccountForToken(parseKnownAccount(localStorage.getItem(ACCOUNT_STORAGE_KEY)), sub);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -413,14 +444,21 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // sincroniza directamente con sus canales. Los pases de
       // reintento posteriores (knownAccountRef limpiada por
       // retrySync o tras un pase sin verificar) sí refrescan /me.
-      const known = knownAccountRef.current;
-      if (known && known.id === info.sub) {
+      // EV-39: la cuenta conocida puede venir del canje, del
+      // registro o persistida de una visita anterior (recarga):
+      // en los tres casos el servidor ya la confirmó para este
+      // sub y /me no se duplica en la ráfaga. Solo si la
+      // sincronización con sus canales no verifica se refresca
+      // /me y se reintenta informada (EV-34).
+      const known = knownAccountForToken(knownAccountRef.current, info.sub) ?? readKnownAccount(info.sub);
+      if (known) {
         knownAccountRef.current = null;
         if (loadSeq === loadSeqRef.current) setAccount(known);
-        syncPromise = syncFromServer(tok, known);
         setLoading(false);
-        await syncPromise;
-        return;
+        await syncFromServer(tok, known);
+        if (accountSync.isIdentityVerifiedFor(info.sub) || getStoredToken() !== tok) return;
+        // Sin verificar con los canales conocidos (p. ej.
+        // obsoletos): se refresca /me como antes de EV-39.
       }
       try {
         const resp = await apiFetch('/api/auth/me', tok);
@@ -438,6 +476,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           // la cuenta que la carga nueva ya fijó.
           if (loadSeq === loadSeqRef.current && getStoredToken() === tok) {
             setAccount(data.account as Account);
+            persistKnownAccount(data.account as Account);
           }
           syncPromise = syncFromServer(tok, data.account as Account);
         } else {
@@ -616,6 +655,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         dispatch(resetProgressState());
         clearWhatsAppVerification();
         loadedSubRef.current = null;
+        knownAccountRef.current = null;
+        persistKnownAccount(null);
         bumpStreak(emptyStreak());
         setAccount(null);
         setToken(null);
@@ -697,22 +738,38 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // recuperación. Refresca /me (los canales de la cuenta deben
   // conocerse para juzgar el estado propio) y sincroniza; el
   // resultado dice si el servidor ya guarda el estado propio.
-  const syncNow = useCallback(async (): Promise<boolean> => {
+  const syncNow = useCallback(async (knownAccount?: Account | null): Promise<boolean> => {
     const tok = getStoredToken();
     const info = getTokenInfo(tok);
     if (!tok || !info?.isAccount || info.expired) return false;
-    let acc: Account | null = account?.id === info.sub ? account : null;
-    try {
-      const resp = await apiFetch('/api/auth/me', tok);
-      if (resp.ok) {
-        const data = await resp.json();
-        const fresh = data.account as Account;
-        if (fresh?.id === info.sub) {
-          acc = fresh;
-          setAccount(acc);
+    // EV-39: si la cuenta ya la confirmó el servidor (respuesta
+    // del registro, canje o persistida de esta misma cuenta),
+    // /me no se pide otra vez: era la segunda petición duplicada
+    // de la ráfaga del paso 1 y, si fallaba, la verificación
+    // podía guardar el progreso pero la puerta quedaba sin
+    // cuenta cargada y no abría nunca (terminal en preferencias
+    // y tras recargar, E2E 2026-12-22).
+    let acc: Account | null =
+      knownAccountForToken(knownAccount, info.sub) ??
+      knownAccountForToken(account, info.sub) ??
+      readKnownAccount(info.sub);
+    if (acc) {
+      setAccount(acc);
+      persistKnownAccount(acc);
+    } else {
+      try {
+        const resp = await apiFetch('/api/auth/me', tok);
+        if (resp.ok) {
+          const data = await resp.json();
+          const fresh = data.account as Account;
+          if (fresh?.id === info.sub) {
+            acc = fresh;
+            setAccount(acc);
+            persistKnownAccount(acc);
+          }
         }
-      }
-    } catch { /* se sincroniza con lo conocido de esta cuenta */ }
+      } catch { /* se sincroniza con lo conocido de esta cuenta */ }
+    }
     // EV-35: la verificación del paso 1 reintenta unas veces
     // antes de dar el guardado por fallido: un pase transitorio
     // sin verificar (GET en frío, PUT de sustitución rechazado
@@ -733,7 +790,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           (outcome === 'uploaded' || outcome === 'unchanged');
         setRecoveryNeeded(accountSync.isRecoveryFor(info.sub));
         setIdentityVerified(accountSync.isIdentityVerifiedFor(info.sub));
-        if (recovered) {
+        // EV-39: verificado exige también la cuenta cargada de
+        // este token. Sin ella, avanzar al paso 2 dejaba a la
+        // persona en «Comprobando tu sesión…» hasta el terminal
+        // aunque el progreso estuviera guardado; el error debe
+        // verse en el paso 1 con el formulario intacto.
+        if (recovered && acc) {
           // EV-37: la racha se cierra al abrirse la puerta.
           setSyncPending(false);
           setSaveError(false);
@@ -755,6 +817,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return false;
   }, [account, accountSync, bumpStreak, syncFromServer]);
 
+  // EV-39: la respuesta del registro (paso 1) ya trae la cuenta
+  // confirmada por el servidor. Adoptarla antes de guardar el
+  // token hace que load() sincronice con sus canales sin pedir
+  // /me en la ráfaga, y que la puerta abra aunque /me falle.
+  const adoptAccount = useCallback((acc: Account) => {
+    if (!acc?.id) return;
+    knownAccountRef.current = acc;
+    loadedSubRef.current = acc.id;
+    setAccount(acc);
+    persistKnownAccount(acc);
+  }, []);
+
   const signIn = useCallback(async (tok: string, acc: Account) => {
     // EV-37: entrar con otra cuenta reinicia el coordinador
     // aunque no hubiera cierre previo: ninguna generación,
@@ -774,6 +848,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // EV-38: la cuenta del canje ya trae sus canales; load() la
     // usa sin duplicar la ráfaga con un /me concurrente.
     knownAccountRef.current = acc;
+    persistKnownAccount(acc);
     storeToken(tok, acc.id);
     setToken(tok);
     setAccount(acc);
@@ -796,6 +871,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // persist:root ya no contiene datos de la evaluación.
     accountSync.reset();
     loadedSubRef.current = null;
+    knownAccountRef.current = null;
+    persistKnownAccount(null);
     clearToken();
     dispatch(resetPersonalState());
     dispatch(resetGameState());
@@ -843,6 +920,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     identityVerified,
     saveError,
     syncNow,
+    adoptAccount,
     signIn,
     signOut,
     invalidateSyncToken,
