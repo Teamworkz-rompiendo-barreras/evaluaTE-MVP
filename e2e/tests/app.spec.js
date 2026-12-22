@@ -125,7 +125,7 @@ test('páginas públicas: cargan, sin errores ni orígenes externos, accesibles'
   expect(await page.evaluate(() => getComputedStyle(document.body).fontFamily)).toContain('Atkinson');
 
   expect(a11y, a11y.join('\n')).toEqual([]);
-  expect(problems, problems.join('\n')).toEqual([]);
+  expect([...problems], problems.join('\n')).toEqual([]);
 });
 
 test('recorrido completo: registro, 10 actividades, CV, informe y PDF', async ({ page, baseURL }) => {
@@ -224,7 +224,7 @@ test('recorrido completo: registro, 10 actividades, CV, informe y PDF', async ({
   expect(pdf.length).toBeGreaterThan(5000);
 
   expect(a11y, a11y.join('\n')).toEqual([]);
-  expect(problems, problems.join('\n')).toEqual([]);
+  expect([...problems], problems.join('\n')).toEqual([]);
 });
 
 test('acceso con código: cierra la sesión anterior y da un código de recuperación nuevo', async ({ page, request }) => {

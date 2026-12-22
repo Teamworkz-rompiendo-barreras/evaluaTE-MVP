@@ -1,6 +1,7 @@
 /* eslint-disable no-console */
 // src/pages/UploadCVPage.tsx
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { dataUrlToBlob } from '../utils/dataUrl';
 import { useDispatch } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import { saveCV, generateFinalReport } from '../features/personal/personalSlice';
@@ -17,6 +18,22 @@ export default function UploadCVPage() {
   const [error, setError] = useState<string | null>(null);
 
   const cvFile = useAppSelector((state: RootState) => state.personal.cvFile);
+
+  // El CV se abre en otra pestaña desde una URL temporal del navegador:
+  // la política de seguridad de la web no permite incrustar documentos.
+  const cvContent = cvFile?.fileContent || '';
+  const [cvPreviewUrl, setCvPreviewUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!cvContent) { setCvPreviewUrl(null); return; }
+    let url: string | null = null;
+    try {
+      url = URL.createObjectURL(dataUrlToBlob(cvContent));
+    } catch {
+      url = null;
+    }
+    setCvPreviewUrl(url);
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [cvContent]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setError(null);
@@ -70,9 +87,18 @@ export default function UploadCVPage() {
         <h1 className="text-2xl font-bold mb-4 text-gray-900 dark:text-gray-100">Tu CV</h1>
         <p className="mb-4 text-gray-800 dark:text-gray-200">Documento preparado: <strong>{cvFile.fileName}</strong></p>
 
-        <object data={cvFile.fileContent} type="application/pdf" width="100%" height="600px" title="Previsualización de tu currículum">
-          <p>Tu navegador no soporta la previsualización de archivos PDF.</p>
-        </object>
+        {cvPreviewUrl && (
+          <p className="mb-4">
+            <a
+              href={cvPreviewUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold underline focus:outline-none focus:ring-4 focus:ring-blue-300 rounded"
+            >
+              Abrir mi CV para revisarlo (se abre en una pestaña nueva)
+            </a>
+          </p>
+        )}
 
         <div className="mt-6 flex gap-4">
           <Link to="/games" className="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 transition-colors focus:ring-4 focus:ring-blue-300 outline-none">
