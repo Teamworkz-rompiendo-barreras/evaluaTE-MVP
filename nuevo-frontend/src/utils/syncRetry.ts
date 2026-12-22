@@ -75,6 +75,88 @@ export function isSessionUnresolved(input: {
   return input.isAccountSession && !(input.identityVerified && input.accountMatches);
 }
 
+/**
+ * EV-37 (segunda cuenta colgada, E2E 2026-12-22): la puerta de
+ * ProtectedRoute bloquea por más estados de los que cubría
+ * isSessionUnresolved: también con authLoading o syncPending en
+ * true aunque la identidad esté verificada y la cuenta coincida.
+ * Esos estados quedaban fuera de la maquinaria de
+ * reintentos/terminal: spinner sin salida por construcción. La
+ * maquinaria se gobierna ahora por «puerta bloqueada», la unión
+ * exacta de las condiciones que pintan «Comprobando tu
+ * sesión…»: todo estado que bloquea entra en la racha y llega
+ * al terminal por plazo de reloj.
+ */
+export function isGateBlocked(input: {
+  isAccountSession: boolean;
+  loading: boolean;
+  syncPending: boolean;
+  identityVerified: boolean;
+  accountMatches: boolean;
+}): boolean {
+  if (!input.isAccountSession) return false;
+  return input.loading || input.syncPending ||
+    !(input.identityVerified && input.accountMatches);
+}
+
+/**
+ * EV-37: el plazo de la racha sobrevive a la recarga. Recargar
+ * durante la espera reiniciaba la cuenta desde cero (E2E:
+ * recarga + 2 min sin terminal), así que el inicio de la racha
+ * se persiste por cuenta (sessionStorage en AuthContext) y se
+ * restaura al volver. Un inicio demasiado antiguo no se
+ * restaura: una sesión nueva al día siguiente empieza su propio
+ * plazo en vez de heredar un terminal caducado.
+ */
+export const SYNC_STREAK_MAX_AGE_MS = 10 * 60 * 1000;
+
+export interface PersistedStreak {
+  sub: string;
+  unresolvedSince: number;
+}
+
+export function serializeStreak(streak: SyncStreak): string | null {
+  if (!streak.sub || streak.unresolvedSince === null) return null;
+  const persisted: PersistedStreak = { sub: streak.sub, unresolvedSince: streak.unresolvedSince };
+  return JSON.stringify(persisted);
+}
+
+export function parsePersistedStreak(raw: string | null): PersistedStreak | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<PersistedStreak>;
+    if (typeof parsed.sub !== 'string' || !parsed.sub) return null;
+    if (typeof parsed.unresolvedSince !== 'number' || !Number.isFinite(parsed.unresolvedSince)) return null;
+    return { sub: parsed.sub, unresolvedSince: parsed.unresolvedSince };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Racha restaurada tras recargar: conserva el inicio original si
+ * es de esta cuenta y reciente; el plazo se juzga desde ese
+ * inicio, así que una espera que ya superó el plazo llega al
+ * terminal en la primera comprobación en vez de empezar de cero.
+ */
+export function restoreStreak(
+  persisted: PersistedStreak | null,
+  sub: string,
+  now: number,
+): SyncStreak {
+  if (
+    persisted && persisted.sub === sub &&
+    now - persisted.unresolvedSince >= 0 &&
+    now - persisted.unresolvedSince <= SYNC_STREAK_MAX_AGE_MS
+  ) {
+    const streak: SyncStreak = {
+      sub, unresolvedSince: persisted.unresolvedSince, passes: 0, failed: false,
+    };
+    return checkStreakDeadline(streak, now);
+  }
+  return markUnresolved(emptyStreak(), sub, now);
+}
+
 /** La racha de otra cuenta no se hereda: cambiar de cuenta la reinicia. */
 export function streakForSub(streak: SyncStreak, sub: string | null): SyncStreak {
   if (streak.sub === sub) return streak;
