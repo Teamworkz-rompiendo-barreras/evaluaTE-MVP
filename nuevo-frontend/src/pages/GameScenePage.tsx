@@ -14,7 +14,8 @@ import { GameLog } from '../types/game';
 import { games } from '../data/games'
 import { usePageTitle } from '../hooks/usePageTitle'
 import ActivityIntro from '../components/ActivityIntro'
-import { removeLastGameLog, clearCurrentGame } from '../features/games/gameSlice'
+import { removeLastGameLog } from '../features/games/gameSlice'
+import { shouldStartGame } from '../utils/gameNavigation'
 
 const GameScenePage: React.FC = () => {
   const { id } = useParams<{ id: string }>()
@@ -42,9 +43,13 @@ const GameScenePage: React.FC = () => {
   const allGamesCompleted = completedGames.length >= allGamesCount;
   const hasCv = Boolean(personal.cvFile);
 
+  // EV-42: la actividad en pantalla es la de la ruta. Antes solo
+  // se arrancaba si no había ninguna, y al pasar a la siguiente
+  // actividad la anterior se reabría en el render intermedio y
+  // bloqueaba el arranque de la nueva: hacían falta dos clics.
   useEffect(() => {
-    if (id && !currentGame) {
-      startGame(id)
+    if (shouldStartGame(id, currentGame?.id)) {
+      startGame(id!)
     }
   }, [id, currentGame, startGame])
 
@@ -101,6 +106,12 @@ const GameScenePage: React.FC = () => {
   const gameLogs = useSelector((state: RootState) => (id ? state.game.gameLogs[id] : undefined))
   const answeredScenes = gameLogs?.length ?? 0
   const [introDismissed, setIntroDismissed] = useState(false)
+  // EV-42: cada actividad muestra su presentación; la página se
+  // reutiliza entre actividades y sin esto la siguiente heredaba
+  // la presentación ya descartada de la anterior.
+  useEffect(() => {
+    setIntroDismissed(false)
+  }, [id])
   const showIntro = answeredScenes === 0 && !introDismissed
 
   const handleChangePreviousAnswer = () => {
@@ -268,7 +279,7 @@ const GameScenePage: React.FC = () => {
               ) : nextGame ? (
                 <button
                   type="button"
-                  onClick={() => { dispatch(clearCurrentGame()); navigate(`/games/${nextGame.id}`); }}
+                  onClick={() => navigate(`/games/${nextGame.id}`)}
                   className="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
                 >
                   Siguiente actividad: {nextGame.title}
