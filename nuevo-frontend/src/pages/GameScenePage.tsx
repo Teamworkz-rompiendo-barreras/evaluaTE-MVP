@@ -166,6 +166,12 @@ const GameScenePage: React.FC = () => {
           )}
         </div>
 
+        {answeredScenes > 0 && (
+          <p role="status" className="text-center text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
+            Respuesta guardada
+          </p>
+        )}
+
         {/* EV-06: pausa visible y respuesta reversible */}
         <div className="flex flex-wrap justify-center gap-3 mb-4">
           <button
