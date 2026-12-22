@@ -164,9 +164,9 @@ export default function PreferencesStep() {
         {account?.needsEmailMigration && (
           <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
             <p className="text-sm text-amber-900 dark:text-amber-100">
-              <strong>Tu cuenta se creó con WhatsApp y ya no usamos WhatsApp para acceder.</strong>{' '}
-              Para no perder tu evaluación, vuelve al paso 1 y añade tu correo:
-              a partir de ahora entrarás con un código por correo o con tu código de recuperación.
+              <strong>Añade tu correo para poder volver a tu evaluación.</strong>{' '}
+              Vuelve al paso 1 y escríbelo: entrarás con un código por correo
+              o con tu código de recuperación.
             </p>
           </div>
         )}

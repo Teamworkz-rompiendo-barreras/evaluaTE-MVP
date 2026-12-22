@@ -570,9 +570,9 @@ const DatosPersonalesPage: React.FC = () => {
         {account?.needsEmailMigration && (
           <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
             <p className="text-sm text-amber-900 dark:text-amber-100">
-              <strong>Tu cuenta se creó con WhatsApp y ya no usamos WhatsApp para acceder.</strong>{' '}
-              Añade tu correo aquí abajo y guarda el cambio: tu evaluación se conserva
-              y a partir de ahora entrarás con un código por correo o con tu código de recuperación.
+              <strong>Añade tu correo para poder volver a tu evaluación.</strong>{' '}
+              Escríbelo aquí abajo y guarda el cambio: tu evaluación se conserva
+              y entrarás con un código por correo o con tu código de recuperación.
             </p>
           </div>
         )}
@@ -679,7 +679,7 @@ const DatosPersonalesPage: React.FC = () => {
         <fieldset className="border border-gray-200 dark:border-gray-600 rounded-lg p-4 space-y-4">
           <legend className="font-medium px-1 dark:text-gray-200">Tu correo para acceder y recibir tu informe</legend>
           <p className="text-sm text-gray-600 dark:text-gray-400">
-            Usaremos tu correo solo para enviarte tu código de acceso y tu informe, y ayudarte a volver a tu evaluación. Ya no usamos WhatsApp para acceder ni confirmar tu cuenta, para proteger tus datos. Al registrarte te daremos también un código de recuperación para guardar.
+            Usaremos tu correo solo para enviarte tu código de acceso y tu informe, y ayudarte a volver a tu evaluación. Al registrarte te daremos también un código de recuperación para guardar.
           </p>
 
           <div>

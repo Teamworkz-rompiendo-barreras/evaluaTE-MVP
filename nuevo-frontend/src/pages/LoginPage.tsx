@@ -200,8 +200,7 @@ export default function LoginPage() {
         <h1 className="text-2xl font-bold text-center dark:text-gray-100">Accede a tu evaluación</h1>
         <p className="text-center text-sm text-gray-600 dark:text-gray-400">
           Sin contraseña: te enviamos un código de 6 dígitos a tu correo
-          y recuperas tu evaluación donde la dejaste. Ya no usamos WhatsApp
-          para acceder, para proteger tus datos.
+          y recuperas tu evaluación donde la dejaste.
         </p>
 
         {expired && step === 'contact' && (
@@ -269,10 +268,7 @@ export default function LoginPage() {
                 aria-describedby={errors.email ? 'email-error' : 'email-help'}
               />
               <p id="email-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                Usa el mismo correo con el que te registraste. Si tu cuenta se creó
-                solo con WhatsApp, escríbenos a{' '}
-                <a href="mailto:hola@teamworkz.co" className="underline">hola@teamworkz.co</a>{' '}
-                y te ayudamos a pasarla a correo sin perder tu evaluación.
+                Usa el mismo correo con el que te registraste.
               </p>
               {errors.email && (
                 <p id="email-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.email}</p>

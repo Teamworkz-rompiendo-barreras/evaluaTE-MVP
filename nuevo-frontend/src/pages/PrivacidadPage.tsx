@@ -49,7 +49,6 @@ const PrivacidadPage: React.FC = () => {
                 <li><strong>Nombre y apellidos:</strong> Para personalizar tu experiencia y generar informes</li>
                 <li><strong>Correo electrónico:</strong> Para enviarte tu código de acceso y tu informe, y ayudarte a volver a tu evaluación</li>
                 <li><strong>Código de recuperación:</strong> Guardamos solo una huella cifrada (hash) del código que tú guardas; nunca el código en claro</li>
-                <li><strong>WhatsApp:</strong> Ya no pedimos tu número ni lo usamos para acceder o confirmar tu cuenta</li>
                 <li><strong>Respuestas a los minijuegos:</strong> Para evaluar tus habilidades blandas</li>
                 <li><strong>Resultados de evaluación:</strong> Para generar tu informe personalizado</li>
               </ul>
@@ -70,14 +69,9 @@ const PrivacidadPage: React.FC = () => {
               <li>Responder a consultas o solicitudes que puedas realizar</li>
             </ul>
             <p className="text-gray-700 dark:text-gray-300 leading-relaxed mt-3">
-              <strong>Sin WhatsApp:</strong> desde el 22 de diciembre de 2026 no usamos
-              WhatsApp para acceder ni confirmar cuentas, para no exponer tu número
-              personal ni tu participación en EvaluaTE en un chat. Si tu cuenta se
-              creó antes solo con WhatsApp, conservaremos tu número solo mientras
-              sea necesario para pasarte a correo sin perder tu evaluación; puedes
-              pedir su supresión en hola@teamworkz.co. No envíes datos de salud,
-              discapacidad, tu CV ni tus resultados por mensajes: escríbenos a
-              hola@teamworkz.co y te ayudaremos sin pedirte esa información.
+              No envíes datos de salud, discapacidad, tu CV ni tus resultados
+              por mensajes: escríbenos a hola@teamworkz.co y te ayudaremos
+              sin pedirte esa información.
             </p>
           </section>
 

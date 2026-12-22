@@ -147,7 +147,6 @@ export default function RecoveryCodePanel({ hasRecoveryCode }: { hasRecoveryCode
         {hasRecoveryCode
           ? 'Ya tienes un código de recuperación guardado por ti. Si lo has perdido, crea uno nuevo: el anterior dejará de servir.'
           : 'Crea tu código de recuperación y guárdalo: te permitirá volver a tu evaluación con tu correo si no te llega el código por correo.'}{' '}
-        Ya no usamos WhatsApp para acceder ni confirmar tu cuenta, para proteger tus datos.
       </p>
       {error && (
         <p className="text-sm text-red-700 dark:text-red-300" role="alert">{error}</p>
