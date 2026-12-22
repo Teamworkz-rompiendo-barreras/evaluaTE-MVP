@@ -140,3 +140,27 @@ export function shouldShowPreviousSessionBanner(input: {
   if (input.recoveryNeeded) return false;
   return input.hasPreviousSessionData && !input.dismissed;
 }
+
+/**
+ * Feedback real (2026-12-22): la ventana «Empezar de nuevo /
+ * Continuar mi evaluación» apareció y desapareció sola, saltando
+ * al formulario sin dejar elegir. Causa: la condición del aviso se
+ * deriva en vivo de estado que la sincronización de sesión muta
+ * tras el primer pintado (descarta o hidrata el estado local,
+ * verifica la identidad, activa recuperación o aparece un token
+ * de cuenta): al completar la sync, `shouldShowPreviousSessionBanner`
+ * pasa a false y la elección se desmonta sin que la persona haya
+ * elegido.
+ *
+ * Corrección: una vez mostrada, la elección queda fijada (latch)
+ * hasta que la persona elige una de las dos opciones. Ninguna
+ * sincronización ni navegación automática la pisa.
+ */
+export function latchPreviousSessionBanner(
+  previouslyShown: boolean,
+  shouldShowNow: boolean,
+  dismissed: boolean,
+): boolean {
+  if (dismissed) return false;
+  return previouslyShown || shouldShowNow;
+}

@@ -14,7 +14,7 @@ import { API_CONFIG } from '../config/api';
 import { contactKeyFor, contactsContradict, contactsMatch, newSessionId, markSessionActive, storeToken, getStoredToken, getTokenInfo, clearDeviceEvaluationData, clearWhatsAppVerification, clearToken } from '../utils/session';
 import { persistor } from '../app/store';
 import { buildSnapshot } from '../utils/progressSync';
-import { contactFormResetAction, isOwnSessionResubmit, shouldKeepLocalStateOnResubmit, shouldShowPreviousSessionBanner } from '../utils/registrationIdentity';
+import { contactFormResetAction, isOwnSessionResubmit, shouldKeepLocalStateOnResubmit, shouldShowPreviousSessionBanner, latchPreviousSessionBanner } from '../utils/registrationIdentity';
 import { hasRegistrationContact } from '../utils/registrationResume';
 import { usePageTitle } from '../hooks/usePageTitle';
 import LoginLink from '../components/LoginLink';
@@ -85,7 +85,37 @@ const DatosPersonalesPage: React.FC = () => {
     recoveryNeeded && identityVerified && tokenInfo?.isAccount && !tokenInfo.expired,
   );
 
+  // Feedback 2026-12-22: la elección «Empezar de nuevo / Continuar»
+  // desaparecía sola al completar la sincronización de sesión.
+  // Una vez mostrada queda fijada hasta que la persona elige, con
+  // el foco en la ventana para teclado y lector de pantalla.
+  const shouldShowBannerNow = shouldShowPreviousSessionBanner({
+    hasAccountToken: Boolean(tokenInfo?.isAccount && !tokenInfo.expired),
+    hasPreviousSessionData,
+    dismissed: previousSessionDismissed,
+    recoveryNeeded: showRecoveryNotice,
+  });
+  const [previousSessionBannerShown, setPreviousSessionBannerShown] = useState(shouldShowBannerNow);
+  useEffect(() => {
+    setPreviousSessionBannerShown((prev) =>
+      latchPreviousSessionBanner(prev, shouldShowBannerNow, previousSessionDismissed));
+  }, [shouldShowBannerNow, previousSessionDismissed]);
+  const bannerRef = useRef<HTMLDivElement>(null);
+  const bannerFocusedRef = useRef(false);
+  useEffect(() => {
+    if (previousSessionBannerShown && !previousSessionDismissed && !bannerFocusedRef.current) {
+      bannerFocusedRef.current = true;
+      bannerRef.current?.focus();
+    }
+  }, [previousSessionBannerShown, previousSessionDismissed]);
+
   const handleContinuePrevious = () => {
+    setPreviousSessionDismissed(true);
+    if (!hasPreviousSessionData && !hasValidIdentity) {
+      // La sincronización ya apartó el estado anterior mientras la
+      // elección esperaba: continuar es quedarse en el formulario.
+      return;
+    }
     markSessionActive();
     navigate(current.completed ? '/games' : '/register/preferences');
   };
@@ -506,15 +536,16 @@ const DatosPersonalesPage: React.FC = () => {
           </div>
         )}
 
-        {shouldShowPreviousSessionBanner({
-          hasAccountToken: Boolean(tokenInfo?.isAccount && !tokenInfo.expired),
-          hasPreviousSessionData,
-          dismissed: previousSessionDismissed,
-          recoveryNeeded: showRecoveryNotice,
-        }) && (
-          <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
+        {previousSessionBannerShown && !previousSessionDismissed && (
+          <div
+            ref={bannerRef}
+            tabIndex={-1}
+            role="group"
+            aria-labelledby="previous-session-title"
+            className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4 focus:outline-none focus:ring-4 focus:ring-amber-300"
+          >
             <p className="text-sm text-amber-900 dark:text-amber-100 mb-3">
-              <strong>En este dispositivo hay datos de una sesión anterior.</strong>{' '}
+              <strong id="previous-session-title">En este dispositivo hay datos de una sesión anterior.</strong>{' '}
               Si eres otra persona, empieza de nuevo para no mezclar evaluaciones.
             </p>
             <div className="flex flex-wrap gap-3">
