@@ -600,12 +600,22 @@ def get_progress(engine, account_id: str) -> Dict[str, Any]:
     }
 
 
-def save_progress(engine, account_id: str, progress=None, cv=None, report=None) -> None:
+# EV-39: centinela para distinguir «no tocar» de «guardar nulo».
+# Un PUT completo del frontend trae siempre progress/cv/report;
+# si report viene nulo es porque esa cuenta no tiene informe, y
+# conservar el anterior dejaba el informe de otra persona en la
+# fila tras sustituir un snapshot ajeno en recuperación. El
+# guardado parcial de /api/analyze (solo report) sigue fusionando
+# porque no pasa progress ni cv.
+_UNSET = object()
+
+
+def save_progress(engine, account_id: str, progress=_UNSET, cv=_UNSET, report=_UNSET) -> None:
     current = get_progress(engine, account_id)
     merged = {
-        "progress": progress if progress is not None else current["progress"],
-        "cv": cv if cv is not None else current["cv"],
-        "report": report if report is not None else current["report"],
+        "progress": progress if progress is not _UNSET else current["progress"],
+        "cv": cv if cv is not _UNSET else current["cv"],
+        "report": report if report is not _UNSET else current["report"],
     }
     now = _iso(_now())
     with engine.begin() as conn:
