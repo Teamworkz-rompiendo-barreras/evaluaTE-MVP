@@ -77,7 +77,10 @@ const GameDashboardPage: React.FC = () => {
               isCompleted={isCompleted(g.id)}
               accessibility={accessibility}
               onClick={() => {
-                if (isUnlocked(g.id, idx)) {
+                // Actividad completada: modo lectura, nunca reiniciar.
+                if (isCompleted(g.id)) {
+                  navigate(`/games/${g.id}/respuestas`);
+                } else if (isUnlocked(g.id, idx)) {
                   dispatch(clearCurrentGame());
                   navigate(`/games/${g.id}`);
                 }

@@ -76,7 +76,7 @@ export interface HydrateOptions {
   localPersonal?: Pick<
     PersonalState,
     'sessionId' | 'contactKey' | 'firstName' | 'lastName' | 'email' | 'whatsapp' | 'dataConsent'
-  >;
+  > & Partial<Pick<PersonalState, 'jobPreferences' | 'workMode' | 'availability' | 'startDate'>>;
 }
 
 const CONTACT_FIELDS = ['firstName', 'lastName', 'email', 'whatsapp'] as const;
@@ -297,6 +297,32 @@ export function hydrateFromServer(
       }
       if (personal['dataConsent'] !== true && localPersonal.dataConsent === true) {
         personal['dataConsent'] = true;
+      }
+      // Feedback 2026-12-22: «el tipo de trabajo no se guarda».
+      // El paso 2 guardaba solo en local y la subida iba con
+      // debounce de 2 s: si la hidratación traía el snapshot del
+      // paso 1 (sin preferencias) antes de esa subida, el servidor
+      // pisaba el tipo de trabajo recién escrito y al volver el
+      // campo estaba vacío. Como con el contacto, las
+      // preferencias propias rellenan huecos del snapshot; nunca
+      // sustituyen unas preferencias que el servidor ya trae.
+      const serverPrefs = personal['jobPreferences'];
+      const serverPrefsEmpty = typeof serverPrefs === 'string'
+        ? serverPrefs.trim() === ''
+        : !(serverPrefs && typeof serverPrefs === 'object' &&
+            Array.isArray((serverPrefs as { areas?: unknown }).areas) &&
+            ((serverPrefs as { areas: unknown[] }).areas[0] as string | undefined)?.trim());
+      const localPrefs = localPersonal.jobPreferences;
+      const localPrefsFilled = typeof localPrefs === 'string'
+        ? localPrefs.trim() !== ''
+        : Boolean(localPrefs?.areas?.[0]?.trim());
+      if (serverPrefsEmpty && localPrefsFilled) {
+        personal['jobPreferences'] = localPrefs;
+        // Modalidad, disponibilidad e incorporación viajan con el
+        // tipo de trabajo del mismo envío del paso 2.
+        if (localPersonal.workMode) personal['workMode'] = localPersonal.workMode;
+        if (localPersonal.availability) personal['availability'] = localPersonal.availability;
+        if (localPersonal.startDate) personal['startDate'] = localPersonal.startDate;
       }
     }
     // EV-32: tras el relleno, un snapshot que sigue sin identidad

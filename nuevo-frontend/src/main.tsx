@@ -14,6 +14,7 @@ import LoginPage from './pages/LoginPage';
 import PreferencesStep from './features/personal/PreferencesStep';
 import GameDashboardPage from './pages/GameDashboardPage';
 import GameScenePage from './pages/GameScenePage';
+import GameAnswersPage from './pages/GameAnswersPage';
 import PrivacidadPage from './pages/PrivacidadPage';
 
 // Lazy-load heavy pages so their chunks are only fetched when the user reaches them.
@@ -180,6 +181,16 @@ root.render(
                     element={
                       <ProtectedRoute step="games">
                         <GameScenePage />
+                      </ProtectedRoute>
+                    }
+                  />
+
+                  {/* 4b) Respuestas de una actividad en modo lectura */}
+                  <Route
+                    path="/games/:id/respuestas"
+                    element={
+                      <ProtectedRoute step="games">
+                        <GameAnswersPage />
                       </ProtectedRoute>
                     }
                   />
