@@ -24,7 +24,6 @@ const GameScenePage: React.FC = () => {
   const {
     currentGame,
     currentScene,
-    gameProgress,
     startGame,
     completeScene,
     goToScene,
@@ -91,6 +90,25 @@ const GameScenePage: React.FC = () => {
   // Detectar si es la primera escena
   const isFirstScene = currentGame && currentScene && currentGame.scenes[0]?.id === currentScene.id;
 
+  // Contador honesto: la práctica no es una escena puntuable y la
+  // pantalla final tampoco. «Ejemplo» y luego «Escena 1 de 5»…«5 de 5».
+  const scoredScenes = currentGame
+    ? currentGame.scenes.filter((s) => !s.practice && s.id !== 'game-complete')
+    : [];
+  const scoredIndex = currentScene
+    ? scoredScenes.findIndex((s) => s.id === currentScene.id)
+    : -1;
+  const sceneLabel = currentScene?.practice
+    ? 'Ejemplo de práctica (no puntúa)'
+    : currentScene?.id === 'game-complete'
+      ? 'Actividad terminada'
+      : `Escena ${scoredIndex + 1} de ${scoredScenes.length}`;
+  const progressCurrent = currentScene?.practice
+    ? 0
+    : currentScene?.id === 'game-complete'
+      ? scoredScenes.length
+      : scoredIndex + 1;
+
   if (!currentGame) {
     return (
       <div className="flex items-center justify-center min-h-screen">
@@ -143,14 +161,14 @@ const GameScenePage: React.FC = () => {
           </div>
           {/* EV-05: posición en la evaluación siempre visible */}
           <p className="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
-            Actividad {games.findIndex(g => g.id === currentGame.id) + 1} de {games.length} · Escena {gameProgress.current} de {gameProgress.total}
+            Actividad {games.findIndex(g => g.id === currentGame.id) + 1} de {games.length} · {sceneLabel}
           </p>
 
           {/* Barra de progreso */}
           <div className="mb-4">
             <ProgressBar
-              current={gameProgress.current}
-              total={gameProgress.total}
+              current={progressCurrent}
+              total={scoredScenes.length}
               label="Escena"
             />
           </div>
@@ -198,7 +216,8 @@ const GameScenePage: React.FC = () => {
             activityTitle={currentGame.title}
             activityNumber={games.findIndex(g => g.id === currentGame.id) + 1}
             totalActivities={games.length}
-            totalScenes={gameProgress.total}
+            totalScenes={scoredScenes.length}
+            hasPracticeScene={currentGame.scenes.some((s) => s.practice)}
             onStart={() => setIntroDismissed(true)}
             onPause={() => navigate('/games')}
           />
@@ -206,8 +225,8 @@ const GameScenePage: React.FC = () => {
         <div className="bg-white dark:bg-slate-800 rounded-lg shadow-lg overflow-hidden transition-colors">
           <GameScene
             scene={currentScene}
-            sceneIndex={gameProgress.current - 1}
-            totalScenes={gameProgress.total}
+            sceneIndex={Math.max(0, progressCurrent - 1)}
+            totalScenes={scoredScenes.length}
             onSceneComplete={handleSceneComplete}
             onNextScene={handleNextScene}
             accessibility={{

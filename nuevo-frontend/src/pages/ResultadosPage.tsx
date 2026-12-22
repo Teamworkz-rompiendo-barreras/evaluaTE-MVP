@@ -19,7 +19,7 @@ import { GAME_NAME_MAP } from '../config/reportConfig';
 import { contactsContradict, contactsMatch, getStoredToken, getTokenInfo } from '../utils/session';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 import { usePageTitle } from '../hooks/usePageTitle';
-import { bandForSkill } from '../utils/evidenceBands';
+import { bandForSkill, isEvidenceSkill, evidenceText, stripEvidenceScores } from '../utils/evidenceBands';
 
 interface AdvancedReport {
   // EV-10: 'ia' si el texto se redactó con modelo de IA, 'reglas' si no
@@ -630,12 +630,12 @@ export default function ResultadosPage() {
             <table className="sr-only">
               <caption>Puntuación detallada del perfil de competencias (gráfico de radar)</caption>
               <thead>
-                <tr><th scope="col">Competencia</th><th scope="col">Puntuación (sobre 100)</th></tr>
+                <tr><th scope="col">Competencia</th><th scope="col">Resultado</th></tr>
               </thead>
               <tbody>
                 {safeRadarData.length > 0 ? (
                   safeRadarData.map((item: any, i: number) => (
-                    <tr key={i}><td>{item.softskill}</td><td>{item.score}</td></tr>
+                    <tr key={i}><td>{item.softskill}</td><td>{isEvidenceSkill(item.softskill) ? bandFor(item.score, item.softskill) : `${item.score} sobre 100`}</td></tr>
                   ))
                 ) : (
                   <tr><td colSpan={2}>No hay datos de competencias registrados para esta evaluación.</td></tr>
@@ -652,12 +652,14 @@ export default function ResultadosPage() {
                       <div key={cIdx} className="border-b border-gray-50 dark:border-slate-700 pb-3 last:border-0 w-full">
                         <div className="flex justify-between items-end mb-1">
                           <span className="text-sm font-bold text-gray-800 dark:text-white">{formatText(comp.nombre)}</span>
-                          <span className="text-[10px] font-black text-[#374BA6] dark:text-slate-900 bg-blue-50 dark:bg-blue-200 px-2 py-0.5 rounded">{bandFor(comp.puntuacion || 0, comp.nombre)} · {comp.puntuacion || 0}/100</span>
+                          <span className="text-[10px] font-black text-[#374BA6] dark:text-slate-900 bg-blue-50 dark:bg-blue-200 px-2 py-0.5 rounded">{isEvidenceSkill(comp.nombre) ? bandFor(comp.puntuacion || 0, comp.nombre) : `${bandFor(comp.puntuacion || 0, comp.nombre)} · ${comp.puntuacion || 0}/100`}</span>
                         </div>
+                        {!isEvidenceSkill(comp.nombre) && (
                         <div className="w-full bg-gray-200 dark:bg-slate-700 rounded-full h-1.5 mb-2" aria-hidden="true">
                           <div className="bg-[#374BA6] dark:bg-blue-400 h-1.5 rounded-full" style={{ width: `${comp.puntuacion || 0}%` }}></div>
                         </div>
-                        <p className="text-xs text-gray-700 dark:text-slate-100 leading-relaxed text-justify">{formatText(comp.explicacion)}</p>
+                        )}
+                        <p className="text-xs text-gray-700 dark:text-slate-100 leading-relaxed text-justify">{formatText(isEvidenceSkill(comp.nombre) ? evidenceText(comp.nombre, comp.puntuacion || 0) : comp.explicacion)}</p>
                       </div>
                     ))}
                   </div>
@@ -674,7 +676,7 @@ export default function ResultadosPage() {
               {safeArray(reportData.fortalezas_principales).map((f, idx) => (
                 <div key={idx} className="bg-emerald-50/40 dark:bg-slate-900 p-5 rounded-lg border-l-4 border-emerald-500 w-full">
                   <h3 className="text-sm font-bold text-emerald-900 dark:text-emerald-200 mb-2 uppercase tracking-wider">{formatText(f.nombre)}</h3>
-                  <p className="text-xs text-emerald-800 dark:text-slate-100 leading-relaxed text-justify">{formatText(f.explicacion_practica)}</p>
+                  <p className="text-xs text-emerald-800 dark:text-slate-100 leading-relaxed text-justify">{formatText(isEvidenceSkill(f.nombre) ? stripEvidenceScores(String(f.explicacion_practica ?? '')) : f.explicacion_practica)}</p>
                 </div>
               ))}
             </div>
@@ -686,7 +688,7 @@ export default function ResultadosPage() {
               {safeArray(reportData.areas_mejora).map((m, idx) => (
                 <div key={idx} className="bg-amber-50/30 dark:bg-slate-900 p-5 rounded-lg border-l-4 border-amber-500 w-full">
                   <h3 className="text-sm font-bold text-amber-900 dark:text-amber-200 mb-2 uppercase tracking-wider">{formatText(m.nombre)}</h3>
-                  <p className="text-xs text-amber-800 dark:text-slate-100 mb-3 text-justify">{formatText(m.porque_afecta)}</p>
+                  <p className="text-xs text-amber-800 dark:text-slate-100 mb-3 text-justify">{formatText(isEvidenceSkill(m.nombre) ? stripEvidenceScores(String(m.porque_afecta ?? '')) : m.porque_afecta)}</p>
                   <div className="mt-3 pt-3 border-t border-amber-200/50 dark:border-amber-700/50">
                     <p className="text-[10px] font-bold text-amber-900 dark:text-amber-200 uppercase tracking-widest mb-2">Plan de capacitación inmediata:</p>
                     <ul className="list-disc list-inside text-xs text-amber-800 dark:text-slate-100 space-y-1.5">
@@ -855,7 +857,7 @@ export default function ResultadosPage() {
                     <div className="absolute top-0 left-0 w-1.5 h-full bg-[#374BA6] dark:bg-blue-400"></div>
                     <h3 className="text-base font-bold text-gray-900 dark:text-white mb-1 pl-2">{formatText(formatGameName(juego.juego))}</h3>
                     <p className="text-[10px] font-bold text-gray-600 dark:text-slate-300 uppercase tracking-wider mb-3 pl-2">DIMENSIÓN: {formatText(juego.que_mide)}</p>
-                    <p className="text-sm text-gray-800 dark:text-slate-100 mb-4 leading-relaxed text-justify pl-2"><strong>Qué significa:</strong> {formatText(juego.interpretacion)}</p>
+                    <p className="text-sm text-gray-800 dark:text-slate-100 mb-4 leading-relaxed text-justify pl-2"><strong>Qué significa:</strong> {formatText(isEvidenceSkill(formatGameName(juego.juego)) ? stripEvidenceScores(String(juego.interpretacion ?? '')) : juego.interpretacion)}</p>
                     <div className="bg-blue-50/50 dark:bg-slate-800 p-4 rounded text-sm text-blue-950 dark:text-slate-100 border border-blue-200/60 dark:border-slate-600 ml-2">
                       <strong className="block mb-1 text-[#374BA6] dark:text-blue-300 font-bold">Transferencia a Entrevista:</strong> <span className="text-justify block">{formatText(juego.aplicacion_entrevista)}</span>
                     </div>

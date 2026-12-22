@@ -20,12 +20,12 @@ try:
     from backend.cv_analyzer import extract_pdf_info, analyze_multimodal_report
     from backend.prompt_config import PromptConfig
     from backend.pii_masking import mask_pii_data
-    from backend.deterministic_report import generate_deterministic_report
+    from backend.deterministic_report import generate_deterministic_report, apply_evidence_bands
 except ImportError:
     from cv_analyzer import extract_pdf_info, analyze_multimodal_report
     from prompt_config import PromptConfig
     from pii_masking import mask_pii_data
-    from deterministic_report import generate_deterministic_report
+    from deterministic_report import generate_deterministic_report, apply_evidence_bands
 
 logger = logging.getLogger("report_engine")
 
@@ -106,6 +106,9 @@ async def run_employability_analysis(
 
         # EV-10: transparencia — el informe declara cómo se generó.
         if isinstance(analysis_result, dict):
+            # Resiliencia y Empatía: solo banda de evidencia, también si
+            # el texto lo redactó la IA.
+            analysis_result = apply_evidence_bands(analysis_result)
             analysis_result["metodo_generacion"] = "ia" if used_ai else "reglas"
 
         # PERSISTENCIA TRANSACCIONAL ESTRICTA (Soft-Fail DB)
