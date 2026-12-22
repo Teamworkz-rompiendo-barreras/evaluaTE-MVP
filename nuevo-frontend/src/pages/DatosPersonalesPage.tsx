@@ -20,7 +20,7 @@ import { usePageTitle } from '../hooks/usePageTitle';
 import LoginLink from '../components/LoginLink';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 import { useAuth } from '../context/AuthContext';
-import { isValidWhatsapp, normalizeWhatsapp, WHATSAPP_ERROR, WHATSAPP_HELP } from '../utils/whatsapp';
+import { RecoveryCodeSave } from '../components/RecoveryCodePanel';
 
 type ContactForm = {
   firstName: string;
@@ -31,7 +31,7 @@ type ContactForm = {
 };
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const CHANNEL_MSG = 'Deja al menos un medio de contacto: correo o WhatsApp.';
+const CHANNEL_MSG = 'Escribe tu correo electrónico. Lo usaremos para enviarte tu código de acceso y tu informe.';
 
 
 const DatosPersonalesPage: React.FC = () => {
@@ -120,9 +120,10 @@ const DatosPersonalesPage: React.FC = () => {
     navigate(current.completed ? '/games' : '/register/preferences');
   };
   const [serverError, setServerError] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
 
-  const { register, handleSubmit, setError, getValues, reset, formState: { errors, isDirty } } = useForm<ContactForm>({
+  const { register, handleSubmit, setError, reset, formState: { errors, isDirty } } = useForm<ContactForm>({
     // EV-23: sin identidad válida no se prerrellena con datos guardados.
     defaultValues: hasValidIdentity ? {
       firstName: current.firstName,
@@ -219,23 +220,19 @@ const DatosPersonalesPage: React.FC = () => {
   const onSubmit: SubmitHandler<ContactForm> = async (data) => {
     setServerError('');
     const email = data.email.trim();
-    const whatsapp = normalizeWhatsapp(data.whatsapp.trim());
+    // Sin WhatsApp (2026-12-22): el correo es el canal de acceso.
+    // El número antiguo, si la cuenta lo tenía, se conserva solo
+    // para reconocer la identidad local durante la migración; no
+    // se pide, no se muestra y no se envía como canal nuevo.
+    const whatsapp = hasValidIdentity ? (current.whatsapp || '') : '';
 
-    // Regla EV-02: al menos un canal de contacto (correo o WhatsApp).
-    if (!email && !whatsapp) {
-      const msg = 'Deja al menos un medio de contacto: correo o WhatsApp.';
-      setError('email', { type: 'manual', message: msg });
-      setError('whatsapp', { type: 'manual', message: msg });
+    if (!email) {
+      setError('email', { type: 'manual', message: CHANNEL_MSG });
       focusSummary();
       return;
     }
-    if (email && !EMAIL_PATTERN.test(email)) {
+    if (!EMAIL_PATTERN.test(email)) {
       setError('email', { type: 'manual', message: 'Escribe un correo válido, por ejemplo nombre@correo.com.' });
-      focusSummary();
-      return;
-    }
-    if (whatsapp && !isValidWhatsapp(data.whatsapp)) {
-      setError('whatsapp', { type: 'manual', message: WHATSAPP_ERROR });
       focusSummary();
       return;
     }
@@ -257,7 +254,6 @@ const DatosPersonalesPage: React.FC = () => {
           firstName: data.firstName.trim(),
           lastName: data.lastName.trim(),
           email,
-          whatsapp,
           dataConsent: data.dataConsent,
         }),
       });
@@ -413,6 +409,10 @@ const DatosPersonalesPage: React.FC = () => {
         // resuelto y no debe mostrarse como error.
       }
       markSessionActive();
+      if (result?.recovery_code) {
+        setRecoveryCode(result.recovery_code);
+        return;
+      }
       navigate('/register/preferences');
     } catch {
       setServerError('No hemos podido conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo: tus datos siguen en el formulario.');
@@ -427,7 +427,7 @@ const DatosPersonalesPage: React.FC = () => {
     firstName: 'Nombre',
     lastName: 'Apellidos',
     email: 'Correo electrónico',
-    whatsapp: 'WhatsApp',
+    whatsapp: 'Correo electrónico',
     dataConsent: 'Política de privacidad',
   };
 
@@ -567,6 +567,24 @@ const DatosPersonalesPage: React.FC = () => {
           </div>
         )}
 
+        {account?.needsEmailMigration && (
+          <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
+            <p className="text-sm text-amber-900 dark:text-amber-100">
+              <strong>Tu cuenta se creó con WhatsApp y ya no usamos WhatsApp para acceder.</strong>{' '}
+              Añade tu correo aquí abajo y guarda el cambio: tu evaluación se conserva
+              y a partir de ahora entrarás con un código por correo o con tu código de recuperación.
+            </p>
+          </div>
+        )}
+
+        {recoveryCode && (
+          <RecoveryCodeSave
+            code={recoveryCode}
+            onConfirmed={() => navigate('/register/preferences')}
+            confirmLabel="Ya lo he guardado, continuar al paso 2"
+          />
+        )}
+
         {existingAccount && (
           <div
             ref={summaryRef}
@@ -576,7 +594,7 @@ const DatosPersonalesPage: React.FC = () => {
           >
             <p className="text-sm text-blue-900 dark:text-blue-100 mb-3">
               <strong>Este contacto ya tiene una evaluación.</strong>{' '}
-              Para protegerla, no la abrimos desde el registro: accede con tu código y la continuarás donde la dejaste.
+              Para protegerla, no la abrimos desde el registro: accede con el código que te enviamos a tu correo, o con tu código de recuperación, y la continuarás donde la dejaste.
             </p>
             <Link
               to="/acceso"
@@ -659,9 +677,9 @@ const DatosPersonalesPage: React.FC = () => {
         </div>
 
         <fieldset className="border border-gray-200 dark:border-gray-600 rounded-lg p-4 space-y-4">
-          <legend className="font-medium px-1 dark:text-gray-200">¿Cómo quieres recibir tu informe?</legend>
+          <legend className="font-medium px-1 dark:text-gray-200">Tu correo para acceder y recibir tu informe</legend>
           <p className="text-sm text-gray-600 dark:text-gray-400">
-            Deja al menos un medio de contacto: correo o WhatsApp. Solo lo usaremos para enviarte tu informe y ayudarte a volver a tu evaluación.
+            Usaremos tu correo solo para enviarte tu código de acceso y tu informe, y ayudarte a volver a tu evaluación. Ya no usamos WhatsApp para acceder ni confirmar tu cuenta, para proteger tus datos. Al registrarte te daremos también un código de recuperación para guardar.
           </p>
 
           <div>
@@ -676,8 +694,8 @@ const DatosPersonalesPage: React.FC = () => {
               placeholder="nombre@correo.com"
               {...register('email', {
                 validate: (v) => {
-                  if (!v.trim() && !getValues('whatsapp')?.trim()) return CHANNEL_MSG;
-                  return !v.trim() || EMAIL_PATTERN.test(v.trim()) || 'Escribe un correo válido, por ejemplo nombre@correo.com.';
+                  if (!v.trim()) return CHANNEL_MSG;
+                  return EMAIL_PATTERN.test(v.trim()) || 'Escribe un correo válido, por ejemplo nombre@correo.com.';
                 },
               })}
               className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.email ? 'border-red-500' : ''}`}
@@ -685,40 +703,13 @@ const DatosPersonalesPage: React.FC = () => {
               aria-describedby={errors.email ? "email-error" : "email-help"}
             />
             <p id="email-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-              Te enviaremos tu informe y el enlace para volver a tu evaluación.
+              Te enviaremos a este correo tu código de acceso y tu informe.
             </p>
             {errors.email && (
               <p id="email-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.email.message}</p>
             )}
           </div>
 
-          <div>
-            <label htmlFor="whatsapp" className="block font-medium dark:text-gray-200">
-              WhatsApp (+34 por defecto)
-            </label>
-            <input
-              id="whatsapp"
-              type="tel"
-              autoComplete="tel"
-              inputMode="tel"
-              placeholder="600 000 000"
-              {...register('whatsapp', {
-                validate: (v) => {
-                  if (!v.trim() && !getValues('email')?.trim()) return CHANNEL_MSG;
-                  return !v.trim() || isValidWhatsapp(v) || WHATSAPP_ERROR;
-                },
-              })}
-              className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.whatsapp ? 'border-red-500' : ''}`}
-              aria-invalid={errors.whatsapp ? "true" : "false"}
-              aria-describedby={errors.whatsapp ? "whatsapp-error" : "whatsapp-help"}
-            />
-            <p id="whatsapp-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-              Te enviaremos tu informe por WhatsApp. {WHATSAPP_HELP}
-            </p>
-            {errors.whatsapp && (
-              <p id="whatsapp-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.whatsapp.message}</p>
-            )}
-          </div>
         </fieldset>
 
         <div className="flex items-start mt-2">
@@ -726,7 +717,7 @@ const DatosPersonalesPage: React.FC = () => {
             id="dataConsent"
             type="checkbox"
             {...register('dataConsent', { required: 'Debes aceptar la política de privacidad.' })}
-            className="mt-1 mr-2 w-6 h-6 min-w-6 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 dark:bg-gray-700 dark:border-gray-600"
+            className="mt-1 mr-2 w-6 h-6 min-w-6 shrink-0"
             aria-invalid={errors.dataConsent ? "true" : "false"}
             aria-describedby={errors.dataConsent ? "dataConsent-error" : undefined}
           />

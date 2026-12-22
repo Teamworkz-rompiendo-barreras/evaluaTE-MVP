@@ -30,6 +30,9 @@ export interface Account {
   whatsapp: string | null;
   firstName: string | null;
   lastName: string | null;
+  /** Cuenta antigua solo-WhatsApp: debe añadir su correo. */
+  needsEmailMigration?: boolean;
+  hasRecoveryCode?: boolean;
 }
 
 interface AuthState {

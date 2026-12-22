@@ -1,48 +1,32 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, type Account } from '../context/AuthContext';
 import logo from '../assets/Logo_teamworkz.png';
-import { isValidWhatsapp, normalizeWhatsapp, WHATSAPP_ERROR, WHATSAPP_HELP } from '../utils/whatsapp';
+import { RecoveryCodeSave } from '../components/RecoveryCodePanel';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const CHANNEL_MSG = 'Deja al menos un medio de contacto: correo o WhatsApp.';
 
-type Errors = Partial<Record<'email' | 'whatsapp' | 'code' | 'contact', string>>;
+type Errors = Partial<Record<'email' | 'code' | 'recovery_code' | 'contact', string>>;
 
-function validateContact(email: string, whatsapp: string): Errors {
-  const errors: Errors = {};
-  const e = email.trim();
-  const w = normalizeWhatsapp(whatsapp);
-  if (!e && !w) {
-    errors.email = CHANNEL_MSG;
-    errors.whatsapp = CHANNEL_MSG;
-    return errors;
-  }
-  if (e && !EMAIL_PATTERN.test(e)) {
-    errors.email = 'Escribe un correo válido, por ejemplo nombre@correo.com.';
-  }
-  if (w && !isValidWhatsapp(whatsapp)) {
-    errors.whatsapp = WHATSAPP_ERROR;
-  }
-  return errors;
-}
-
+/**
+ * Acceso solo por correo + código de recuperación (sin WhatsApp,
+ * auditoría de protección de datos 2026-12-22).
+ */
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { signIn, expired } = useAuth();
-  const [step, setStep] = useState<'contact' | 'code'>('contact');
+  const [step, setStep] = useState<'contact' | 'code' | 'recovery' | 'recovery-saved'>('contact');
   const [email, setEmail] = useState('');
-  const [whatsapp, setWhatsapp] = useState('');
-  const [channel, setChannel] = useState<'email' | 'whatsapp'>('email');
   const [code, setCode] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [newRecoveryCode, setNewRecoveryCode] = useState('');
+  const [pendingSession, setPendingSession] = useState<{ token: string; account: Account } | null>(null);
   const [errors, setErrors] = useState<Errors>({});
   const [serverError, setServerError] = useState('');
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [waLink, setWaLink] = useState('');
   const [resendIn, setResendIn] = useState(0);
-  const [checkingWa, setCheckingWa] = useState(false);
   const summaryRef = useRef<HTMLDivElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
 
@@ -73,24 +57,32 @@ export default function LoginPage() {
     return false;
   };
 
-  const requestCode = async () => {
-    const errs = validateContact(email, whatsapp);
-    setServerError('');
-    setNotice('');
-    if (Object.keys(errs).length > 0) {
-      setErrors(errs);
+  const validateEmail = (): boolean => {
+    const e = email.trim();
+    if (!e) {
+      setErrors({ email: 'Escribe tu correo electrónico para acceder.' });
       focusSummary();
-      return;
+      return false;
+    }
+    if (!EMAIL_PATTERN.test(e)) {
+      setErrors({ email: 'Escribe un correo válido, por ejemplo nombre@correo.com.' });
+      focusSummary();
+      return false;
     }
     setErrors({});
+    return true;
+  };
+
+  const requestCode = async () => {
+    setServerError('');
+    setNotice('');
+    if (!validateEmail()) return;
     setSubmitting(true);
-    const ch: 'email' | 'whatsapp' = email.trim() ? 'email' : 'whatsapp';
-    setChannel(ch);
     try {
       const resp = await fetch('/api/auth/request-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), whatsapp: normalizeWhatsapp(whatsapp) }),
+        body: JSON.stringify({ email: email.trim() }),
       });
       const payload = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -106,13 +98,8 @@ export default function LoginPage() {
       }
       setStep('code');
       setResendIn(60);
-      if (ch === 'whatsapp') {
-        setWaLink(payload.wa_link ?? '');
-        setNotice('Abre WhatsApp con el botón y envía el mensaje con tu código. Te confirmaremos el acceso cuando lo recibamos; suele tardar unos minutos en horario laboral.');
-      } else {
-        setNotice('Te hemos enviado un código de 6 dígitos a tu correo. Revisa también la carpeta de correo no deseado.');
-        window.setTimeout(() => codeRef.current?.focus(), 0);
-      }
+      setNotice('Te hemos enviado un código de 6 dígitos a tu correo. Revisa también la carpeta de correo no deseado.');
+      window.setTimeout(() => codeRef.current?.focus(), 0);
     } catch {
       setServerError('No hay conexión con el servidor. Revisa tu acceso a internet e inténtalo de nuevo.');
       focusSummary();
@@ -134,11 +121,7 @@ export default function LoginPage() {
       const resp = await fetch('/api/auth/verify-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: email.trim(),
-          whatsapp: normalizeWhatsapp(whatsapp),
-          code: code.trim(),
-        }),
+        body: JSON.stringify({ email: email.trim(), code: code.trim() }),
       });
       const payload = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -158,38 +141,54 @@ export default function LoginPage() {
     }
   };
 
-  const checkWhatsapp = async () => {
-    setCheckingWa(true);
+  const recoveryLogin = async () => {
     setServerError('');
+    setNotice('');
+    if (!validateEmail()) return;
+    if (!recoveryCode.trim()) {
+      setErrors({ recovery_code: 'Escribe tu código de recuperación.' });
+      focusSummary();
+      return;
+    }
+    setSubmitting(true);
     try {
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        const resp = await fetch('/api/auth/whatsapp-status', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ whatsapp: normalizeWhatsapp(whatsapp) }),
-        });
-        const payload = await resp.json().catch(() => ({}));
-        if (resp.ok && payload.verified) {
-          await signIn(payload.access_token, payload.account);
-          navigate(destination, { replace: true });
-          return;
+      const resp = await fetch('/api/auth/recovery-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), recovery_code: recoveryCode.trim() }),
+      });
+      const payload = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        if (!applyServerErrors(payload)) {
+          setServerError('El código de recuperación no es válido. Revisa que lo has escrito bien o pide un código por correo.');
+          focusSummary();
         }
-        if (attempt < 2) await new Promise((r) => setTimeout(r, 4000));
+        return;
       }
-      setNotice('Todavía no hemos recibido tu mensaje. Si ya lo enviaste, espera unos minutos y pulsa de nuevo «Ya lo he enviado».');
+      // El código usado se rota: hay que guardar el nuevo antes de entrar.
+      setPendingSession({ token: payload.access_token, account: payload.account });
+      setNewRecoveryCode(payload.recovery_code ?? '');
+      setStep('recovery-saved');
     } catch {
       setServerError('No hay conexión con el servidor. Revisa tu acceso a internet e inténtalo de nuevo.');
+      focusSummary();
     } finally {
-      setCheckingWa(false);
+      setSubmitting(false);
     }
+  };
+
+  const enterAfterRecovery = async () => {
+    if (!pendingSession) return;
+    await signIn(pendingSession.token, pendingSession.account);
+    navigate(destination, { replace: true });
   };
 
   const errorEntries = Object.entries(errors) as Array<[keyof Errors, string]>;
   const fieldLabels: Record<string, string> = {
     email: 'Correo electrónico',
-    whatsapp: 'WhatsApp',
     code: 'Código',
-    contact: 'Medio de contacto',
+    recovery_code: 'Código de recuperación',
+    contact: 'Acceso',
   };
 
   return (
@@ -200,8 +199,9 @@ export default function LoginPage() {
         </div>
         <h1 className="text-2xl font-bold text-center dark:text-gray-100">Accede a tu evaluación</h1>
         <p className="text-center text-sm text-gray-600 dark:text-gray-400">
-          Sin contraseña: te enviamos un código de 6 dígitos a tu correo o por WhatsApp
-          y recuperas tu evaluación donde la dejaste.
+          Sin contraseña: te enviamos un código de 6 dígitos a tu correo
+          y recuperas tu evaluación donde la dejaste. Ya no usamos WhatsApp
+          para acceder, para proteger tus datos.
         </p>
 
         {expired && step === 'contact' && (
@@ -220,15 +220,13 @@ export default function LoginPage() {
             <h2 className="font-bold text-red-800 dark:text-red-200 mb-2">Hay un problema</h2>
             {serverError && <p className="text-sm text-red-700 dark:text-red-300 mb-2">{serverError}</p>}
             <ul className="list-disc list-inside text-sm space-y-1">
-              {errorEntries
-                .filter(([, msg], i, arr) => !(msg === CHANNEL_MSG && arr.findIndex(([, m2]) => m2 === CHANNEL_MSG) !== i))
-                .map(([field, msg]) => (
-                  <li key={field}>
-                    <a href={`#${field}`} className="text-red-700 dark:text-red-300 underline">
-                      {msg === CHANNEL_MSG ? 'Medio de contacto' : fieldLabels[field]}: {msg}
-                    </a>
-                  </li>
-                ))}
+              {errorEntries.map(([field, msg]) => (
+                <li key={field}>
+                  <a href={`#${field}`} className="text-red-700 dark:text-red-300 underline">
+                    {fieldLabels[field]}: {msg}
+                  </a>
+                </li>
+              ))}
             </ul>
           </div>
         )}
@@ -239,68 +237,91 @@ export default function LoginPage() {
           </p>
         )}
 
-        {step === 'contact' ? (
+        {step === 'recovery-saved' && newRecoveryCode ? (
+          <>
+            <p className="text-sm text-gray-700 dark:text-gray-300" role="status">
+              Has entrado con tu código de recuperación. Ese código ya no sirve:
+              guarda este nuevo antes de continuar.
+            </p>
+            <RecoveryCodeSave
+              code={newRecoveryCode}
+              onConfirmed={() => void enterAfterRecovery()}
+              confirmLabel="Ya lo he guardado, entrar en mi evaluación"
+            />
+          </>
+        ) : step === 'contact' || step === 'recovery' ? (
           <form
             noValidate
-            onSubmit={(e) => { e.preventDefault(); void requestCode(); }}
+            onSubmit={(e) => { e.preventDefault(); void (step === 'recovery' ? recoveryLogin() : requestCode()); }}
             className="space-y-5"
           >
-            <fieldset className="space-y-4">
-              <legend className="font-semibold dark:text-gray-100">¿Cómo quieres recibir tu código?</legend>
-              <p className="text-sm text-gray-600 dark:text-gray-400">
-                Usa el mismo correo o WhatsApp con el que te registraste.
+            <div>
+              <label htmlFor="email" className="block font-medium dark:text-gray-200">Correo electrónico</label>
+              <input
+                id="email"
+                type="email"
+                autoComplete="email"
+                inputMode="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.email ? 'border-red-500' : ''}`}
+                aria-invalid={errors.email ? 'true' : 'false'}
+                aria-describedby={errors.email ? 'email-error' : 'email-help'}
+              />
+              <p id="email-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                Usa el mismo correo con el que te registraste. Si tu cuenta se creó
+                solo con WhatsApp, escríbenos a{' '}
+                <a href="mailto:hola@teamworkz.co" className="underline">hola@teamworkz.co</a>{' '}
+                y te ayudamos a pasarla a correo sin perder tu evaluación.
               </p>
+              {errors.email && (
+                <p id="email-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.email}</p>
+              )}
+            </div>
+
+            {step === 'recovery' && (
               <div>
-                <label htmlFor="email" className="block font-medium dark:text-gray-200">Correo electrónico</label>
+                <label htmlFor="recovery_code" className="block font-medium dark:text-gray-200">
+                  Código de recuperación
+                </label>
                 <input
-                  id="email"
-                  type="email"
-                  autoComplete="email"
-                  inputMode="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.email ? 'border-red-500' : ''}`}
-                  aria-invalid={errors.email ? 'true' : 'false'}
-                  aria-describedby={errors.email ? 'email-error' : 'email-help'}
+                  id="recovery_code"
+                  type="text"
+                  autoComplete="off"
+                  placeholder="EVR-XXXX-XXXX-XXXX"
+                  value={recoveryCode}
+                  onChange={(e) => setRecoveryCode(e.target.value)}
+                  className={`input mt-1 w-full text-center tracking-widest dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.recovery_code ? 'border-red-500' : ''}`}
+                  aria-invalid={errors.recovery_code ? 'true' : 'false'}
+                  aria-describedby={errors.recovery_code ? 'recovery_code-error' : 'recovery_code-help'}
                 />
-                <p id="email-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                  Te enviaremos el código a este correo.
+                <p id="recovery_code-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                  Es el código que guardaste al registrarte. Al usarlo, te daremos uno nuevo.
                 </p>
-                {errors.email && (
-                  <p id="email-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.email}</p>
+                {errors.recovery_code && (
+                  <p id="recovery_code-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.recovery_code}</p>
                 )}
               </div>
-              <div>
-                <label htmlFor="whatsapp" className="block font-medium dark:text-gray-200">WhatsApp (+34 por defecto)</label>
-                <input
-                  id="whatsapp"
-                  type="tel"
-                  autoComplete="tel"
-                  inputMode="tel"
-                  placeholder="600 000 000"
-                  value={whatsapp}
-                  onChange={(e) => setWhatsapp(e.target.value)}
-                  className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.whatsapp ? 'border-red-500' : ''}`}
-                  aria-invalid={errors.whatsapp ? 'true' : 'false'}
-                  aria-describedby={errors.whatsapp ? 'whatsapp-error' : 'whatsapp-help'}
-                />
-                <p id="whatsapp-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                  {WHATSAPP_HELP}
-                </p>
-                {errors.whatsapp && (
-                  <p id="whatsapp-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.whatsapp}</p>
-                )}
-              </div>
-            </fieldset>
+            )}
+
             <button
               type="submit"
               disabled={submitting}
               className="w-full bg-teamworkz-violet text-white font-semibold py-3 px-4 rounded-lg min-h-[44px] disabled:opacity-60 focus:outline-none focus:ring-4 focus:ring-violet-300"
             >
-              {submitting ? 'Enviando…' : 'Enviarme el código'}
+              {submitting ? 'Comprobando…' : step === 'recovery' ? 'Acceder con mi código de recuperación' : 'Enviarme el código'}
+            </button>
+            <button
+              type="button"
+              onClick={() => { setStep(step === 'recovery' ? 'contact' : 'recovery'); setErrors({}); setServerError(''); }}
+              className="w-full font-semibold underline py-2 min-h-[44px] dark:text-gray-100 focus:outline-none focus:ring-4 focus:ring-violet-300 rounded"
+            >
+              {step === 'recovery'
+                ? 'Prefiero recibir un código por correo'
+                : 'No me llega el correo: usar mi código de recuperación'}
             </button>
           </form>
-        ) : channel === 'email' ? (
+        ) : (
           <form
             noValidate
             onSubmit={(e) => { e.preventDefault(); void verifyCode(); }}
@@ -344,41 +365,14 @@ export default function LoginPage() {
             >
               {resendIn > 0 ? `Reenviar el código en ${resendIn} s` : 'Reenviar el código'}
             </button>
+            <button
+              type="button"
+              onClick={() => { setStep('recovery'); setErrors({}); setNotice(''); }}
+              className="w-full font-semibold underline py-2 min-h-[44px] dark:text-gray-100 focus:outline-none focus:ring-4 focus:ring-violet-300 rounded"
+            >
+              No me llega el correo: usar mi código de recuperación
+            </button>
           </form>
-        ) : (
-          <div className="space-y-5">
-            {waLink && (
-              <a
-                href={waLink}
-                target="_blank"
-                rel="noreferrer"
-                className="block text-center bg-green-700 text-white font-semibold py-3 px-4 rounded-lg min-h-[44px] focus:outline-none focus:ring-4 focus:ring-green-300"
-              >
-                Enviar mi código por WhatsApp
-              </a>
-            )}
-            <p className="text-sm text-gray-600 dark:text-gray-400">
-              Al pulsar se abrirá WhatsApp con el mensaje ya escrito: solo tienes que enviarlo.
-              Te confirmaremos el acceso cuando recibamos tu mensaje; suele tardar unos minutos
-              en horario laboral.
-            </p>
-            <button
-              type="button"
-              disabled={checkingWa}
-              onClick={() => void checkWhatsapp()}
-              className="w-full bg-teamworkz-violet text-white font-semibold py-3 px-4 rounded-lg min-h-[44px] disabled:opacity-60 focus:outline-none focus:ring-4 focus:ring-violet-300"
-            >
-              {checkingWa ? 'Comprobando…' : 'Ya lo he enviado'}
-            </button>
-            <button
-              type="button"
-              disabled={resendIn > 0}
-              onClick={() => void requestCode()}
-              className="w-full font-semibold underline py-2 min-h-[44px] disabled:opacity-50 dark:text-gray-100 focus:outline-none focus:ring-4 focus:ring-violet-300 rounded"
-            >
-              {resendIn > 0 ? `Pedir otro código en ${resendIn} s` : 'Pedir otro código'}
-            </button>
-          </div>
         )}
 
         <div className="text-center space-y-2">
@@ -388,7 +382,7 @@ export default function LoginPage() {
               onClick={() => { setStep('contact'); setCode(''); setErrors({}); setNotice(''); }}
               className="font-semibold underline py-2 min-h-[44px] dark:text-gray-100 focus:outline-none focus:ring-4 focus:ring-violet-300 rounded px-2"
             >
-              Usar otro correo o WhatsApp
+              Usar otro correo
             </button>
           )}
           <p className="text-sm text-gray-600 dark:text-gray-400">

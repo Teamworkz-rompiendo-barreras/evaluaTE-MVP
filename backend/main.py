@@ -92,26 +92,21 @@ _EMAIL_RE = _re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
 _E164_RE = _re.compile(r"^\+[1-9]\d{7,14}$")
 
 
-def validate_contact_channel(email: str, whatsapp: str) -> Dict[str, str]:
-    """Regla EV-02: al menos un canal de contacto (correo o WhatsApp).
+def validate_contact_channel(email: str, whatsapp: str = "") -> Dict[str, str]:
+    """Registro solo con correo (auditoría WhatsApp 2026-12-22).
 
-    Devuelve errores estructurados por campo; nunca falla en silencio.
+    El correo sirve para enviarte el código de acceso y tu informe.
+    WhatsApp ya no se pide ni se guarda en cuentas nuevas.
     """
     errors: Dict[str, str] = {}
     email = (email or "").strip()
-    whatsapp = acc.normalize_phone(whatsapp or "")
-    if not email and not whatsapp:
-        msg = "Deja al menos un medio de contacto: correo o WhatsApp."
-        errors["email"] = msg
-        errors["whatsapp"] = msg
-        errors["contact"] = msg
+    if not email:
+        errors["email"] = "Escribe tu correo electrónico. Lo usaremos para enviarte tu código de acceso y tu informe."
+        errors["contact"] = errors["email"]
         return errors
-    if email and not _EMAIL_RE.match(email):
+    if not _EMAIL_RE.match(email):
         errors["email"] = "Escribe un correo válido, por ejemplo nombre@correo.com."
-    if whatsapp and not _E164_RE.match(whatsapp):
-        errors["whatsapp"] = "Escribe tu número de 9 dígitos, por ejemplo 600 000 000. Si es de otro país, añade el prefijo, por ejemplo +351 912 345 678."
     return errors
-
 
 @app.post("/api/register/contact")
 async def register_contact(request: Request):
@@ -168,20 +163,29 @@ async def register_contact(request: Request):
                     "account": None,
                     "access_token": None,
                     "token_type": "bearer",
-                    "channel": "email" if email else "whatsapp",
+                    "channel": "email",
                 }
             access_token = create_access_token(
                 data={"sub": account["id"], "type": "account"},
                 expires_delta=datetime.timedelta(days=acc.ACCOUNT_TOKEN_DAYS),
             )
+            # Código de recuperación solo al crear la cuenta: se
+            # muestra una vez y la persona lo guarda. En reenvíos
+            # con sesión no se rota en silencio; puede regenerarlo
+            # desde su cuenta.
+            recovery_code = None
+            if not existing:
+                recovery_code = acc.issue_recovery_code(engine, account["id"])
+                account = acc.find_account_by_id(engine, account["id"]) or account
             return {
                 "status": "registrado",
                 "existing": existing,
                 "user_id": account["id"],
                 "account": acc.public_account(account),
+                "recovery_code": recovery_code,
                 "access_token": access_token,
                 "token_type": "bearer",
-                "channel": "email" if email else "whatsapp",
+                "channel": "email",
             }
         except Exception as _e:
             logger.error(f"No se pudo crear la cuenta en el registro: {_e}")
@@ -195,7 +199,7 @@ async def register_contact(request: Request):
         "account": None,
         "access_token": access_token,
         "token_type": "bearer",
-        "channel": "email" if email else "whatsapp",
+        "channel": "email",
     }
 
 

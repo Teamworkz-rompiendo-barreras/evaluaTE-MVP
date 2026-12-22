@@ -2,18 +2,17 @@
 """
 EV-15: login sin contraseña por código de 6 dígitos.
 
-Canales:
-- Correo: código enviado por SMTP (STARTTLS). Sin SMTP configurado,
-  503 honesto; el código nunca se devuelve en la respuesta (salvo
-  APP_ENV=development, para pruebas locales).
-- WhatsApp: enlace wa.me con el código prellenado. La verificación se
-  completa cuando el mensaje llega desde ese número, vía webhook de
-  WhatsApp Cloud API o confirmación manual del equipo (X-Admin-Token).
+Canal único: correo, código enviado por SMTP (STARTTLS). Sin SMTP
+configurado, 503 honesto; el código nunca se devuelve en la
+respuesta (salvo APP_ENV=development, para pruebas locales).
+WhatsApp se retiró como canal de acceso/confirmación tras la
+auditoría de protección de datos del 2026-12-22: sus endpoints
+responden 410 y no verifican nada. Alternativa: código de
+recuperación personal guardado por la persona.
 
 Anti-enumeración: request-code responde siempre igual exista o no la
 cuenta.
 """
-import hmac
 import logging
 import os
 import re
@@ -22,10 +21,8 @@ import ssl
 from datetime import timedelta
 from email.message import EmailMessage
 from typing import Any, Dict
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import PlainTextResponse
 
 try:
     from backend.auth import create_access_token, get_current_user
@@ -134,10 +131,6 @@ def _rate_limit_message(retry_after: int) -> str:
     return f"Espera {minutes} {noun} antes de pedir otro código."
 
 
-def _teamworkz_whatsapp() -> str:
-    raw = os.getenv("WHATSAPP_TEAMWORKZ_NUMBER", "") or os.getenv("VITE_TEAMWORKZ_WHATSAPP", "")
-    return re.sub(r"\D", "", raw)
-
 
 # ---------------------------------------------------------------------------
 # Solicitar y verificar código
@@ -152,38 +145,14 @@ async def request_code(request: Request):
     errors = acc.validate_login_contact(email, whatsapp)
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
-
-    channel = "email" if acc.normalize_email(email) else "whatsapp"
-    contact_key = acc.contact_key_for(email, whatsapp)
-
-    if channel == "email" and not smtp_configured() and not acc.is_development():
+    contact_key = acc.contact_key_for(email, "")
+    if not smtp_configured() and not acc.is_development():
         raise HTTPException(status_code=503, detail=UNAVAILABLE)
-    if channel == "whatsapp" and not _teamworkz_whatsapp():
-        raise HTTPException(status_code=503, detail=UNAVAILABLE)
-
-    account = acc.find_account_by_contact(engine, email, whatsapp)
-    response: Dict[str, Any] = {"status": "ok", "message": GENERIC_SENT, "method": channel}
-
-    if channel == "whatsapp":
-        # Anti-enumeración: el enlace se devuelve siempre; el código solo
-        # se guarda (y puede verificarse) si la cuenta existe.
-        code = acc.generate_code()
-        if account:
-            try:
-                code = acc.create_login_code(engine, account["id"], contact_key, channel, _client_ip(request))
-            except acc.RateLimitError as rl:
-                raise HTTPException(
-                    status_code=429,
-                    detail={"errors": {"contact": _rate_limit_message(rl.retry_after)}},
-                )
-        text = quote(f"Mi código EvaluaTE es {code}")
-        response["wa_link"] = f"https://wa.me/{_teamworkz_whatsapp()}?text={text}"
-        return response
-
-    # Correo
+    account = acc.find_account_by_contact(engine, email, "")
+    response: Dict[str, Any] = {"status": "ok", "message": GENERIC_SENT, "method": "email"}
     if account:
         try:
-            code = acc.create_login_code(engine, account["id"], contact_key, channel, _client_ip(request))
+            code = acc.create_login_code(engine, account["id"], contact_key, "email", _client_ip(request))
         except acc.RateLimitError as rl:
             raise HTTPException(
                 status_code=429,
@@ -196,7 +165,6 @@ async def request_code(request: Request):
                 logger.error("Fallo enviando código por correo: %s", exc)
                 raise HTTPException(status_code=503, detail=UNAVAILABLE)
         if acc.is_development():
-            # Solo desarrollo local: permite probar el flujo sin SMTP real.
             response["dev_code"] = code
     return response
 
@@ -214,7 +182,7 @@ async def verify_code(request: Request):
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
 
-    contact_key = acc.contact_key_for(email, whatsapp)
+    contact_key = acc.contact_key_for(email, "")
     row = acc.check_code(engine, contact_key, code)
     if not row:
         raise HTTPException(status_code=401, detail={"errors": {"code": GENERIC_CODE_ERROR}})
@@ -230,180 +198,96 @@ async def verify_code(request: Request):
 
 
 # ---------------------------------------------------------------------------
-# WhatsApp: webhook, confirmación manual y estado
+# WhatsApp retirado (auditoría 2026-12-22) y código de recuperación
 # ---------------------------------------------------------------------------
+
+WHATSAPP_RETIRED = (
+    "Ya no usamos WhatsApp para acceder ni confirmar tu cuenta. "
+    "Entra con tu correo o con tu código de recuperación; si tu "
+    "cuenta se creó solo con WhatsApp, escríbenos a "
+    "hola@teamworkz.co y te ayudamos a pasarla a correo sin perder "
+    "tu evaluación."
+)
+
+
+def _whatsapp_retired():
+    raise HTTPException(status_code=410, detail={"errors": {"contact": WHATSAPP_RETIRED}})
+
 
 @router.get("/api/auth/whatsapp-webhook")
 async def whatsapp_webhook_verify(request: Request):
-    params = request.query_params
-    verify_token = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
-    if (
-        params.get("hub.mode") == "subscribe"
-        and verify_token
-        and params.get("hub.verify_token") == verify_token
-    ):
-        return PlainTextResponse(params.get("hub.challenge", ""))
-    raise HTTPException(status_code=403, detail="Verificación no válida.")
-
-
-def _extract_whatsapp_code(body_text: str):
-    """Código pendiente dentro de un texto: acceso (6 dígitos) o
-    registro («EV-XXXXXX», EV-26).
-
-    La confirmación del equipo envía el código tal cual como cuerpo;
-    el webhook recibe el mensaje completo de WhatsApp. El patrón con
-    guion va antes que el de dígitos y el de «EV» sin guion exige
-    mayúsculas, para no confundir la palabra «EvaluaTE» del propio
-    mensaje con un código.
-    """
-    text = (body_text or "").strip()
-    normalized = acc.normalize_code(text)
-    if re.fullmatch(r"(?:\d{6}|EV-[A-Z0-9]{6})", normalized):
-        return normalized
-    match = re.search(r"\bEV-([A-Za-z0-9]{6})\b", text)
-    if match:
-        return f"EV-{match.group(1).upper()}"
-    match = re.search(r"\bEV([A-Z0-9]{6})\b", text)
-    if match:
-        return f"EV-{match.group(1)}"
-    match = re.search(r"\b(\d{6})\b", text)
-    if match:
-        return match.group(1)
-    return None
-
-
-def _verify_whatsapp_message(engine, phone_digits: str, body_text: str) -> bool:
-    code = _extract_whatsapp_code(body_text)
-    if not code:
-        return False
-    contact_key = f"whatsapp:+{phone_digits}"
-    row = acc.check_code(engine, contact_key, code)
-    if not row:
-        return False
-    acc.mark_verified(engine, row["id"])
-    return True
+    _whatsapp_retired()
 
 
 @router.post("/api/auth/whatsapp-webhook")
 async def whatsapp_webhook(request: Request):
-    engine = _engine_or_503()
-    payload = await _json_body(request)
-    try:
-        for entry in payload.get("entry", []):
-            for change in entry.get("changes", []):
-                value = change.get("value", {})
-                for message in value.get("messages", []):
-                    sender = re.sub(r"\D", "", str(message.get("from", "")))
-                    text_body = (message.get("text") or {}).get("body", "")
-                    if sender and text_body:
-                        _verify_whatsapp_message(engine, sender, text_body)
-    except Exception as exc:  # el webhook siempre responde 200 a Meta
-        logger.warning("Webhook WhatsApp con payload inesperado: %s", exc)
-    return {"status": "ok"}
+    _whatsapp_retired()
 
 
 @router.post("/api/auth/whatsapp-confirm")
 async def whatsapp_confirm(request: Request):
-    """Confirmación manual del equipo (MVP sin Cloud API automática).
-
-    Verifica el código pendiente de ese número, sea de acceso
-    (6 dígitos) o de registro («EV-XXXXXX», EV-26).
-    """
-    engine = _engine_or_503()
-    admin_token = os.getenv("ADMIN_TOKEN", "")
-    if not admin_token or not hmac.compare_digest(request.headers.get("x-admin-token", ""), admin_token):
-        raise HTTPException(status_code=403, detail="No autorizado.")
-    body = await _json_body(request)
-    phone = acc.normalize_phone(str(body.get("whatsapp", "")))
-    code = str(body.get("code", "")).strip()
-    digits = re.sub(r"\D", "", phone)
-    if not digits or not _verify_whatsapp_message(engine, digits, code):
-        raise HTTPException(status_code=401, detail={"errors": {"code": GENERIC_CODE_ERROR}})
-    return {"status": "verificado"}
+    _whatsapp_retired()
 
 
 @router.post("/api/auth/whatsapp-registration-code")
-async def whatsapp_registration_code(request: Request, account_id: str = Depends(_require_account)):
-    """EV-26: código de registro «EV-XXXXXX» para confirmar el WhatsApp.
-
-    Antes el código de registro nacía en el navegador y el servidor no
-    podía verificarlo; ahora lo emite el servidor para la cuenta con
-    sesión y se confirma por el mismo camino que el código de acceso
-    (webhook o página del equipo), con la misma caducidad e intentos.
-    """
-    engine = _engine_or_503()
-    if not _teamworkz_whatsapp():
-        raise HTTPException(status_code=503, detail=UNAVAILABLE)
-    account = acc.find_account_by_id(engine, account_id)
-    if not account or not account.get("phone"):
-        raise HTTPException(
-            status_code=422,
-            detail={"errors": {"whatsapp": "Tu cuenta no tiene un WhatsApp registrado."}},
-        )
-    contact_key = acc.contact_key_for("", account["phone"])
-    try:
-        code = acc.create_registration_code(engine, account_id, contact_key, "whatsapp", _client_ip(request))
-    except acc.RateLimitError as rl:
-        raise HTTPException(
-            status_code=429,
-            detail={"errors": {"contact": _rate_limit_message(rl.retry_after)}},
-        )
-    return {"code": code, "whatsapp": account["phone"]}
+async def whatsapp_registration_code(request: Request):
+    _whatsapp_retired()
 
 
 @router.post("/api/auth/whatsapp-status")
 async def whatsapp_status(request: Request):
-    """Canje del acceso por WhatsApp (EV-31: solo códigos de acceso).
-
-    Un código de registro verificado confirma el número (marca
-    persistente en la cuenta) pero no emite sesión: la sesión ya
-    existe cuando se pide el EV- y su estado se consulta con
-    GET /api/auth/whatsapp-verification.
-    """
-    engine = _engine_or_503()
-    body = await _json_body(request)
-    whatsapp = str(body.get("whatsapp", ""))
-    errors = acc.validate_login_contact("", whatsapp)
-    if errors:
-        raise HTTPException(status_code=422, detail={"errors": errors})
-    contact_key = acc.contact_key_for("", whatsapp)
-    row = acc.find_verified_code(engine, contact_key, acc.PURPOSE_LOGIN)
-    if row:
-        acc.consume_code(engine, row["id"])
-        account = acc.find_account_by_id(engine, row["account_id"])
-        if not account:
-            return {"verified": False}
-        return {
-            "verified": True,
-            "access_token": _account_token(account["id"]),
-            "token_type": "bearer",
-            "account": acc.public_account(account),
-        }
-    registration = acc.find_verified_code(engine, contact_key, acc.PURPOSE_REGISTRATION)
-    if registration:
-        acc.consume_code(engine, registration["id"])
-        account = acc.find_account_by_id(engine, registration["account_id"])
-        if account:
-            return {"verified": True, "account": acc.public_account(account)}
-    return {"verified": False}
+    _whatsapp_retired()
 
 
 @router.get("/api/auth/whatsapp-verification")
-async def whatsapp_verification(account_id: str = Depends(_require_account)):
-    """EV-31: ¿consta confirmado el WhatsApp de la cuenta con sesión?
+async def whatsapp_verification(request: Request):
+    _whatsapp_retired()
 
-    Lee la marca persistente de la cuenta: no emite token, no
-    consume códigos y no depende de que el código siga vigente.
+
+@router.post("/api/auth/recovery-code")
+async def recovery_code(request: Request, account_id: str = Depends(_require_account)):
+    """Crea o regenera el código de recuperación de la cuenta.
+
+    El código solo se muestra esta vez; en servidor queda su HMAC.
+    Regenerar invalida el anterior.
     """
     engine = _engine_or_503()
     account = acc.find_account_by_id(engine, account_id)
     if not account:
         raise HTTPException(status_code=401, detail="Sesión no válida. Accede con tu código.")
-    verified_at = account.get("whatsapp_verified_at") if account.get("phone") else None
+    code = acc.issue_recovery_code(engine, account_id)
+    return {"recovery_code": code}
+
+
+@router.post("/api/auth/recovery-login")
+async def recovery_login(request: Request):
+    """Acceso con correo + código de recuperación (un solo uso).
+
+    Al entrar, el código se rota: se devuelve uno nuevo que la
+    persona debe guardar; el usado deja de servir.
+    """
+    engine = _engine_or_503()
+    body = await _json_body(request)
+    email = str(body.get("email", ""))
+    code = str(body.get("recovery_code", "") or body.get("recoveryCode", ""))
+    errors = acc.validate_login_contact(email, "")
+    if not code.strip():
+        errors["recovery_code"] = "Escribe tu código de recuperación."
+    if errors:
+        raise HTTPException(status_code=422, detail={"errors": errors})
+    account = acc.verify_recovery_code(engine, email, code)
+    if not account:
+        raise HTTPException(
+            status_code=401,
+            detail={"errors": {"recovery_code": "El código de recuperación no es válido. Revisa que lo has escrito bien o pide un código por correo."}},
+        )
+    new_code = acc.issue_recovery_code(engine, account["id"])
+    account = acc.find_account_by_id(engine, account["id"]) or account
     return {
-        "verified": bool(verified_at),
-        "whatsapp": account.get("phone"),
-        "verified_at": verified_at,
+        "access_token": _account_token(account["id"]),
+        "token_type": "bearer",
+        "account": acc.public_account(account),
+        "recovery_code": new_code,
     }
 
 

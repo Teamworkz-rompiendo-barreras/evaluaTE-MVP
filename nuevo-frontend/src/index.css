@@ -87,8 +87,11 @@ button:hover {
   transform: translateY(-1px); /* Feedback visual sutil */
 }
 
-/* Campos de entrada con mejor accesibilidad */
-input,
+/* Campos de entrada con mejor accesibilidad.
+   Radio y checkbox quedan fuera: la regla global (altura 44px,
+   padding y borde) deformaba el indicador y creaba un doble
+   anillo al seleccionarlo (feedback 2026-12-22). */
+input:not([type='radio']):not([type='checkbox']),
 select,
 textarea {
   @apply border border-gray-300 rounded px-3 py-2 w-full focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100;
@@ -97,6 +100,30 @@ textarea {
   line-height: 1.5; /* Espaciado de línea cómodo */
   min-height: 44px; /* Altura mínima para toque */
   padding: 0.75rem 1rem; /* Padding más generoso */
+}
+
+/* Radio y checkbox: indicador nativo claro de 24px, foco visible.
+   El área táctil de 44px la da la etiqueta que los acompaña. */
+input[type='radio'],
+input[type='checkbox'] {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: #374ba6;
+  cursor: pointer;
+}
+input[type='radio']:focus-visible,
+input[type='checkbox']:focus-visible {
+  outline: 3px solid #374ba6;
+  outline-offset: 2px;
+}
+label:has(> input[type='radio']),
+label:has(> input[type='checkbox']) {
+  min-height: 44px;
 }
 
 /* Contenedores con mejor accesibilidad */
@@ -259,7 +286,7 @@ textarea {
 .dark .hover\:bg-gray-100:hover { background-color: #334155 !important; }
 
 /* Inputs en modo oscuro con fondo visible y texto legible */
-.dark input,
+.dark input:not([type='radio']):not([type='checkbox']),
 .dark select,
 .dark textarea {
   background-color: #1e293b !important;
@@ -294,7 +321,7 @@ textarea {
     border-color: #4b5563;
   }
   
-  input,
+  input:not([type='radio']):not([type='checkbox']),
   select,
   textarea {
     background-color: #374151;

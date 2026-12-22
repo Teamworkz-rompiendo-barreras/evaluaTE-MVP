@@ -906,11 +906,11 @@ export default function ResultadosPage() {
                 <legend className="text-sm font-bold text-center w-full mb-4 text-gray-700 dark:text-white uppercase tracking-widest">¿Te ha resultado útil este informe?</legend>
                 <div className="flex justify-center gap-4 w-full">
                   <label className="flex items-center gap-2 cursor-pointer bg-gray-50 dark:bg-slate-900 hover:bg-gray-100 dark:hover:bg-slate-950 px-5 py-3 rounded-lg border border-gray-200 dark:border-slate-600 focus-within:ring-2 focus-within:ring-[#374BA6] transition-colors">
-                    <input type="radio" name="rating" value="útil" required onChange={(e) => setFeedback({ ...feedback, rating: e.target.value })} className="w-5 h-5 text-[#374BA6] focus:ring-0 dark:bg-slate-800 border-gray-300 dark:border-slate-500" />
+                    <input type="radio" name="rating" value="útil" required onChange={(e) => setFeedback({ ...feedback, rating: e.target.value })} className="w-6 h-6 min-w-6 shrink-0" />
                     <span className="text-sm font-bold text-gray-800 dark:text-slate-100">Informe de alto valor</span>
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer bg-gray-50 dark:bg-slate-900 hover:bg-gray-100 dark:hover:bg-slate-950 px-5 py-3 rounded-lg border border-gray-200 dark:border-slate-600 focus-within:ring-2 focus-within:ring-[#374BA6] transition-colors">
-                    <input type="radio" name="rating" value="no útil" required onChange={(e) => setFeedback({ ...feedback, rating: e.target.value })} className="w-5 h-5 text-[#374BA6] focus:ring-0 dark:bg-slate-800 border-gray-300 dark:border-slate-500" />
+                    <input type="radio" name="rating" value="no útil" required onChange={(e) => setFeedback({ ...feedback, rating: e.target.value })} className="w-6 h-6 min-w-6 shrink-0" />
                     <span className="text-sm font-bold text-gray-800 dark:text-slate-100">Necesita ajustes</span>
                   </label>
                 </div>
