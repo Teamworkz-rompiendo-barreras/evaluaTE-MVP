@@ -384,24 +384,24 @@ COMPETENCY_CONTENT: Dict[str, Dict[str, Any]] = {
         },
     },
     "resiliencia y flexibilidad": {
-        "que_mide": "Capacidad para recuperarse de la adversidad y adaptarse a entornos, instrucciones o modalidades de trabajo cambiantes.",
+        "que_mide": "Recuperar una vía de trabajo viable tras un cambio, un error o más carga: pedir la información que falta, ordenar, avisar y renegociar prioridades.",
         "alto": {
-            "explicacion": "Mantiene el rendimiento y el ánimo ante contratiempos e imprevistos, adaptando sus rutinas con rapidez cuando cambian las circunstancias. Es un perfil especialmente valioso en entornos con cambios frecuentes de prioridades o de modalidad de trabajo.",
+            "explicacion": "Evidencia sólida: en las escenas se observan estrategias claras para recuperar una vía de trabajo viable tras un cambio, un error o más carga: pedir la información que falta, ordenar por plazo, avisar y renegociar prioridades. Ayuda mantener esos canales disponibles en el puesto: cambios avisados por escrito, prioridades explícitas y margen para reorganizar la tarea.",
             "entrevista": "Puede citar un cambio significativo (de sector, de modalidad de trabajo, de equipo) al que se adaptó con éxito.",
             "fortaleza": "aporta estabilidad operativa justo en los momentos en que un equipo más lo necesita: durante el cambio.",
         },
         "medio": {
-            "explicacion": "Tolerancia adecuada a la frustración y a los cambios habituales, manteniendo el rendimiento en tareas repetitivas o ante ajustes moderados de la modalidad de trabajo. Se adapta cuando el cambio es explícito y razonablemente gradual.",
+            "explicacion": "Evidencia funcional: en las escenas aparecen estrategias útiles ante cambios, errores o más carga, aunque no en todas las situaciones: a veces se actúa sin pedir la información que falta o sin avisar. Ayudan los cambios avisados por escrito, una prioridad explícita cuando todo urge y poder renegociar la carga antes de saturarse.",
             "entrevista": "Puede describir cómo gestionó un cambio de tarea o de prioridades sin que afectara a su rendimiento.",
         },
         "bajo": {
-            "explicacion": "Le cuesta mantener el rendimiento cuando cambian las condiciones de trabajo de forma brusca o poco planificada, con tendencia a la frustración ante la incertidumbre. Sin trabajo activo, esto puede ser un obstáculo en entornos con cambios frecuentes.",
+            "explicacion": "Evidencia inicial: en las escenas se observan pocas estrategias todavía para retomar el trabajo tras un cambio, un error o más carga. No describe a la persona: describe estas respuestas. Ayudan instrucciones por escrito, cambios avisados con margen, una lista de prioridades y una persona de referencia para consultar sin interrumpir.",
             "entrevista": "Puede mostrar qué estrategia concreta está usando para gestionar mejor el cambio o la incertidumbre.",
-            "porque_afecta": "puede ser un obstáculo real en entornos con cambios frecuentes de prioridades, herramientas o modalidad de trabajo.",
+            "porque_afecta": "sin apoyos, los cambios frecuentes de prioridades o de carga pueden dejar tareas a medias; con aviso por escrito y prioridad explícita, el rendimiento se sostiene mejor.",
             "acciones": [
-                "Practicar una técnica breve de gestión del estrés (respiración, pausa de 2 minutos) ante cualquier imprevisto antes de reaccionar.",
+                "Acordar cómo se avisan los cambios (por escrito y con margen) y qué hacer cuando la carga supera lo previsto.",
                 "Anticipar por escrito 2-3 escenarios de cambio posibles en el puesto objetivo y cómo se actuaría en cada uno.",
-                "Buscar apoyo (mentor, grupo de apoyo, Teamworkz) para procesar cambios significativos en vez de afrontarlos en solitario.",
+                "Tener una persona de referencia para consultar prioridades sin interrumpir, también por chat o correo.",
             ],
         },
     },
@@ -428,23 +428,23 @@ COMPETENCY_CONTENT: Dict[str, Dict[str, Any]] = {
         },
     },
     "empatia": {
-        "que_mide": "Capacidad para reconocer, comprender y responder a los estados emocionales y necesidades de otras personas.",
+        "que_mide": "Comprensión y apoyo a otras personas en el trabajo: preguntar qué necesitan, ofrecer ayuda concreta o espacio, y reparar un problema sin culpar.",
         "alto": {
-            "explicacion": "Presenta una sensibilidad interpersonal destacada: capta con facilidad señales no verbales y necesidades implícitas del interlocutor. Es el activo central de cualquier rol centrado en la atención, el asesoramiento o la experiencia de cliente.",
+            "explicacion": "Evidencia sólida: en las escenas se observan estrategias claras de comprensión y apoyo en el trabajo: preguntar qué necesita la otra persona, ofrecer ayuda concreta o espacio, y reparar un problema sin culpar. Esas estrategias funcionan en atención a clientes y en equipo, también por canales escritos.",
             "entrevista": "Puede describir una situación de atención al público en la que su empatía convirtió una queja o problema en una experiencia positiva.",
-            "fortaleza": "es probablemente el activo más transferible del perfil: genera confianza inmediata en cualquier interacción con clientes o compañeros.",
+            "fortaleza": "aporta estrategias de apoyo que funcionan con clientes y en equipo, también por canales escritos.",
         },
         "medio": {
-            "explicacion": "Nivel funcional de sensibilidad interpersonal: percibe las necesidades explícitas del otro, aunque puede pasar por alto señales más sutiles o implícitas. Es suficiente para una atención al cliente correcta y profesional.",
-            "entrevista": "Puede explicar cómo identifica lo que necesita un cliente o compañero cuando no lo dice de forma directa.",
+            "explicacion": "Evidencia funcional: en las escenas aparecen estrategias de apoyo útiles, aunque no siempre se comprueba qué necesita la otra persona antes de actuar. Ayuda poder preguntar directamente (también por escrito) y ofrecer opciones concretas de ayuda o de espacio.",
+            "entrevista": "Puede explicar cómo pregunta directamente qué necesita un cliente o una compañera, también por escrito, antes de actuar.",
         },
         "bajo": {
-            "explicacion": "Le cuesta anticipar necesidades no expresadas explícitamente por otras personas, lo que puede generar fricciones en tareas de atención directa al público. Trabajar la escucha activa mejoraría notablemente su desempeño en roles de cara al cliente.",
+            "explicacion": "Evidencia inicial: en las escenas se observan pocas estrategias todavía para apoyar a otra persona en el trabajo. No describe a la persona: describe estas respuestas. Ayudan guiones breves para situaciones frecuentes, poder responder por escrito y tiempo para preparar la respuesta.",
             "entrevista": "Puede mostrar que está trabajando la escucha activa de forma consciente, con un ejemplo reciente de mejora.",
-            "porque_afecta": "puede generar fricciones en tareas de atención directa al público si no se detectan a tiempo las necesidades no expresadas del interlocutor.",
+            "porque_afecta": "sin apoyos, atender a clientes o compañeras sin comprobar qué necesitan puede dejar el problema sin resolver; preguntar y ofrecer opciones lo evita.",
             "acciones": [
                 "Practicar la escucha activa (repetir o parafrasear lo que dice el otro antes de responder) en conversaciones cotidianas.",
-                "Observar conscientemente el lenguaje no verbal en 2-3 interacciones al día y anotar qué reveló que las palabras no decían.",
+                "Preparar guiones breves para situaciones frecuentes (retraso, queja, error) con una pregunta de comprobación y dos opciones de ayuda.",
                 "Pedir feedback directo a compañeros o clientes sobre cómo se sintieron atendidos, más allá de si el problema se resolvió.",
             ],
         },
@@ -520,7 +520,24 @@ CATEGORY_ORDER = [
 ]
 
 
-def _tier_key(score: int) -> str:
+# Resiliencia y Empatía se presentan solo con banda de evidencia
+# (sólida 8-10, funcional 5-7, inicial 0-4 sobre 5 escenas de 0-2),
+# nunca con un número sobre 100 en el informe.
+EVIDENCE_KEYS = {"resiliencia y flexibilidad", "empatia"}
+EVIDENCE_BAND = {"alto": "Evidencia sólida", "medio": "Evidencia funcional", "bajo": "Evidencia inicial"}
+
+
+def _is_evidence(nombre: str) -> bool:
+    return _normalize_key(nombre) in EVIDENCE_KEYS
+
+
+def _tier_key(score: int, key: str = "") -> str:
+    if key in EVIDENCE_KEYS:
+        if score >= 80:
+            return "alto"
+        if score >= 50:
+            return "medio"
+        return "bajo"
     if score >= 70:
         return "alto"
     if score >= 40:
@@ -823,8 +840,8 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
         # mientras el texto se elegia con otro umbral distinto, lo que podia
         # producir un nivel "Bajo" acompañado de un texto que describe un
         # comportamiento "adecuado"/medio. Bug real reportado por un usuario.
-        tier = _tier_key(score)
-        nivel = _TIER_DISPLAY[tier]
+        tier = _tier_key(score, key)
+        nivel = EVIDENCE_BAND[tier] if key in EVIDENCE_KEYS else _TIER_DISPLAY[tier]
         content = COMPETENCY_CONTENT.get(key)
         tier_content = (content or {}).get(tier) or _generic_competency_content(nombre, tier)
         que_mide = (content or {}).get("que_mide") or f"Capacidad evaluada mediante escenarios simulados dentro de EvalúaTE relacionados con {nombre.lower()}."
@@ -866,8 +883,8 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
     # terminar TAMBIÉN en "Áreas de Mejora" con un "PLAN DE CAPACITACIÓN
     # INMEDIATA" alarmista, o en "Fortalezas Principales" calificada de
     # "resultado destacado" sin serlo realmente. Bug real de coherencia.
-    alto_tier = [c for c in ranked if _tier_key(c["puntuacion"]) == "alto"]
-    bajo_tier = sorted((c for c in ranked if _tier_key(c["puntuacion"]) == "bajo"), key=lambda c: c["puntuacion"])
+    alto_tier = [c for c in ranked if _tier_key(c["puntuacion"], _normalize_key(c["nombre"])) == "alto"]
+    bajo_tier = sorted((c for c in ranked if _tier_key(c["puntuacion"], _normalize_key(c["nombre"])) == "bajo"), key=lambda c: c["puntuacion"])
     fuertes = alto_tier[:2]
     debiles = bajo_tier[:2]
     # Si NINGUNA competencia alcanza el tier "alto"/"bajo" (perfil homogéneo
@@ -899,7 +916,8 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
                 "nombre": c["nombre"].upper(),
                 "explicacion_practica": (
                     "Aunque ninguna competencia evaluada alcanza todavía un nivel claramente alto, el resultado "
-                    f"comparativamente más sólido del perfil es {c['nombre'].lower()} ({c['puntuacion']}/100). "
+                    f"comparativamente más sólido del perfil es {c['nombre'].lower()}"
+                    + ("" if _is_evidence(c["nombre"]) else f" ({c['puntuacion']}/100)") + ". "
                     "Conviene seguir reforzándolo mientras se trabajan el resto de competencias."
                 ),
             })
@@ -907,8 +925,10 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
             fortalezas_principales.append({
                 "nombre": f"{c['nombre'].upper()} SOBRESALIENTE" if c["puntuacion"] >= 85 else c["nombre"].upper(),
                 "explicacion_practica": (
-                    f"La evaluación revela un resultado destacado ({c['puntuacion']}/100) en {c['nombre'].lower()}, "
-                    f"lo cual valida que {c['_fortaleza'] or 'es un punto fuerte real del perfil'}"
+                    (f"La evaluación muestra evidencia sólida en {c['nombre'].lower()}, "
+                     if _is_evidence(c['nombre']) else
+                     f"La evaluación revela un resultado destacado ({c['puntuacion']}/100) en {c['nombre'].lower()}, ")
+                    + f"lo cual valida que {c['_fortaleza'] or 'es un punto fuerte real del perfil'}"
                 ),
             })
 
@@ -918,8 +938,10 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
             areas_mejora.append({
                 "nombre": c["nombre"].upper(),
                 "porque_afecta": (
-                    f"La puntuación de {c['puntuacion']}/100 en {c['nombre'].lower()} es, dentro de un perfil por lo "
-                    "demás equilibrado, el resultado comparativamente más bajo. No es un motivo de alarma, pero "
+                    (f"La evidencia en {c['nombre'].lower()} es, dentro de un perfil por lo "
+                     if _is_evidence(c['nombre']) else
+                     f"La puntuación de {c['puntuacion']}/100 en {c['nombre'].lower()} es, dentro de un perfil por lo ")
+                    + "demás equilibrado, el resultado comparativamente más bajo. No es un motivo de alarma, pero "
                     "reforzarlo puede terminar de redondear el perfil."
                 ),
                 "como_mejorar": "SUGERENCIA DE REFUERZO CONTINUO:",
@@ -933,8 +955,10 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
             areas_mejora.append({
                 "nombre": c["nombre"].upper(),
                 "porque_afecta": (
-                    f"La puntuación de {c['puntuacion']}/100 en {c['nombre'].lower()} "
-                    f"{(c['_porque_afecta'] or 'indica un margen de mejora real que conviene trabajar de forma activa').rstrip('.')}."
+                    (f"La evidencia inicial en {c['nombre'].lower()} "
+                     if _is_evidence(c['nombre']) else
+                     f"La puntuación de {c['puntuacion']}/100 en {c['nombre'].lower()} ")
+                    + f"{(c['_porque_afecta'] or 'indica un margen de mejora real que conviene trabajar de forma activa').rstrip('.')}."
                 ),
                 "como_mejorar": "PLAN DE CAPACITACIÓN INMEDIATA:",
                 "acciones_concretas": c["_acciones"] or [
@@ -948,15 +972,17 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
         {
             "juego": c["nombre"],
             "que_mide": f"DIMENSIÓN: {c['_que_mide']}",
-            "resultado": f"{c['puntuacion']}/100 ({c['nivel']})",
+            "resultado": c['nivel'] if _is_evidence(c['nombre']) else f"{c['puntuacion']}/100 ({c['nivel']})",
             # No repite el párrafo de "Perfil de Competencias" (bug real
             # reportado: el mismo texto aparecía dos veces en el informe) --
             # aquí se confirma el patrón de comportamiento durante la
             # dinámica y se remite al detalle ya explicado más arriba.
             "interpretacion": (
-                f"Qué significa: un resultado de {c['puntuacion']}/100 confirma un patrón de comportamiento "
-                f"de nivel {c['nivel'].lower()} en esta dimensión durante la dinámica evaluada, coherente con el "
-                "detalle y las implicaciones prácticas descritas en el apartado 'Perfil de Competencias'."
+                (f"Qué significa: {c['nivel'].lower()} en las escenas de esta competencia, coherente con el "
+                 if _is_evidence(c['nombre']) else
+                 f"Qué significa: un resultado de {c['puntuacion']}/100 confirma un patrón de comportamiento "
+                 f"de nivel {c['nivel'].lower()} en esta dimensión durante la dinámica evaluada, coherente con el ")
+                + "detalle y las implicaciones prácticas descritas en el apartado 'Perfil de Competencias'."
             ),
             "aplicacion_entrevista": (
                 f"Transferencia a Entrevista: {c['_entrevista'] or 'puede argumentar este resultado citando ejemplos concretos de su experiencia.'} "
@@ -1379,4 +1405,61 @@ def generate_deterministic_report(
         **accion,
         "generado_sin_ia": True,
     }
+    return report
+
+
+def apply_evidence_bands(report: Dict[str, Any]) -> Dict[str, Any]:
+    """Resiliencia y Empatía solo con banda de evidencia en el informe.
+
+    Se aplica también a informes redactados por IA: sustituye su
+    explicación por el texto de estrategias/ajustes, pone la banda como
+    nivel y retira cualquier «NN/100» o «nivel medio/alto» que hable de
+    estas dos competencias. El resto no se toca.
+    """
+    if not isinstance(report, dict):
+        return report
+    scores: Dict[str, int] = {}
+    for grupo in report.get("perfil_competencias") or []:
+        for comp in (grupo or {}).get("competencias") or []:
+            nombre = str(comp.get("nombre") or "")
+            if not _is_evidence(nombre):
+                continue
+            try:
+                score = int(round(float(comp.get("puntuacion") or 0)))
+            except (TypeError, ValueError):
+                score = 0
+            scores[_normalize_key(nombre)] = score
+            tier = _tier_key(score, _normalize_key(nombre))
+            comp["nivel"] = EVIDENCE_BAND[tier]
+            content = COMPETENCY_CONTENT.get(_normalize_key(nombre), {})
+            comp["explicacion"] = (content.get(tier) or {}).get("explicacion", comp.get("explicacion", ""))
+
+    def _strip(text: Any) -> Any:
+        if not isinstance(text, str):
+            return text
+        text = re.sub(r"\s*\(\d+\s*/\s*100\)", "", text)
+        text = re.sub(r"un resultado de \d+\s*/\s*100", "la evidencia observada", text)
+        text = re.sub(r"resultado destacado \(\d+\s*/\s*100\)", "evidencia sólida", text)
+        text = re.sub(r"La puntuación de \d+\s*/\s*100 en", "La evidencia inicial en", text)
+        text = re.sub(r"\d+\s*/\s*100", "", text)
+        text = re.sub(r"de nivel (medio|alto|bajo) en esta dimensión", "en esta dimensión", text)
+        return re.sub(r"\s{2,}", " ", text).strip()
+
+    for f in report.get("fortalezas_principales") or []:
+        if _is_evidence(str(f.get("nombre") or "")):
+            f["explicacion_practica"] = _strip(f.get("explicacion_practica"))
+    for m in report.get("areas_mejora") or []:
+        if _is_evidence(str(m.get("nombre") or "")):
+            m["porque_afecta"] = _strip(m.get("porque_afecta"))
+    for j in report.get("resultados_juegos") or []:
+        nombre = str(j.get("juego") or "")
+        if _is_evidence(nombre):
+            score = scores.get(_normalize_key(nombre), 0)
+            j["resultado"] = EVIDENCE_BAND[_tier_key(score, _normalize_key(nombre))]
+            j["interpretacion"] = _strip(j.get("interpretacion"))
+            if "señales no verbales" in str(j.get("interpretacion") or ""):
+                j["interpretacion"] = (
+                    f"Qué significa: {j['resultado'].lower()} en las escenas de esta competencia, "
+                    "coherente con el detalle del apartado 'Perfil de Competencias'."
+                )
     return report

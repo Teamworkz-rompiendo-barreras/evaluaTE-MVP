@@ -41,3 +41,29 @@ test('bandas de evidencia para Resiliencia y Empatía', () => {
   assert.equal(bandForSkill(30, 'Empatía'), 'Evidencia inicial');
   assert.equal(bandForSkill(90, 'Liderazgo'), 'Sólido');
 });
+
+import { evidenceText, stripEvidenceScores, isEvidenceSkill } from '../utils/evidenceBands.ts';
+
+test('prácticas propias y distintas por competencia', () => {
+  const res = games.find((g) => g.id === 'resilience-flexibility');
+  const emp = games.find((g) => g.id === 'empathy');
+  const resPractice = res?.scenes.find((s) => s.practice);
+  const empPractice = emp?.scenes.find((s) => s.practice);
+  assert.ok(resPractice && empPractice);
+  assert.notEqual(resPractice.description, empPractice.description);
+});
+
+test('informe: solo banda, sin /100 ni sesgo antiguo', () => {
+  assert.ok(isEvidenceSkill('Empatía'));
+  assert.ok(!isEvidenceSkill('Liderazgo'));
+  for (const score of [90, 60, 30]) {
+    assert.ok(!evidenceText('Empatía', score).includes('/100'));
+    assert.ok(!evidenceText('Empatía', score).includes('señales no verbales'));
+    assert.ok(!evidenceText('Resiliencia y flexibilidad', score).includes('/100'));
+  }
+  const limpio = stripEvidenceScores(
+    'un resultado de 70/100 confirma un patrón de nivel alto en esta dimensión (70/100)',
+  );
+  assert.ok(!limpio.includes('/100'));
+  assert.ok(!limpio.includes('nivel alto'));
+});

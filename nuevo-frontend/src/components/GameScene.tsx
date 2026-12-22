@@ -112,9 +112,13 @@ const GameScene: React.FC<GameSceneProps> = ({
     >
       {/* Anuncio de cambio de escena para lectores de pantalla (EV-04) */}
       <p className="sr-only" role="status" aria-live="polite">
-        {typeof sceneIndex === 'number' && totalScenes
-          ? `Escena ${sceneIndex + 1} de ${totalScenes}: ${scene.title}`
-          : scene.title}
+        {scene.practice
+          ? `Ejemplo de práctica, no puntúa: ${scene.title}`
+          : scene.id === 'game-complete'
+            ? scene.title
+            : typeof sceneIndex === 'number' && totalScenes
+              ? `Escena ${sceneIndex + 1} de ${totalScenes}: ${scene.title}`
+              : scene.title}
       </p>
 
       {/* Título de la escena */}

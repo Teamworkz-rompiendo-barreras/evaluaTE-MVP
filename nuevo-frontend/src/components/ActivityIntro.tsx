@@ -5,6 +5,9 @@ interface ActivityIntroProps {
   activityNumber: number;
   totalActivities: number;
   totalScenes: number;
+  /** La actividad empieza con su propia escena de práctica: la intro
+   * no muestra el ejemplo genérico (sería otro ejemplo distinto). */
+  hasPracticeScene?: boolean;
   onStart: () => void;
   onPause: () => void;
 }
@@ -20,6 +23,7 @@ export default function ActivityIntro({
   activityNumber,
   totalActivities,
   totalScenes,
+  hasPracticeScene = false,
   onStart,
   onPause,
 }: ActivityIntroProps) {
@@ -34,8 +38,14 @@ export default function ActivityIntro({
 
       <div className="space-y-3 text-gray-700 dark:text-gray-200 mb-6">
         <p>
-          Te presentaremos <strong>{totalScenes} situaciones breves</strong> de trabajo. En cada una,
-          elige la opción que mejor se parezca a lo que harías tú.
+          {hasPracticeScene ? (
+            <>Primero verás <strong>un ejemplo de práctica que no puntúa</strong> y después{' '}
+            <strong>{totalScenes} situaciones breves</strong> de trabajo. En cada una,
+            elige la opción que mejor se parezca a lo que harías tú.</>
+          ) : (
+            <>Te presentaremos <strong>{totalScenes} situaciones breves</strong> de trabajo. En cada una,
+            elige la opción que mejor se parezca a lo que harías tú.</>
+          )}
         </p>
         <ul className="list-disc list-inside space-y-1">
           <li>No hay respuestas incorrectas ni temporizadores.</li>
@@ -48,6 +58,7 @@ export default function ActivityIntro({
         </p>
       </div>
 
+      {!hasPracticeScene && (
       <div className="border border-dashed border-gray-400 dark:border-gray-500 rounded-lg p-4 mb-6">
         <h3 className="font-semibold dark:text-gray-100 mb-2">Ejemplo (no cuenta para tu informe)</h3>
         <fieldset>
@@ -81,6 +92,7 @@ export default function ActivityIntro({
           </p>
         )}
       </div>
+      )}
 
       <div className="flex flex-col sm:flex-row gap-3">
         <button

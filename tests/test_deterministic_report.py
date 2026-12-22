@@ -426,3 +426,62 @@ def test_plan_accion_has_three_items_per_horizon():
     assert len(plan["dias_30"]) == 3
     assert len(plan["dias_60"]) == 3
     assert len(plan["dias_90"]) == 3
+
+
+def test_resiliencia_empatia_solo_banda_sin_100():
+    """Resiliencia y Empatía: solo banda de evidencia en todo el informe,
+    sin «NN/100» ni textos antiguos con sesgo (señales no verbales)."""
+    import json
+
+    from backend.deterministic_report import apply_evidence_bands
+
+    games = {"softSkills": [
+        {"skill": "Resiliencia y flexibilidad", "score": 60, "level": "Medio", "confidence": 0.6},
+        {"skill": "Empatía", "score": 90, "level": "Alto", "confidence": 0.9},
+        {"skill": "Liderazgo", "score": 85, "level": "Alto", "confidence": 0.85},
+    ], "completedGames": []}
+    report = generate_deterministic_report(
+        pdf_bytes=_build_sample_pdf(), games_data=games, prefs_data={},
+        employability_score=70, candidate_name="Prueba",
+    )
+    texto = json.dumps(report, ensure_ascii=False)
+    assert "señales no verbales" not in texto
+    assert "necesidades implícitas" not in texto
+    for grupo in report["perfil_competencias"]:
+        for comp in grupo["competencias"]:
+            if comp["nombre"] in ("Resiliencia y flexibilidad", "Empatía"):
+                assert comp["nivel"].startswith("Evidencia"), comp
+                assert "/100" not in comp["explicacion"]
+    for juego in report["resultados_juegos"]:
+        if juego["juego"] in ("Resiliencia y flexibilidad", "Empatía"):
+            assert juego["resultado"].startswith("Evidencia"), juego
+            assert "/100" not in juego["interpretacion"]
+            assert "nivel medio" not in juego["interpretacion"]
+            assert "nivel alto" not in juego["interpretacion"]
+    for f in report["fortalezas_principales"]:
+        if "EMPAT" in f["nombre"] or "RESILIENCIA" in f["nombre"]:
+            assert "/100" not in f["explicacion_practica"]
+
+    # También limpia un informe redactado por IA con el formato antiguo.
+    ia = {
+        "perfil_competencias": [{"categoria": "X", "competencias": [
+            {"nombre": "Empatía", "puntuacion": 70, "nivel": "Alto",
+             "explicacion": "capta señales no verbales"},
+            {"nombre": "Liderazgo", "puntuacion": 85, "nivel": "Alto",
+             "explicacion": "lidera (85/100)"},
+        ]}],
+        "fortalezas_principales": [{"nombre": "EMPATÍA",
+            "explicacion_practica": "resultado destacado (70/100) en empatía"}],
+        "areas_mejora": [],
+        "resultados_juegos": [{"juego": "Empatía", "resultado": "70/100 (Alto)",
+            "interpretacion": "un resultado de 70/100 de nivel alto en esta dimensión"}],
+    }
+    limpio = apply_evidence_bands(ia)
+    comp = limpio["perfil_competencias"][0]["competencias"][0]
+    assert comp["nivel"] == "Evidencia funcional"
+    assert "señales no verbales" not in comp["explicacion"]
+    assert "/100" not in limpio["fortalezas_principales"][0]["explicacion_practica"]
+    assert limpio["resultados_juegos"][0]["resultado"] == "Evidencia funcional"
+    assert "/100" not in limpio["resultados_juegos"][0]["interpretacion"]
+    # El resto de competencias no se toca.
+    assert limpio["perfil_competencias"][0]["competencias"][1]["explicacion"] == "lidera (85/100)"
