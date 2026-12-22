@@ -3,6 +3,7 @@
   "outputDirectory": "nuevo-frontend/dist",
   "installCommand": "cd nuevo-frontend && npm install",
   "framework": "vite",
+  "regions": ["fra1"],
   "github": {
     "enabled": true,
     "autoAlias": true,
