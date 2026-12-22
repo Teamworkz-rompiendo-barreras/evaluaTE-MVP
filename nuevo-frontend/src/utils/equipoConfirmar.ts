@@ -13,11 +13,9 @@ export type ConfirmOutcome =
   | { kind: 'codigo-invalido'; message: string }
   | { kind: 'no-disponible'; message: string };
 
-const E164_PATTERN = /^\+[1-9]\d{7,14}$/;
+import { isValidWhatsapp, normalizeWhatsapp, WHATSAPP_ERROR } from './whatsapp.ts';
 
-export function normalizeWhatsapp(value: string): string {
-  return value.trim().replace(/[\s-]/g, '');
-}
+export { normalizeWhatsapp };
 
 /**
  * EV-26: forma canónica del código del mensaje, o null si no se
@@ -41,8 +39,8 @@ export function validateEquipoForm(token: string, whatsapp: string, code: string
   const w = normalizeWhatsapp(whatsapp);
   if (!w) {
     errors.whatsapp = 'Escribe el WhatsApp de la persona.';
-  } else if (!E164_PATTERN.test(w)) {
-    errors.whatsapp = 'Escribe el WhatsApp en formato internacional, por ejemplo +34 600 000 000.';
+  } else if (!isValidWhatsapp(whatsapp)) {
+    errors.whatsapp = WHATSAPP_ERROR;
   }
   if (normalizeConfirmCode(code) === null) {
     errors.code = 'Escribe el código del mensaje: 6 números si es de acceso, o el código de registro que empieza por EV-.';

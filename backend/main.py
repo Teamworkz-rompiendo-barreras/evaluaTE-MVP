@@ -99,7 +99,7 @@ def validate_contact_channel(email: str, whatsapp: str) -> Dict[str, str]:
     """
     errors: Dict[str, str] = {}
     email = (email or "").strip()
-    whatsapp = (whatsapp or "").strip().replace(" ", "").replace("-", "")
+    whatsapp = acc.normalize_phone(whatsapp or "")
     if not email and not whatsapp:
         msg = "Deja al menos un medio de contacto: correo o WhatsApp."
         errors["email"] = msg
@@ -109,7 +109,7 @@ def validate_contact_channel(email: str, whatsapp: str) -> Dict[str, str]:
     if email and not _EMAIL_RE.match(email):
         errors["email"] = "Escribe un correo válido, por ejemplo nombre@correo.com."
     if whatsapp and not _E164_RE.match(whatsapp):
-        errors["whatsapp"] = "Escribe tu WhatsApp en formato internacional, por ejemplo +34 600 000 000."
+        errors["whatsapp"] = "Escribe tu número de 9 dígitos, por ejemplo 600 000 000. Si es de otro país, añade el prefijo, por ejemplo +351 912 345 678."
     return errors
 
 

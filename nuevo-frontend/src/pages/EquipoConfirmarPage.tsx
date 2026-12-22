@@ -177,14 +177,14 @@ export default function EquipoConfirmarPage() {
 
           <div>
             <label htmlFor="whatsapp" className="block font-medium dark:text-gray-200">
-              WhatsApp de la persona
+              WhatsApp de la persona (+34 por defecto)
             </label>
             <input
               id="whatsapp"
               type="tel"
               autoComplete="off"
               inputMode="tel"
-              placeholder="+34 600 000 000"
+              placeholder="600 000 000"
               value={whatsapp}
               onChange={(e) => setWhatsapp(e.target.value)}
               className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.whatsapp ? 'border-red-500' : ''}`}
@@ -192,7 +192,7 @@ export default function EquipoConfirmarPage() {
               aria-describedby={errors.whatsapp ? 'whatsapp-error' : 'whatsapp-help'}
             />
             <p id="whatsapp-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-              El número desde el que envió el mensaje, en formato internacional.
+              El número desde el que envió el mensaje. Escribe los 9 dígitos; si es de otro país, añade el prefijo.
             </p>
             {errors.whatsapp && (
               <p id="whatsapp-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">

@@ -210,7 +210,26 @@ def normalize_email(email: str) -> str:
 
 
 def normalize_phone(whatsapp: str) -> str:
-    return (whatsapp or "").strip().replace(" ", "").replace("-", "")
+    """Forma canónica del WhatsApp.
+
+    España por defecto: 9 dígitos sin prefijo -> +34XXXXXXXXX (feedback
+    real: nadie escribe el +34). Otro prefijo internacional (+351…,
+    00351…) se respeta. Las cuentas existentes ya guardan +34…, así
+    que el acceso con 9 dígitos encuentra la misma cuenta.
+    """
+    compact = re.sub(r"[\s().-]", "", (whatsapp or "").strip())
+    if not compact:
+        return ""
+    if compact.startswith("00"):
+        return "+" + compact[2:]
+    if compact.startswith("+"):
+        return compact
+    if compact.isdigit():
+        if re.match(r"^[6789]\d{8}$", compact):
+            return "+34" + compact
+        if re.match(r"^34[6789]\d{8}$", compact):
+            return "+" + compact
+    return compact
 
 
 def contact_key_for(email: str, whatsapp: str) -> Optional[str]:
@@ -237,7 +256,7 @@ def validate_login_contact(email: str, whatsapp: str) -> Dict[str, str]:
     if email_n and not _EMAIL_RE.match(email_n):
         errors["email"] = "Escribe un correo válido, por ejemplo nombre@correo.com."
     if phone_n and not _E164_RE.match(phone_n):
-        errors["whatsapp"] = "Escribe tu WhatsApp en formato internacional, por ejemplo +34 600 000 000."
+        errors["whatsapp"] = "Escribe tu número de 9 dígitos, por ejemplo 600 000 000. Si es de otro país, añade el prefijo, por ejemplo +351 912 345 678."
     return errors
 
 
