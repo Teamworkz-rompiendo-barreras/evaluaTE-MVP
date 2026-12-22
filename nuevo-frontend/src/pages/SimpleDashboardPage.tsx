@@ -8,7 +8,7 @@ const SimpleDashboardPage: React.FC = () => {
         {/* Header */}
         <div className="text-center mb-8">
           <h1 className="text-4xl font-bold text-gray-800 dark:text-white mb-4">
-            🎮 EvalúaTE - Minijuegos (SIMPLE)
+            EvalúaTE · Actividades
           </h1>
           <p className="text-lg text-gray-600 dark:text-gray-300 mb-6">
             Dashboard simplificado para testing
@@ -22,7 +22,7 @@ const SimpleDashboardPage: React.FC = () => {
               <button
                 key={game.id}
                 className="game-card bg-white dark:bg-gray-800 border-2 border-gray-300 dark:border-gray-600 p-4 rounded-lg cursor-pointer hover:border-blue-400 dark:hover:border-blue-400 hover:shadow-lg focus:outline-none focus:ring-4 focus:ring-blue-300 transition-all text-left w-full group"
-                aria-label={`Acceder al minijuego ${game.title}: ${game.subtitle}`}
+                aria-label={`Acceder a la actividad ${game.title}: ${game.subtitle}`}
               >
                 {/* Icono del juego */}
                 <div className="text-center mb-3">
