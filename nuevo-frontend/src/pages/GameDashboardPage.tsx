@@ -102,7 +102,7 @@ const GameDashboardPage: React.FC = () => {
           <button
             onClick={() => allCompleted && navigate('/upload-cv')}
             className={`px-6 py-3 min-h-[44px] rounded-lg transition-colors font-semibold ${allCompleted
-                ? 'bg-[#374ba6] text-white shadow-md hover:bg-[#2d3f96] hover:shadow-lg'
+                ? 'bg-[#5137e4] text-white shadow-md hover:bg-[#2d3f96] hover:shadow-lg'
                 : 'bg-gray-300 text-gray-600 cursor-not-allowed'
               }`}
             disabled={!allCompleted}

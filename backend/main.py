@@ -23,12 +23,14 @@ try:
     from backend.auth_login import router as auth_router
     from backend import accounts as acc
     from backend.report_engine import run_employability_analysis
+    from backend.game_scoring import score_answers
 except ImportError:
     from auth import get_current_user, create_access_token, decode_token_sub
     from pdf_service import router as pdf_router
     from auth_login import router as auth_router
     import accounts as acc
     from report_engine import run_employability_analysis
+    from game_scoring import score_answers
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -90,6 +92,9 @@ import re as _re
 
 _EMAIL_RE = _re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
 _E164_RE = _re.compile(r"^\+[1-9]\d{7,14}$")
+
+# Tamaño máximo del CV. El formulario avisa del mismo límite.
+MAX_CV_BYTES = 10 * 1024 * 1024
 
 
 def validate_contact_channel(email: str, whatsapp: str = "") -> Dict[str, str]:
@@ -166,7 +171,7 @@ async def register_contact(request: Request):
                     "channel": "email",
                 }
             access_token = create_access_token(
-                data={"sub": account["id"], "type": "account"},
+                data={"sub": account["id"], "type": "account", "sv": acc.session_version(account)},
                 expires_delta=datetime.timedelta(days=acc.ACCOUNT_TOKEN_DAYS),
             )
             # Código de recuperación solo al crear la cuenta: se
@@ -201,13 +206,6 @@ async def register_contact(request: Request):
         "token_type": "bearer",
         "channel": "email",
     }
-
-
-@app.post("/api/auth/guest-token")
-async def generate_guest_session():
-    guest_id = f"usr_{uuid_lib.uuid4().hex}"
-    access_token = create_access_token(data={"sub": guest_id})
-    return {"access_token": access_token, "token_type": "bearer", "user_id": guest_id}
 
 
 @app.post("/api/informe-ia/feedback")
@@ -350,13 +348,34 @@ async def analyze_cv(
 
     if not pdf_bytes:
         raise HTTPException(status_code=400, detail="Documento PDF ausente o ilegible.")
+    if len(pdf_bytes) > MAX_CV_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="El archivo es demasiado grande. Sube un PDF de 10 MB como máximo.",
+        )
+    if not pdf_bytes.lstrip()[:5].startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=415,
+            detail="El archivo no es un PDF. Guarda tu CV como PDF y súbelo de nuevo.",
+        )
 
-    soft_skills_data = games_data.get("softSkills", [{"skill": "Toma de decisiones", "score": 80, "level": "Alto"}])
+    # Con las respuestas de las actividades, la puntuación se
+    # recalcula aquí y sustituye a la que envía el navegador. Sin
+    # la clave "answers" (navegador con una versión anterior en
+    # caché) se acepta la enviada, para no dejar a nadie sin informe.
+    if isinstance(games_data, dict) and isinstance(games_data.get("answers"), dict):
+        games_data["softSkills"] = score_answers(games_data["answers"])
+
+    # Sin actividades hechas no se inventa ninguna competencia: la
+    # lista queda vacía y el informe lo dice.
+    soft_skills_data = games_data.get("softSkills") if isinstance(games_data, dict) else None
+    soft_skills_data = [s for s in (soft_skills_data or []) if isinstance(s, dict)]
     avg_soft = 70
-    try:
-        avg_soft = int(sum(s.get("score", 0) for s in soft_skills_data) / max(1, len(soft_skills_data)))
-    except Exception:
-        pass
+    if soft_skills_data:
+        try:
+            avg_soft = int(sum(s.get("score", 0) for s in soft_skills_data) / len(soft_skills_data))
+        except Exception:
+            pass
 
     # Sin índice global visible: este valor interno solo decide el
     # nivel Junior/Mid de los roles; el informe muestra bandas por

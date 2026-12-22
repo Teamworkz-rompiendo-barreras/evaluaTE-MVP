@@ -394,7 +394,7 @@ export default function PreferencesStep() {
             aria-live="polite"
           >
              <p className="text-xs text-gray-700 dark:text-slate-300 mb-3">
-               <strong>Transparencia:</strong> Usaremos esta información solo para adaptar tu informe y recomendarte entornos laborales que respeten tus necesidades. Tu informe se genera con reglas fijas a partir de tus respuestas. No se compartirá con empresas sin tu permiso.
+               <strong>Transparencia:</strong> Usaremos esta información solo para adaptar tu informe y recomendarte entornos laborales que respeten tus necesidades. Tu informe se genera de forma automática a partir de tus respuestas y de tu CV. No se compartirá con empresas sin tu permiso.
              </p>
              <div className="flex items-start space-x-2">
                <input

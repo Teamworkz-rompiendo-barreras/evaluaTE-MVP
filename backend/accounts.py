@@ -173,6 +173,14 @@ def _ensure_tables(engine) -> None:
         _add_column_if_missing(conn, "accounts", "recovery_created_at", "VARCHAR(40)")
         _add_column_if_missing(conn, "accounts", "recovery_attempts", "INTEGER")
         _add_column_if_missing(conn, "accounts", "recovery_attempt_window", "VARCHAR(40)")
+        # Correo verificado y corte de sesiones. Registrar un correo no
+        # prueba que sea tuyo: la primera vez que alguien entra con el
+        # código enviado a ese correo se anota la verificación, se
+        # cierran las sesiones anteriores y se rota el código de
+        # recuperación. Así quien registró un correo ajeno pierde el
+        # acceso en cuanto entra su dueño.
+        _add_column_if_missing(conn, "accounts", "email_verified_at", "VARCHAR(40)")
+        _add_column_if_missing(conn, "accounts", "session_version", "INTEGER")
 
 
 def _add_column_if_missing(conn, table: str, column: str, definition: str) -> None:
@@ -354,6 +362,49 @@ def create_or_link_account(engine, first_name: str, last_name: str,
         )
     return ({"id": account_id, "email": email_n, "phone": None,
              "first_name": first_name, "last_name": last_name, "created_at": now}, False)
+
+def mark_email_verified(engine, account_id: str) -> bool:
+    """Anota que el correo de la cuenta se ha probado con un código.
+
+    Devuelve True solo la primera vez. En ese momento sube la versión
+    de sesión de la cuenta y las sesiones emitidas antes dejan de
+    valer: el registro da sesión sin probar el correo, así que
+    cualquier sesión anterior a la primera verificación puede ser de
+    otra persona.
+    """
+    with engine.begin() as conn:
+        result = conn.execute(
+            text("UPDATE accounts SET email_verified_at = :now, "
+                 "session_version = COALESCE(session_version, 0) + 1 "
+                 "WHERE id = :id AND email_verified_at IS NULL"),
+            {"now": _iso(_now()), "id": account_id},
+        )
+    return bool(result.rowcount)
+
+
+def session_version(account) -> int:
+    """Versión de sesión vigente de una cuenta (0 si nunca se ha cortado)."""
+    try:
+        return int((account or {}).get("session_version") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def session_is_current(engine, account_id: str, token_version) -> bool:
+    """¿Sigue valiendo una sesión emitida con esa versión?
+
+    Falsa si la cuenta no existe o si la cuenta ha cortado sesiones
+    después de emitirse esta. Las sesiones anteriores a este control
+    no llevan versión y cuentan como versión 0.
+    """
+    account = find_account_by_id(engine, account_id)
+    if not account:
+        return False
+    try:
+        return int(token_version or 0) == session_version(account)
+    except (TypeError, ValueError):
+        return False
+
 
 def public_account(account: Dict[str, Any]) -> Dict[str, Any]:
     return {
@@ -756,16 +807,35 @@ def token_hash(token: str) -> str:
 
 
 def delete_account_data(engine, account_id: str, deleted_token: str = "") -> None:
-    """Borra progreso, CV, informe y códigos. La cuenta queda vacía.
+    """Borra progreso, CV, informes, consentimientos, nombre y códigos.
+
+    De la cuenta solo queda el correo, para poder volver a entrar, y
+    la marca del borrado.
 
     EV-32: guarda la tumba del borrado (hash del token usado) para
     que un PUT tardío con ese token no recree el snapshot borrado.
     """
+    # Informes, consentimientos y valoraciones guardados fuera de la
+    # cuenta (motor de informes). Cada tabla va en su transacción:
+    # si una no existe en esta base, las demás se borran igual.
+    for table in ("employability_reports", "user_consents", "feedback_ia"):
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(f"DELETE FROM {table} WHERE user_id = :id"), {"id": account_id})
+        except Exception as exc:
+            logger.debug("Tabla %s no disponible al borrar: %s", table, exc)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": account_id})
+    except Exception as exc:
+        logger.debug("Tabla users no disponible al borrar: %s", exc)
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM account_progress WHERE account_id = :id"), {"id": account_id})
         conn.execute(text("DELETE FROM login_codes WHERE account_id = :id"), {"id": account_id})
         conn.execute(
             text("UPDATE accounts SET deleted_token_hash = :h, data_deleted_at = :now, "
+                 "first_name = NULL, last_name = NULL, phone = NULL, "
+                 "whatsapp_verified_at = NULL, "
                  "recovery_code_hash = NULL, recovery_created_at = NULL, "
                  "recovery_attempts = 0, recovery_attempt_window = NULL WHERE id = :id"),
             {"h": token_hash(deleted_token) if deleted_token else None,

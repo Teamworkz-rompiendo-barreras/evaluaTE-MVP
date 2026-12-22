@@ -109,6 +109,34 @@ interface AuthState {
 
 const AuthContext = createContext<AuthState | null>(null);
 
+// Marca de «hay cambios locales sin guardar en la cuenta». Se escribe
+// en cuanto cambia el estado y se borra cuando el servidor confirma el
+// guardado. Si la página se cierra o recarga entre medias, la marca
+// sobrevive y la siguiente sincronización sube el estado local en vez
+// de sustituirlo por el del servidor (ver accountSync). Caduca a las
+// 24 horas: un resto antiguo no debe pisar lo hecho en otro dispositivo.
+const UNSAVED_KEY = 'evaluate-unsaved';
+const UNSAVED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+function markUnsaved(accountId: string): void {
+  try { localStorage.setItem(UNSAVED_KEY, JSON.stringify({ accountId, at: Date.now() })); } catch { /* sin almacenamiento */ }
+}
+
+function clearUnsavedMark(): void {
+  try { localStorage.removeItem(UNSAVED_KEY); } catch { /* sin almacenamiento */ }
+}
+
+function readUnsavedMark(accountId: string): number | null {
+  try {
+    const mark = JSON.parse(localStorage.getItem(UNSAVED_KEY) ?? 'null') as { accountId?: string; at?: number } | null;
+    if (!mark || mark.accountId !== accountId || typeof mark.at !== 'number') return null;
+    if (Date.now() - mark.at > UNSAVED_MAX_AGE_MS) return null;
+    return mark.at;
+  } catch {
+    return null;
+  }
+}
+
 async function apiFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
   // EV-35: ninguna petición de sesión espera para siempre. Una
   // función en frío que no responde dejaba la sincronización
@@ -302,8 +330,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       },
       putProgress: async (tok, snapshot) => {
         try {
+          const body = JSON.stringify(snapshot);
           const resp = await apiFetch('/api/progress', tok, {
-            method: 'PUT', body: JSON.stringify(snapshot),
+            method: 'PUT', body,
+            // keepalive deja terminar el guardado aunque la página se
+            // cierre o recargue. El navegador lo limita a 64 KB.
+            keepalive: body.length < 60_000,
           });
           if (resp.status === 401) setExpired(true);
           return resp.ok;
@@ -319,6 +351,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         dispatch(resetProgressState());
         clearWhatsAppVerification();
       },
+      unsavedLocalSince: readUnsavedMark,
       // EV-30: adopta el estado local como de la cuenta cuando
       // su contacto coincide con ella (recuperación: el paso 1
       // recién enviado puede traer un sessionId aún no adoptado).
@@ -741,9 +774,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // nunca programa subidas.
     if (getTokenInfo(token)?.sub !== account.id) return;
     let timer: number | undefined;
-    const unsubscribe = store.subscribe(() => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
+    let pendingSince = 0;
+    const flush = () => {
+        window.clearTimeout(timer);
+        timer = undefined;
+        pendingSince = 0;
         // EV-37: una subida programada por la cuenta anterior no
         // se ejecuta ni aplica estados sobre la sesión actual:
         // su uploadIfAllowed cambiaría la cuenta activa del
@@ -763,11 +798,40 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           // en silencio y la persona solo lo descubría al volver
           // y encontrar su evaluación sin guardar.
           if (outcome === 'failed') setSaveError(true);
-          else if (outcome === 'uploaded' || outcome === 'unchanged') setSaveError(false);
+          else if (outcome === 'uploaded' || outcome === 'unchanged') {
+            setSaveError(false);
+            // Guardado confirmado y sin cambios nuevos esperando.
+            if (timer === undefined) clearUnsavedMark();
+          }
         });
-      }, 2000);
+    };
+    const unsubscribe = store.subscribe(() => {
+      window.clearTimeout(timer);
+      // Espera 2 s de calma, pero nunca más de 10 s desde el primer
+      // cambio sin guardar: quien respondía seguido (cada cambio
+      // reiniciaba la espera) no llegaba a guardar nada en su cuenta.
+      const now = Date.now();
+      // Solo cuenta lo que cambia después de sincronizar: lo que el
+      // propio arranque o la carga desde el servidor mueven no es
+      // trabajo nuevo de la persona.
+      if (accountSync.isHydratedFor(account.id)) markUnsaved(account.id);
+      if (!pendingSince) pendingSince = now;
+      timer = window.setTimeout(flush, Math.max(0, Math.min(2000, pendingSince + 10000 - now)));
     });
-    return () => { window.clearTimeout(timer); unsubscribe(); };
+    // Al ocultar o cerrar la pestaña se guarda al momento lo que
+    // estuviera esperando. Sin esto, recargar o cerrar justo después
+    // de responder dejaba la cuenta con el estado anterior y, al
+    // volver, ese estado sustituía al del dispositivo.
+    const flushIfPending = () => { if (timer !== undefined) flush(); };
+    const onHidden = () => { if (document.visibilityState === 'hidden') flushIfPending(); };
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', flushIfPending);
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', flushIfPending);
+    };
   }, [accountSync, bumpStreak, token, account, store]);
 
   // EV-33: sincronización verificada para el paso 1 en

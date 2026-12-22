@@ -1346,8 +1346,7 @@ def generate_deterministic_report(
 
     soft_skills_raw = games_data.get("softSkills") if isinstance(games_data, dict) else None
     soft_skills = [s for s in (soft_skills_raw or []) if isinstance(s, dict) and s.get("skill")]
-    if not soft_skills:
-        soft_skills = [{"skill": "Adaptabilidad", "score": 60, "level": "Medio"}]
+    # Sin actividades hechas no se inventa ninguna competencia.
 
     # EV-01: la identidad del informe es la del registro de esta sesión.
     # El contacto extraído del CV nunca sustituye al canal registrado
@@ -1656,6 +1655,15 @@ def apply_evidence_bands(report: Dict[str, Any]) -> Dict[str, Any]:
         else:
             m["porque_afecta"] = _clean_text(m.get("porque_afecta", ""))
             m["como_mejorar"] = _clean_text(m.get("como_mejorar", ""))
+        # Las acciones heredadas de un informe antiguo o de IA también
+        # se limpian: antes solo se sustituían en evidencia inicial y
+        # una frase vetada podía quedarse en la lista.
+        acciones = m.get("acciones_concretas")
+        if isinstance(acciones, list):
+            m["acciones_concretas"] = [
+                limpia for limpia in (_clean_text(a) for a in acciones)
+                if not isinstance(limpia, str) or limpia
+            ]
 
     for j in report.get("resultados_juegos") or []:
         if not isinstance(j, dict):

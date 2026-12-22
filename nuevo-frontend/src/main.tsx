@@ -4,7 +4,7 @@ import ReactDOM from 'react-dom/client';
 import { Provider } from 'react-redux';
 import { store, persistor } from './app/store';
 import { PersistGate } from 'redux-persist/integration/react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 
 import { AuthProvider } from './context/AuthContext';
 
@@ -12,10 +12,6 @@ import DatosPersonalesPage from './pages/DatosPersonalesPage';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import PreferencesStep from './features/personal/PreferencesStep';
-import GameDashboardPage from './pages/GameDashboardPage';
-import GameScenePage from './pages/GameScenePage';
-import GameAnswersPage from './pages/GameAnswersPage';
-import PrivacidadPage from './pages/PrivacidadPage';
 
 // Lazy-load heavy pages so their chunks are only fetched when the user reaches them.
 // lazyWithRetry: on chunk load failure (e.g. after a Vercel deploy that changed the hash),
@@ -36,6 +32,14 @@ const lazyWithRetry = (importFn: () => Promise<{ default: React.ComponentType<an
     }
   });
 
+// Las actividades (con todas sus escenas) y la política de privacidad
+// se descargan al entrar en ellas, no con la portada.
+const GameDashboardPage = lazyWithRetry(() => import('./pages/GameDashboardPage'));
+const GameScenePage = lazyWithRetry(() => import('./pages/GameScenePage'));
+const GameAnswersPage = lazyWithRetry(() => import('./pages/GameAnswersPage'));
+const PrivacidadPage = lazyWithRetry(() => import('./pages/PrivacidadPage'));
+const AccesibilidadPage = lazyWithRetry(() => import('./pages/AccesibilidadPage'));
+const NotFoundPage = lazyWithRetry(() => import('./pages/NotFoundPage'));
 const UploadCVPage = lazyWithRetry(() => import('./pages/UploadCVPage'));
 const ResultadosPage = lazyWithRetry(() => import('./pages/ResultadosPage'));
 
@@ -46,8 +50,15 @@ import CookieConsent from './components/CookieConsent';
 // EV-08: Atkinson Hyperlegible autoalojada (Fontsource, OFL) — sin CDN.
 import '@fontsource/atkinson-hyperlegible/400.css';
 import '@fontsource/atkinson-hyperlegible/700.css';
+// Epilogue, la tipografía de titulares de teamworkz.co, autoalojada: no
+// se carga de Google Fonts, que recibiría la IP de cada visitante.
+import '@fontsource/epilogue/400.css';
+import '@fontsource/epilogue/700.css';
+import '@fontsource/epilogue/800.css';
 import './index.css';
-import './legacy.css';
+import { useAppDispatch, useAppSelector } from './app/hooks';
+import { toggleAudioAssistiveMode } from './app/accessibilitySlice';
+import { canSpeak, speak, stopSpeaking } from './utils/speech';
 
 // Widget compacto accesibilidad — tamaños en px para no crecer con zoom de app ni de navegador
 function DarkZoomWidget() {
@@ -58,6 +69,14 @@ function DarkZoomWidget() {
     try { return Number(localStorage.getItem('ui-zoom') || 100); } catch { return 100 }
   });
   const [zoomOpen, setZoomOpen] = React.useState(false);
+  // Lectura en voz alta: activa los botones «Escuchar» de las actividades.
+  const dispatch = useAppDispatch();
+  const audio = useAppSelector((state) => state.accessibility.audioAssistiveMode);
+  const toggleAudio = () => {
+    if (audio) stopSpeaking();
+    else speak('Lectura en voz alta activada. En las actividades verás botones para escuchar cada texto.');
+    dispatch(toggleAudioAssistiveMode());
+  };
   const [browserScale, setBrowserScale] = React.useState(1);
 
   React.useEffect(() => {
@@ -115,6 +134,18 @@ function DarkZoomWidget() {
         <span style={{ fontWeight: 700, fontSize: 13, letterSpacing: '-0.5px' }}>Aa</span>
       </button>
 
+      {canSpeak() && (
+        <button
+          style={{ ...S.btn(audio ? '#5137e4' : bg, audio ? '#5137e4' : border, audio ? '#fff' : color), fontSize: 15 }}
+          onClick={toggleAudio}
+          title={audio ? 'Quitar la lectura en voz alta' : 'Leer en voz alta'}
+          aria-label="Lectura en voz alta"
+          aria-pressed={audio}
+        >
+          <span aria-hidden="true">🔊</span>
+        </button>
+      )}
+
       <button
         style={{...S.btn(bg, border, color),fontSize: 18,fontWeight: 700}} onClick={() => setDark(d => !d)} title={dark ? 'Modo claro' : 'Modo oscuro'} aria-label={dark ? 'Activar modo claro' : 'Activar modo oscuro'}>
         {dark 
@@ -137,7 +168,7 @@ root.render(
       <Provider store={store}>
         <PersistGate loading={null} persistor={persistor}>
           <AuthProvider>
-            <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <BrowserRouter>
               <div className="min-h-screen bg-gray-50 text-gray-900 dark:bg-gray-900 dark:text-gray-100 transition-colors">
                 <React.Suspense fallback={<div className="flex items-center justify-center min-h-screen"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" /></div>}>
                 <Routes>
@@ -154,6 +185,7 @@ root.render(
 
                   {/* Política de privacidad */}
                   <Route path="/privacidad" element={<PrivacidadPage />} />
+                  <Route path="/accesibilidad" element={<AccesibilidadPage />} />
 
                   {/* 2) Registro: preferencias */}
                   <Route
@@ -216,7 +248,7 @@ root.render(
                   />
 
                   {/* Cualquier otra ruta → vuelta al registro */}
-                  <Route path="*" element={<Navigate to="/register/contact" replace />} />
+                  <Route path="*" element={<NotFoundPage />} />
                 </Routes>
                 </React.Suspense>
 

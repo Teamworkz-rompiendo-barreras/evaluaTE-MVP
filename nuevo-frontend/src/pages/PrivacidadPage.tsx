@@ -43,7 +43,7 @@ const PrivacidadPage: React.FC = () => {
             </h2>
             <div className="space-y-3">
               <p className="text-gray-700 dark:text-gray-300">
-                Recopilamos únicamente los datos personales que nos proporcionas voluntariamente:
+                Tratamos solo los datos que tú nos das al usar la aplicación:
               </p>
               <ul className="list-disc list-inside text-gray-700 dark:text-gray-300 space-y-2 ml-4">
                 <li><strong>Nombre y apellidos:</strong> Para personalizar tu experiencia y generar informes</li>
@@ -51,6 +51,10 @@ const PrivacidadPage: React.FC = () => {
                 <li><strong>Código de recuperación:</strong> Guardamos solo una huella cifrada (hash) del código que tú guardas; nunca el código en claro</li>
                 <li><strong>Respuestas a los minijuegos:</strong> Para evaluar tus habilidades blandas</li>
                 <li><strong>Resultados de evaluación:</strong> Para generar tu informe personalizado</li>
+                <li><strong>Tu CV en PDF:</strong> Para analizarlo y darte recomendaciones. Se guarda en tu cuenta y en este navegador hasta que lo borres</li>
+                <li><strong>Preferencias de trabajo:</strong> Tipo de puesto, modalidad y lugar que nos indiques</li>
+                <li><strong>Discapacidad, neurodivergencia y adaptaciones que necesitas:</strong> Solo si decides contárnoslo. Son datos de salud y los tratamos únicamente con tu consentimiento expreso, que puedes retirar cuando quieras</li>
+                <li><strong>Datos técnicos:</strong> Tu dirección IP, que guardamos junto a cada código de acceso que pides para limitar los intentos</li>
               </ul>
             </div>
           </section>
@@ -109,7 +113,9 @@ const PrivacidadPage: React.FC = () => {
             <ul className="list-disc list-inside text-gray-700 dark:text-gray-300 space-y-2 ml-4">
               <li>Cuando sea necesario para proporcionar el servicio solicitado</li>
               <li>Cuando lo requiera la ley o una autoridad competente</li>
-              <li>Con proveedores de servicios que nos ayudan a operar la aplicación (solo con garantías de seguridad)</li>
+              <li>Con los proveedores que nos ayudan a operar la aplicación, con contrato de encargo de tratamiento: alojamiento web, base de datos y envío de correo</li>
+              <li>Con Sentry, el servicio de registro de errores, solo si aceptas el aviso de cookies. Los textos y las imágenes de la pantalla se ocultan antes de enviarse</li>
+              <li>Si el informe se redacta con ayuda de un modelo de inteligencia artificial, el propio informe lo indica. En ese caso se envía al proveedor del modelo el texto de tu CV, después de quitar tu nombre, correo, teléfono, documento de identidad y enlaces, solo para redactar el informe. El archivo PDF no se envía</li>
             </ul>
           </section>
 
@@ -137,7 +143,7 @@ const PrivacidadPage: React.FC = () => {
             <ul className="list-disc list-inside text-gray-700 dark:text-gray-300 space-y-2 ml-4">
               <li><strong>Acceso:</strong> Conocer qué datos tenemos sobre ti</li>
               <li><strong>Rectificación:</strong> Corregir datos inexactos o incompletos</li>
-              <li><strong>Supresión:</strong> Solicitar la eliminación de tus datos</li>
+              <li><strong>Supresión:</strong> Solicitar la eliminación de tus datos. También puedes hacerlo tú con el botón «Borrar todos mis datos», que elimina tu nombre, tu progreso, tu CV y tu informe de este dispositivo y de nuestro servidor. Para borrar también tu correo, escríbenos</li>
               <li><strong>Portabilidad:</strong> Recibir tus datos en formato estructurado</li>
               <li><strong>Limitación:</strong> Restringir el tratamiento de tus datos</li>
               <li><strong>Oposición:</strong> Oponerte al tratamiento de tus datos</li>
@@ -162,9 +168,11 @@ const PrivacidadPage: React.FC = () => {
               10. Cookies y Tecnologías Similares
             </h2>
             <p className="text-gray-700 dark:text-gray-300 leading-relaxed">
-              Utilizamos cookies técnicas necesarias para el funcionamiento de la aplicación. 
-              No utilizamos cookies de seguimiento ni publicitarias. Puedes configurar tu navegador 
-              para rechazar cookies, aunque esto puede afectar la funcionalidad de la aplicación.
+              Usamos solo el almacenamiento técnico de tu navegador necesario para que la aplicación funcione:
+              tu sesión, tu progreso, tu CV y tu informe se guardan en este dispositivo para que puedas pausar y volver.
+              No usamos cookies de seguimiento ni de publicidad, y las tipografías se sirven desde nuestra propia web.
+              Si aceptas el aviso de cookies, activamos además el registro de errores. Puedes borrar todo lo guardado
+              con el botón «Borrar todos mis datos».
             </p>
           </section>
 

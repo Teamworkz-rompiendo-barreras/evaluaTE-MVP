@@ -7,6 +7,7 @@ import { games, getGameById } from '../../data/games';
 import { RootState } from '../../app/store';
 import { updateGameProgress, addGameLog, completeGame } from './gameSlice';
 import { saveSoftSkills } from '../personal/personalSlice';
+import { levelForScore, scoreGame } from '../../utils/gameScoring';
 
 export const useGameController = () => {
   const dispatch = useDispatch();
@@ -36,32 +37,14 @@ export const useGameController = () => {
   // Completar el juego actual
   const handleCompleteGame = useCallback(() => {
     if (!currentGame) return;
-    // Calcular puntuación del juego
-    // La práctica y la pantalla final no puntúan: la media es solo de
-    // las 5 escenas puntuables (en las 10 competencias, evidencia 0-2
-    // por escena, máximo 10, expresada internamente como score 0-100;
-    // en el informe solo se muestra la banda de evidencia).
-    const scoredLogs = gameLogs.filter(log => {
-      const scene = currentGame.scenes.find(s => s.id === log.sceneId);
-      return scene && !scene.practice && scene.id !== 'game-complete';
-    });
-    const totalScore = scoredLogs.reduce((sum, log) => {
-      const scene = currentGame.scenes.find(s => s.id === log.sceneId);
-      const option = scene?.options?.find(o => o.id === log.selectedOptionId);
-      return sum + (option?.score || 0);
-    }, 0);
-    const averageScore = scoredLogs.length > 0 ? totalScore / scoredLogs.length : 0;
-    // Calcular confianza como porcentaje (0-100)
-    const confidence = Math.round(averageScore); // Si averageScore ya es 0-100
-    // Helper para tipado estricto
-    // Nivel interno alineado con las bandas de evidencia:
-    // inicial 0-4, funcional 5-7, sólida 8-10 (score interno x10).
-    function getLevel(score: number): 'bajo' | 'medio' | 'alto' {
-      if (score < 50) return 'bajo';
-      if (score < 80) return 'medio';
-      return 'alto';
-    }
-    const score = Math.round(averageScore); // 0-100
+    // La puntuación sale de las respuestas guardadas (una por escena
+    // puntuable; la práctica y la pantalla final no cuentan). En las
+    // 10 competencias, evidencia 0-2 por escena, máximo 10, expresada
+    // internamente como 0-100; en el informe solo se muestra la banda.
+    const averageScore = scoreGame(currentGame, gameLogs).score;
+    const confidence = averageScore;
+    const getLevel = levelForScore;
+    const score = averageScore;
     const softSkillResult = {
       skill: currentGame.softSkill,
       score,

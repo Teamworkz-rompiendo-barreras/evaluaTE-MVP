@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { GameScene, GameOption } from '../../types/game';
+import { speak } from '../../utils/speech';
 
 interface ChoiceSceneProps {
   scene: GameScene;
@@ -39,14 +40,23 @@ const ChoiceScene: React.FC<ChoiceSceneProps> = ({
   };
 
   const handleAudioPlay = (option: GameOption) => {
-    if (accessibility.audioEnabled && option.text) {
-      const utterance = new SpeechSynthesisUtterance(option.text);
-      utterance.lang = 'es-ES';
-      speechSynthesis.speak(utterance);
-    }
+    if (accessibility.audioEnabled && option.text) speak(option.text);
   };
 
-  const options = Array.isArray(scene.options) ? scene.options : [];
+  // El orden de las opciones se baraja en cada escena. En los datos la
+  // opción con más evidencia suele ir la primera: sin barajar, marcar
+  // siempre la primera daba la banda más alta en todas las competencias.
+  const options = useMemo(() => {
+    const list = Array.isArray(scene.options) ? [...scene.options] : [];
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const a = list[i] as GameOption;
+      list[i] = list[j] as GameOption;
+      list[j] = a;
+    }
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scene.id]);
 
   return (
     <div className="choice-scene">
@@ -89,7 +99,7 @@ const ChoiceScene: React.FC<ChoiceSceneProps> = ({
                     <button
                       type="button"
                       onClick={(e) => { e.preventDefault(); handleAudioPlay(option); }}
-                      className="ml-auto p-2 rounded-full bg-gray-200 hover:bg-gray-300 focus:outline-none focus:ring-4 focus:ring-blue-300 shrink-0"
+                      className="ml-auto min-w-[44px] min-h-[44px] rounded-full bg-gray-200 hover:bg-gray-300 dark:bg-slate-600 dark:hover:bg-slate-500 focus:outline-none focus:ring-4 focus:ring-blue-300 shrink-0"
                       aria-label={`Escuchar la opción: ${option.text}`}
                     >
                       <span aria-hidden="true">🔊</span>

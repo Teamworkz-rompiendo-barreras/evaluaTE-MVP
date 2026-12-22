@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // src/pages/ResultadosPage.tsx
 
+import { dataUrlToBlob } from '../utils/dataUrl';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { useAppSelector } from '../app/hooks';
 import type { RootState } from '../app/store';
@@ -11,9 +12,11 @@ import '../styles/report.css';
 import '../styles/stars.css';
 import { filterValidSoftSkills } from '../utils/data-validation';
 import useCvRating from '../hooks/useCvRating';
+import { games } from '../data/games';
+import { answersForCompletedGames, levelForScore, scoreGame } from '../utils/gameScoring';
 import { useAuth } from '../context/AuthContext';
 import { API_CONFIG } from '../config/api';
-import { GAME_NAME_MAP } from '../config/reportConfig';
+import { GAME_NAME_MAP } from '../config/gameNames';
 import { contactsContradict, contactsMatch, getStoredToken, getTokenInfo } from '../utils/session';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 import { usePageTitle } from '../hooks/usePageTitle';
@@ -93,7 +96,7 @@ const StarsGold: React.FC<{ n: any }> = ({ n }) => {
   const empty = "★".repeat(5 - safeN);
   return (
     <span role="img" aria-label={`${safeN} de 5 estrellas`} className="inline-flex tracking-widest">
-      <span className="text-[#374BA6] font-bold text-lg" aria-hidden="true">{filled}</span>
+      <span className="text-[#5137E4] font-bold text-lg" aria-hidden="true">{filled}</span>
       <span className="text-slate-400 font-bold text-lg" aria-hidden="true">{empty}</span>
     </span>
   );
@@ -186,8 +189,25 @@ export default function ResultadosPage() {
         }
       }
     });
+    // Las actividades terminadas con respuestas guardadas se puntúan
+    // desde esas respuestas: es el dato que se ve y el que el
+    // servidor recalcula. Lo guardado solo se usa si faltan las
+    // respuestas (estados antiguos).
+    for (const g of games) {
+      if (!safeArray(game?.completedGames).includes(g.id)) continue;
+      const result = scoreGame(g, game?.gameLogs?.[g.id]);
+      if (result.answered === 0) continue;
+      const key = g.softSkill.toLowerCase().trim();
+      allCombinedSkillsMap.set(key, {
+        ...(allCombinedSkillsMap.get(key) ?? {}),
+        skill: g.softSkill,
+        score: result.score,
+        level: levelForScore(result.score),
+        confidence: result.score,
+      });
+    }
     return filterValidSoftSkills(Array.from(allCombinedSkillsMap.values()));
-  }, [personal?.softSkills, game?.softSkills]);
+  }, [personal?.softSkills, game?.softSkills, game?.completedGames, game?.gameLogs]);
 
   useEffect(() => {
     if (isExportingPdf) {
@@ -278,7 +298,12 @@ export default function ResultadosPage() {
 
         setLoadingMessage('Generando tu informe a partir de tus respuestas y tu CV…');
         const formData = new FormData();
-        formData.append("game_results", JSON.stringify({ completedGames: game.completedGames, softSkills: softSkillsData }));
+        formData.append("game_results", JSON.stringify({
+          completedGames: game.completedGames,
+          softSkills: softSkillsData,
+          // Con las respuestas, el servidor recalcula la puntuación.
+          answers: answersForCompletedGames(games, game.completedGames, game.gameLogs),
+        }));
         
         const rawPrefs = personal.jobPreferences;
         const safePreferences: Record<string, any> = (typeof rawPrefs === 'object' && rawPrefs !== null && !Array.isArray(rawPrefs)) 
@@ -314,8 +339,7 @@ export default function ResultadosPage() {
         if (personal.cvAnalysis) formData.append("cv_analysis", JSON.stringify(personal.cvAnalysis));
         if (personal.cvFile && personal.cvFile.fileContent) {
           try {
-            const fileResponse = await fetch(personal.cvFile.fileContent);
-            const blob = await fileResponse.blob();
+            const blob = dataUrlToBlob(personal.cvFile.fileContent);
             formData.append("cv_file", blob, personal.cvFile.fileName || "curriculum.pdf");
           } catch (blobError) {
             console.error("Fallo reconstrucción física de archivo local:", blobError);
@@ -351,7 +375,7 @@ export default function ResultadosPage() {
         }
 
       } catch (err: any) {
-        setErrorIa(err.message || 'Error crítico al orquestar el análisis.');
+        setErrorIa(err.message || 'No hemos podido generar tu informe. Inténtalo de nuevo dentro de unos minutos.');
         setLoadingIa(false);
         isFetchingRef.current = false;
       }
@@ -393,7 +417,7 @@ export default function ResultadosPage() {
       if (response.status === 401) throw new Error('Sesión de exportación caducada.');
       if (!response.ok) {
           const errorData = await response.json().catch(() => ({}));
-          throw new Error(errorData.detail || 'El microservicio no pudo completar la solicitud.');
+          throw new Error(errorData.detail || 'No hemos podido preparar el PDF. Inténtalo de nuevo dentro de unos minutos.');
       }
 
       const blob = await response.blob();
@@ -451,7 +475,7 @@ export default function ResultadosPage() {
   if (loadingIa && !reportData) {
     return (
       <div className="flex flex-col items-center justify-center min-h-screen bg-white dark:bg-slate-900 px-4">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-4 border-b-4 border-[#374BA6] dark:border-blue-400"></div>
+        <div className="animate-spin rounded-full h-12 w-12 border-t-4 border-b-4 border-[#5137E4] dark:border-blue-400"></div>
         {/* WCAG 2.2 AA (4.1.3): aria-live="polite" dinámico para lecturas asíncronas */}
         <div className="text-center mt-6" aria-live="polite" aria-atomic="true" role="status">
           <h2 className="text-xl font-bold text-gray-900 dark:text-white">{loadingMessage}</h2>
@@ -520,7 +544,7 @@ export default function ResultadosPage() {
             </div>
             <div className="flex-1">
               <p className="text-lg font-semibold">Generando tu documento PDF…</p>
-              <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">{pdfGenerationMessage || 'Este proceso puede tardar unos segundos. No cierre esta ventana.'}</p>
+              <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">{pdfGenerationMessage || 'Este proceso puede tardar unos segundos. No cierres esta ventana.'}</p>
 
               <div className="mt-4" aria-hidden={exportEta === null}>
                 <div className="w-full bg-gray-200 dark:bg-slate-700 rounded-full h-3 overflow-hidden">
@@ -547,13 +571,13 @@ export default function ResultadosPage() {
       )}
       <div ref={reportRef} id="reporte-analisis" className="max-w-[210mm] mx-auto bg-white dark:bg-slate-800 print:shadow-none shadow-xl border border-gray-200/60 dark:border-slate-700 overflow-hidden w-full print:border-gray-200">
         
-        <header className="bg-[#374BA6] dark:bg-slate-950 text-white p-16 flex flex-col items-center justify-center text-center relative print:bg-[#374BA6] print:h-[290mm]">
+        <header className="bg-[#5137E4] dark:bg-slate-950 text-white p-16 flex flex-col items-center justify-center text-center relative print:bg-[#5137E4] print:h-[290mm]">
           <img src={logo} alt="Teamworkz - Rompiendo Barreras" className="h-16 mb-12 brightness-0 invert" aria-hidden="true" />
           <h1 className="text-5xl font-black tracking-tight mb-6 leading-tight text-white">Informe Profesional<br/>de Empleabilidad</h1>
           <h2 className="text-md uppercase tracking-[0.4em] font-bold text-blue-200 mb-4">EvalúaTE</h2>
           <p className="text-lg text-blue-100 font-medium mb-20">Consultoría de Talento Corporativo y Estrategia Laboral</p>
           <div className="bg-white/10 dark:bg-slate-800/80 backdrop-blur-md px-12 py-6 rounded-xl border border-white/10 w-full max-w-md">
-            <p className="text-sm text-blue-200 font-semibold mb-1">{new Date().toLocaleDateString('es-ES', { year: 'numeric', month: 'long', day: 'numeric' })}</p>
+            <p className="text-sm text-white font-semibold mb-1">{new Date().toLocaleDateString('es-ES', { year: 'numeric', month: 'long', day: 'numeric' })}</p>
             <h2 className="text-3xl font-bold tracking-tight text-white">{candidateName}</h2>
           </div>
         </header>
@@ -563,8 +587,8 @@ export default function ResultadosPage() {
         <main className="p-12 space-y-12 print:p-10">
           <section aria-labelledby="resumen-evidencia" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
             <div className="flex flex-col items-center bg-gray-50 dark:bg-slate-900 rounded-xl p-8 border border-gray-200/50 dark:border-slate-600">
-              <span id="resumen-evidencia" className="text-xs font-bold uppercase tracking-wider text-[#374BA6] dark:text-blue-300 block mb-4">Resumen de evidencia por competencias</span>
-              <p className="text-gray-700 dark:text-slate-100 leading-relaxed font-semibold text-sm text-justify">
+              <span id="resumen-evidencia" className="text-xs font-bold uppercase tracking-wider text-[#5137E4] dark:text-blue-300 block mb-4">Resumen de evidencia por competencias</span>
+              <p className="text-gray-700 dark:text-slate-100 leading-relaxed font-semibold text-sm">
                 {formatText(interpretacion)}
               </p>
               <p className="text-xs text-gray-600 dark:text-slate-300 mt-3 text-center">
@@ -578,19 +602,19 @@ export default function ResultadosPage() {
           </section>
 
           <section aria-labelledby="resumen-ejecutivo" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-            <h2 id="resumen-ejecutivo" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#374BA6]/10">1. Resumen Ejecutivo</h2>
-            <p className="text-sm leading-relaxed text-gray-700 dark:text-slate-100 text-justify font-medium">
+            <h2 id="resumen-ejecutivo" className="text-lg font-bold text-[#5137E4] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#5137E4]/10">1. Resumen Ejecutivo</h2>
+            <p className="text-sm leading-relaxed text-gray-700 dark:text-slate-100 font-medium">
               {formatText(ct(reportData.resumen_ejecutivo) || resumenEvidencia)}
             </p>
           </section>
 
           <section aria-labelledby="perfil-personal" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-            <h2 id="perfil-personal" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#374BA6]/10">2. Perfil Personal</h2>
+            <h2 id="perfil-personal" className="text-lg font-bold text-[#5137E4] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#5137E4]/10">2. Perfil Personal</h2>
             <div className="flex flex-wrap gap-4">
               {Object.entries(displayPersonalData).map(([key, value]) => (
                 <div key={key} className="flex-1 min-w-[150px] bg-gray-50/80 dark:bg-slate-900 p-3 rounded border border-gray-100 dark:border-slate-600">
-                  <p className="text-[10px] font-bold text-gray-600 dark:text-slate-300 uppercase tracking-widest mb-0.5">{key}</p>
-                  <p className="text-xs font-bold text-gray-900 dark:text-white truncate" title={String(value)}>{String(value) || '-'}</p>
+                  <p className="text-xs font-bold text-gray-600 dark:text-slate-300 uppercase tracking-widest mb-0.5">{key}</p>
+                  <p className="text-xs font-bold text-gray-900 dark:text-white break-words" title={String(value)}>{String(value) || '-'}</p>
                 </div>
               ))}
             </div>
@@ -599,7 +623,7 @@ export default function ResultadosPage() {
           <div className="html2pdf__page-break"></div>
 
           <section aria-labelledby="perfil-competencias" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-            <h2 id="perfil-competencias" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-6 uppercase tracking-wider border-b border-[#374BA6]/10">3. Perfil de Competencias</h2>
+            <h2 id="perfil-competencias" className="text-lg font-bold text-[#5137E4] dark:text-blue-300 pb-2 mb-6 uppercase tracking-wider border-b border-[#5137E4]/10">3. Perfil de Competencias</h2>
             <table className="w-full mb-8 border border-gray-200 dark:border-slate-600 rounded-xl overflow-hidden">
               <caption className="text-left text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">
                 Banda de evidencia de cada competencia en las actividades
@@ -625,15 +649,15 @@ export default function ResultadosPage() {
             <div className="flex flex-col space-y-8 mt-6 w-full">
               {safeArray(reportData.perfil_competencias).map((grupo, idx) => (
                 <div key={idx} className="break-inside-avoid w-full">
-                  <h3 className="text-xs font-bold text-gray-600 dark:text-slate-300 uppercase tracking-widest mb-4 border-l-4 border-[#374BA6] pl-2 bg-gray-50/50 dark:bg-slate-900 py-1.5">{formatText(grupo.categoria)}</h3>
+                  <h3 className="text-xs font-bold text-gray-600 dark:text-slate-300 uppercase tracking-widest mb-4 border-l-4 border-[#5137E4] pl-2 bg-gray-50/50 dark:bg-slate-900 py-1.5">{formatText(grupo.categoria)}</h3>
                   <div className="flex flex-col space-y-5 w-full">
                     {safeArray(grupo.competencias).map((comp, cIdx) => (
                       <div key={cIdx} className="border-b border-gray-50 dark:border-slate-700 pb-3 last:border-0 w-full">
                         <div className="flex justify-between items-end mb-1">
                           <span className="text-sm font-bold text-gray-800 dark:text-white">{formatText(comp.nombre)}</span>
-                          <span className="text-[10px] font-black text-[#374BA6] dark:text-slate-900 bg-blue-50 dark:bg-blue-200 px-2 py-0.5 rounded">{bandFor(comp.puntuacion || 0, comp.nombre)}</span>
+                          <span className="text-xs font-black text-[#5137E4] dark:text-slate-900 bg-blue-50 dark:bg-blue-200 px-2 py-0.5 rounded">{bandFor(comp.puntuacion || 0, comp.nombre)}</span>
                         </div>
-                        <p className="text-xs text-gray-700 dark:text-slate-100 leading-relaxed text-justify">{formatText(isEvidenceSkill(comp.nombre) ? evidenceText(comp.nombre, comp.puntuacion || 0) : ct(comp.explicacion))}</p>
+                        <p className="text-xs text-gray-700 dark:text-slate-100 leading-relaxed">{formatText(isEvidenceSkill(comp.nombre) ? evidenceText(comp.nombre, comp.puntuacion || 0) : ct(comp.explicacion))}</p>
                       </div>
                     ))}
                   </div>
@@ -650,23 +674,23 @@ export default function ResultadosPage() {
               {safeArray(reportData.fortalezas_principales).map((f, idx) => (
                 <div key={idx} className="bg-emerald-50/40 dark:bg-slate-900 p-5 rounded-lg border-l-4 border-emerald-500 w-full">
                   <h3 className="text-sm font-bold text-emerald-900 dark:text-emerald-200 mb-2 uppercase tracking-wider">{formatText(f.nombre)}</h3>
-                  <p className="text-xs text-emerald-800 dark:text-slate-100 leading-relaxed text-justify">{formatText(ctSkill(f.explicacion_practica, f.nombre))}</p>
+                  <p className="text-xs text-emerald-800 dark:text-slate-100 leading-relaxed">{formatText(ctSkill(f.explicacion_practica, f.nombre))}</p>
                 </div>
               ))}
             </div>
           </section>
 
           <section aria-labelledby="areas-mejora" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-            <h2 id="areas-mejora" className="text-lg font-bold text-amber-600 dark:text-amber-300 pb-2 mb-4 uppercase tracking-wider border-b border-amber-100 dark:border-slate-600">5. Áreas de Mejora</h2>
+            <h2 id="areas-mejora" className="text-lg font-bold text-amber-800 dark:text-amber-300 pb-2 mb-4 uppercase tracking-wider border-b border-amber-100 dark:border-slate-600">5. Áreas de Mejora</h2>
             <div className="flex flex-col space-y-4 w-full">
               {safeArray(reportData.areas_mejora).map((m, idx) => (
                 <div key={idx} className="bg-amber-50/30 dark:bg-slate-900 p-5 rounded-lg border-l-4 border-amber-500 w-full">
                   <h3 className="text-sm font-bold text-amber-900 dark:text-amber-200 mb-2 uppercase tracking-wider">{formatText(m.nombre)}</h3>
-                  <p className="text-xs text-amber-800 dark:text-slate-100 mb-3 text-justify">{formatText(ctSkill(m.porque_afecta, m.nombre))}</p>
+                  <p className="text-xs text-amber-800 dark:text-slate-100 mb-3">{formatText(ctSkill(m.porque_afecta, m.nombre))}</p>
                   <div className="mt-3 pt-3 border-t border-amber-200/50 dark:border-amber-700/50">
-                    <p className="text-[10px] font-bold text-amber-900 dark:text-amber-200 uppercase tracking-widest mb-2">Apoyos y próximos pasos:</p>
+                    <p className="text-xs font-bold text-amber-900 dark:text-amber-200 uppercase tracking-widest mb-2">Apoyos y próximos pasos:</p>
                     <ul className="list-disc list-inside text-xs text-amber-800 dark:text-slate-100 space-y-1.5">
-                      {cleanList(m.acciones_concretas).map((acc, aIdx) => <li key={aIdx} className="text-justify">{formatText(acc)}</li>)}
+                      {cleanList(m.acciones_concretas).map((acc, aIdx) => <li key={aIdx}>{formatText(acc)}</li>)}
                     </ul>
                   </div>
                 </div>
@@ -677,11 +701,11 @@ export default function ResultadosPage() {
           <div className="html2pdf__page-break"></div>
 
           <section aria-labelledby="analisis-cv" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-            <h2 id="analisis-cv" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-6 uppercase tracking-wider border-b border-[#374BA6]/10">6. Análisis Profesional del CV</h2>
+            <h2 id="analisis-cv" className="text-lg font-bold text-[#5137E4] dark:text-blue-300 pb-2 mb-6 uppercase tracking-wider border-b border-[#5137E4]/10">6. Análisis Profesional del CV</h2>
             <div className="flex flex-col items-center gap-4 mb-8 bg-gray-50 dark:bg-slate-900 p-6 rounded-xl border border-gray-100 dark:border-slate-600 w-full">
               <div className="flex flex-col items-center justify-center w-full max-w-[320px] bg-white dark:bg-slate-800 p-4 rounded-lg border border-gray-200/60 dark:border-slate-600">
                 <span className="text-xs font-bold text-gray-700 dark:text-slate-200 uppercase tracking-wide text-center">Compatibilidad con sistemas de filtrado (ATS)</span>
-                <div className="text-2xl font-black text-[#374BA6] dark:text-blue-300 my-1">{reportData.analisis_cv?.ats_banda || atsBand(reportData.analisis_cv?.ats_compatibilidad || 0)}</div>
+                <div className="text-2xl font-black text-[#5137E4] dark:text-blue-300 my-1">{reportData.analisis_cv?.ats_banda || atsBand(reportData.analisis_cv?.ats_compatibilidad || 0)}</div>
                 <p className="text-xs text-gray-600 dark:text-slate-300 mt-2 text-center">
                   Estimación de lo fácil que resulta leer tu CV para los programas automáticos que usan algunas empresas para clasificar candidaturas. Es orientativa: cada empresa usa criterios distintos.
                 </p>
@@ -689,7 +713,7 @@ export default function ResultadosPage() {
                   <p className="text-xs text-gray-700 dark:text-slate-200 mt-2 text-center">{formatText(ct(reportData.analisis_cv.ats_explicacion).replace(/\s+(?:del|de un|de)\s+\d+\s*%/g, '').replace(/\d+\s*%/g, ''))}</p>
                 )}
               </div>
-              <p className="text-sm text-gray-700 dark:text-slate-100 italic border-l-4 border-gray-400 dark:border-slate-500 pl-4 text-justify mt-2">"{formatText(ct(reportData.analisis_cv?.resumen))}"</p>
+              <p className="text-sm text-gray-700 dark:text-slate-100 italic border-l-4 border-gray-400 dark:border-slate-500 pl-4 mt-2">"{formatText(ct(reportData.analisis_cv?.resumen))}"</p>
             </div>
             
             <div className="flex flex-col space-y-6 w-full">
@@ -733,18 +757,18 @@ export default function ResultadosPage() {
           </section>
 
           <section aria-labelledby="entornos-ideales" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-            <h2 id="entornos-ideales" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#374BA6]/20 dark:border-slate-600">7. Entornos Ideales</h2>
+            <h2 id="entornos-ideales" className="text-lg font-bold text-[#5137E4] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#5137E4]/20 dark:border-slate-600">7. Entornos Ideales</h2>
             <ul className="space-y-3 bg-gray-50/80 dark:bg-slate-900 p-5 rounded-lg border border-gray-200 dark:border-slate-600 w-full">
               {safeArray(reportData.entornos_ideales).map((e, idx) => (
-                <li key={idx} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100 leading-relaxed text-justify">
-                  <span className="text-[#374BA6] dark:text-blue-300 shrink-0 mt-0.5" aria-hidden="true">▪</span> <span>{formatText(ct(e))}</span>
+                <li key={idx} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100 leading-relaxed">
+                  <span className="text-[#5137E4] dark:text-blue-300 shrink-0 mt-0.5" aria-hidden="true">▪</span> <span>{formatText(ct(e))}</span>
                 </li>
               ))}
             </ul>
           </section>
 
           <section aria-labelledby="roles-recomendados" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-            <h2 id="roles-recomendados" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#374BA6]/20 dark:border-slate-600">8. Roles Recomendados de Transición</h2>
+            <h2 id="roles-recomendados" className="text-lg font-bold text-[#5137E4] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#5137E4]/20 dark:border-slate-600">8. Roles Recomendados de Transición</h2>
             <div className="flex flex-col space-y-5 w-full">
               {safeArray(reportData.roles_recomendados).map((rol, idx) => (
                 <div key={idx} className="bg-white dark:bg-slate-800 border p-5 rounded-lg border-gray-200/80 dark:border-slate-600 shadow-sm w-full">
@@ -752,11 +776,11 @@ export default function ResultadosPage() {
                     <h3 className="text-base font-bold text-gray-800 dark:text-white">{formatText(rol.titulo)}</h3>
                   </div>
                   <div className="flex gap-2 mb-3">
-                    <span className="bg-blue-100 dark:bg-blue-200 text-blue-800 dark:text-slate-900 text-[10px] font-bold px-2 py-0.5 rounded">{formatText(rol.nivel)}</span>
-                    <span className="bg-purple-100 dark:bg-purple-200 text-purple-800 dark:text-slate-900 text-[10px] font-bold px-2 py-0.5 rounded">{formatText(rol.modalidad)}</span>
+                    <span className="bg-blue-100 text-blue-800 text-xs font-bold px-2 py-0.5 rounded">{formatText(rol.nivel)}</span>
+                    <span className="bg-purple-100 dark:bg-purple-200 text-purple-800 dark:text-slate-900 text-xs font-bold px-2 py-0.5 rounded">{formatText(rol.modalidad)}</span>
                   </div>
-                  <p className="text-sm text-gray-700 dark:text-slate-100 text-justify"><strong className="text-gray-900 dark:text-white">Justificación de encaje temporal:</strong> {formatText(ct(rol.por_que_encaja))}</p>
-                  <p className="text-[10px] font-bold text-gray-600 dark:text-slate-300 uppercase tracking-wider mt-3">DEMANDA EN MERCADO: {formatText(rol.demanda_laboral)}</p>
+                  <p className="text-sm text-gray-700 dark:text-slate-100"><strong className="text-gray-900 dark:text-white">Justificación de encaje temporal:</strong> {formatText(ct(rol.por_que_encaja))}</p>
+                  <p className="text-xs font-bold text-gray-600 dark:text-slate-300 uppercase tracking-wider mt-3">DEMANDA EN MERCADO: {formatText(rol.demanda_laboral)}</p>
                 </div>
               ))}
             </div>
@@ -765,13 +789,13 @@ export default function ResultadosPage() {
           <div className="html2pdf__page-break"></div>
 
           <section aria-labelledby="plan-accion" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-            <h2 id="plan-accion" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-6 uppercase tracking-wider border-b border-[#374BA6]/20 dark:border-slate-600">9. Plan de Acción de Capacitación</h2>
+            <h2 id="plan-accion" className="text-lg font-bold text-[#5137E4] dark:text-blue-300 pb-2 mb-6 uppercase tracking-wider border-b border-[#5137E4]/20 dark:border-slate-600">9. Plan de Acción de Capacitación</h2>
             <div className="flex flex-col space-y-6 w-full">
               <div className="bg-white dark:bg-slate-900 border rounded-lg overflow-hidden border-gray-200 dark:border-slate-600 w-full">
                 <div className="bg-blue-950 dark:bg-slate-950 text-white px-5 py-3 font-bold uppercase tracking-wider text-sm border-b dark:border-slate-700">Fase 1: Primeros 30 Días</div>
                 <ul className="p-5 space-y-3">
                   {safeArray(reportData.plan_accion?.dias_30).map((a, i) => (
-                    <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100"><span className="text-blue-700 dark:text-blue-300 font-bold shrink-0" aria-hidden="true">✓</span> <span className="text-justify">{formatText(ct(a))}</span></li>
+                    <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100"><span className="text-blue-700 dark:text-blue-300 font-bold shrink-0" aria-hidden="true">✓</span> <span>{formatText(ct(a))}</span></li>
                   ))}
                 </ul>
               </div>
@@ -779,7 +803,7 @@ export default function ResultadosPage() {
                 <div className="bg-blue-800 dark:bg-slate-950 text-white px-5 py-3 font-bold uppercase tracking-wider text-sm border-b dark:border-slate-700">Fase 2: Días 31 a 60</div>
                 <ul className="p-5 space-y-3">
                   {safeArray(reportData.plan_accion?.dias_60).map((a, i) => (
-                    <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100"><span className="text-blue-600 dark:text-blue-300 font-bold shrink-0" aria-hidden="true">✓</span> <span className="text-justify">{formatText(ct(a))}</span></li>
+                    <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100"><span className="text-blue-600 dark:text-blue-300 font-bold shrink-0" aria-hidden="true">✓</span> <span>{formatText(ct(a))}</span></li>
                   ))}
                 </ul>
               </div>
@@ -787,7 +811,7 @@ export default function ResultadosPage() {
                 <div className="bg-blue-600 dark:bg-slate-950 text-white px-5 py-3 font-bold uppercase tracking-wider text-sm border-b dark:border-slate-700">Fase 3: Días 61 a 90</div>
                 <ul className="p-5 space-y-3">
                   {safeArray(reportData.plan_accion?.dias_90).map((a, i) => (
-                    <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100"><span className="text-blue-500 dark:text-blue-300 font-bold shrink-0" aria-hidden="true">✓</span> <span className="text-justify">{formatText(ct(a))}</span></li>
+                    <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100"><span className="text-blue-500 dark:text-blue-300 font-bold shrink-0" aria-hidden="true">✓</span> <span>{formatText(ct(a))}</span></li>
                   ))}
                 </ul>
               </div>
@@ -795,10 +819,10 @@ export default function ResultadosPage() {
           </section>
 
           <section aria-labelledby="estrategia-busqueda" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-            <h2 id="estrategia-busqueda" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#374BA6]/20 dark:border-slate-600">10. Estrategia de Búsqueda</h2>
+            <h2 id="estrategia-busqueda" className="text-lg font-bold text-[#5137E4] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#5137E4]/20 dark:border-slate-600">10. Estrategia de Búsqueda</h2>
             <div className="flex flex-col space-y-3 w-full">
               {safeArray(reportData.estrategia_busqueda).map((est, i) => (
-                <div key={i} className="text-sm text-gray-800 dark:text-slate-100 p-4 bg-gray-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-600 rounded-lg text-justify">
+                <div key={i} className="text-sm text-gray-800 dark:text-slate-100 p-4 bg-gray-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-600 rounded-lg">
                   {formatText(ct(est))}
                 </div>
               ))}
@@ -806,12 +830,12 @@ export default function ResultadosPage() {
           </section>
 
           <section aria-labelledby="herramientas-recomendadas" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-            <h2 id="herramientas-recomendadas" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#374BA6]/20 dark:border-slate-600">11. Herramientas Recomendadas</h2>
+            <h2 id="herramientas-recomendadas" className="text-lg font-bold text-[#5137E4] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#5137E4]/20 dark:border-slate-600">11. Herramientas Recomendadas</h2>
             <div className="flex flex-col space-y-3 w-full">
               {safeArray(reportData.herramientas_recomendadas).map((tool, i) => (
                 <div key={i} className="flex flex-col bg-white dark:bg-slate-900 border p-4 rounded-lg border-gray-200 dark:border-slate-600 shadow-sm w-full">
                   <span className="text-sm font-bold text-gray-900 dark:text-white mb-1">{formatText(tool.nombre)}</span>
-                  <span className="text-sm text-gray-700 dark:text-slate-100 text-justify">{formatText(ct(tool.para_que_sirve))}</span>
+                  <span className="text-sm text-gray-700 dark:text-slate-100">{formatText(ct(tool.para_que_sirve))}</span>
                 </div>
               ))}
             </div>
@@ -821,16 +845,16 @@ export default function ResultadosPage() {
 
           {safeArray(reportData.resultados_juegos).length > 0 && (
             <section aria-labelledby="insights-juegos" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-              <h2 id="insights-juegos" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#374BA6]/20 dark:border-slate-600">12. Detalle por actividad</h2>
+              <h2 id="insights-juegos" className="text-lg font-bold text-[#5137E4] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#5137E4]/20 dark:border-slate-600">12. Detalle por actividad</h2>
               <div className="flex flex-col space-y-5 w-full">
                 {safeArray(reportData.resultados_juegos).map((juego, idx) => (
                   <div key={idx} className="bg-white dark:bg-slate-900 border p-5 rounded-lg border-gray-200 dark:border-slate-600 shadow-sm relative overflow-hidden break-inside-avoid w-full">
-                    <div className="absolute top-0 left-0 w-1.5 h-full bg-[#374BA6] dark:bg-blue-400"></div>
+                    <div className="absolute top-0 left-0 w-1.5 h-full bg-[#5137E4] dark:bg-blue-400"></div>
                     <h3 className="text-base font-bold text-gray-900 dark:text-white mb-1 pl-2">{formatText(formatGameName(juego.juego))}</h3>
-                    <p className="text-[10px] font-bold text-gray-600 dark:text-slate-300 uppercase tracking-wider mb-3 pl-2">QUÉ SE OBSERVA: {formatText(evidenceDefinition(formatGameName(juego.juego)) || ct(juego.que_mide))}</p>
-                    <p className="text-sm text-gray-800 dark:text-slate-100 mb-4 leading-relaxed text-justify pl-2"><strong>Qué significa:</strong> {formatText(isEvidenceSkill(formatGameName(juego.juego)) && scoreFor(formatGameName(juego.juego)) !== undefined ? `${bandFor(scoreFor(formatGameName(juego.juego)) || 0, formatGameName(juego.juego))} en las escenas de esta competencia. ${evidenceText(formatGameName(juego.juego), scoreFor(formatGameName(juego.juego)) || 0)}` : ct(juego.interpretacion))}</p>
+                    <p className="text-xs font-bold text-gray-600 dark:text-slate-300 uppercase tracking-wider mb-3 pl-2">QUÉ SE OBSERVA: {formatText(evidenceDefinition(formatGameName(juego.juego)) || ct(juego.que_mide))}</p>
+                    <p className="text-sm text-gray-800 dark:text-slate-100 mb-4 leading-relaxed pl-2"><strong>Qué significa:</strong> {formatText(isEvidenceSkill(formatGameName(juego.juego)) && scoreFor(formatGameName(juego.juego)) !== undefined ? `${bandFor(scoreFor(formatGameName(juego.juego)) || 0, formatGameName(juego.juego))} en las escenas de esta competencia. ${evidenceText(formatGameName(juego.juego), scoreFor(formatGameName(juego.juego)) || 0)}` : ct(juego.interpretacion))}</p>
                     <div className="bg-blue-50/50 dark:bg-slate-800 p-4 rounded text-sm text-blue-950 dark:text-slate-100 border border-blue-200/60 dark:border-slate-600 ml-2">
-                      <strong className="block mb-1 text-[#374BA6] dark:text-blue-300 font-bold">Transferencia a Entrevista:</strong> <span className="text-justify block">{formatText(ctSkill(juego.aplicacion_entrevista, formatGameName(juego.juego)))}</span>
+                      <strong className="block mb-1 text-[#5137E4] dark:text-blue-300 font-bold">Transferencia a Entrevista:</strong> <span className="block">{formatText(ctSkill(juego.aplicacion_entrevista, formatGameName(juego.juego)))}</span>
                     </div>
                   </div>
                 ))}
@@ -839,41 +863,41 @@ export default function ResultadosPage() {
           )}
 
           <section aria-labelledby="ajustes-inmediatos" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-            <h2 id="ajustes-inmediatos" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#374BA6]/20 dark:border-slate-600">13. Ajustes Inmediatos</h2>
+            <h2 id="ajustes-inmediatos" className="text-lg font-bold text-[#5137E4] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#5137E4]/20 dark:border-slate-600">13. Ajustes Inmediatos</h2>
             <ul className="flex flex-col space-y-3 w-full">
               {safeArray(reportData.recomendaciones_personalizadas).map((rec, i) => (
-                <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100 bg-gray-50 dark:bg-slate-900 p-4 rounded border border-gray-200 dark:border-slate-600 text-justify">
-                  <span className="text-[#374BA6] dark:text-blue-300 font-bold shrink-0 mt-0.5" aria-hidden="true">▪</span> <span>{formatText(ct(rec))}</span>
+                <li key={i} className="flex gap-3 text-sm text-gray-800 dark:text-slate-100 bg-gray-50 dark:bg-slate-900 p-4 rounded border border-gray-200 dark:border-slate-600">
+                  <span className="text-[#5137E4] dark:text-blue-300 font-bold shrink-0 mt-0.5" aria-hidden="true">▪</span> <span>{formatText(ct(rec))}</span>
                 </li>
               ))}
             </ul>
           </section>
 
           <section aria-labelledby="recursos-formativos" className="break-inside-avoid border-b pb-8 border-gray-100 dark:border-slate-600">
-            <h2 id="recursos-formativos" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#374BA6]/20 dark:border-slate-600">14. Recursos Formativos Recomendados</h2>
+            <h2 id="recursos-formativos" className="text-lg font-bold text-[#5137E4] dark:text-blue-300 pb-2 mb-4 uppercase tracking-wider border-b border-[#5137E4]/20 dark:border-slate-600">14. Recursos Formativos Recomendados</h2>
             <div className="flex flex-col space-y-4 w-full">
               {safeArray(reportData.recursos_adicionales).map((rec, i) => (
                 <div key={i} className="bg-white dark:bg-slate-900 border p-5 rounded-lg border-gray-200 dark:border-slate-600 shadow-sm w-full">
                   <div className="flex justify-between items-center mb-2">
                     <span className="text-sm font-bold text-gray-900 dark:text-white">{formatText(rec.nombre)}</span>
-                    <span className="text-[10px] font-black uppercase tracking-wider bg-blue-100 dark:bg-blue-200 px-2 py-0.5 rounded text-[#374BA6] dark:text-slate-900 whitespace-nowrap">{formatText(rec.tipo)}</span>
+                    <span className="text-xs font-black uppercase tracking-wider bg-blue-100 px-2 py-0.5 rounded text-[#5137E4] dark:text-blue-100 whitespace-nowrap">{formatText(rec.tipo)}</span>
                   </div>
-                  <p className="text-sm text-gray-700 dark:text-slate-100 leading-relaxed text-justify">{formatText(ct(rec.descripcion))}</p>
+                  <p className="text-sm text-gray-700 dark:text-slate-100 leading-relaxed">{formatText(ct(rec.descripcion))}</p>
                 </div>
               ))}
             </div>
           </section>
 
-          <section aria-labelledby="veredicto" className="break-inside-avoid bg-[#374BA6] dark:bg-slate-950 text-white p-10 rounded-xl text-center shadow border dark:border-slate-700">
-            <h2 id="veredicto" className="text-xl font-bold text-blue-200 mb-4 uppercase tracking-widest">Veredicto de Orientación</h2>
-            <p className="text-base font-medium leading-relaxed italic max-w-3xl mx-auto text-justify dark:text-slate-100">
+          <section aria-labelledby="veredicto" className="break-inside-avoid bg-[#5137E4] dark:bg-slate-950 text-white p-10 rounded-xl text-center shadow border dark:border-slate-700">
+            <h2 id="veredicto" className="text-xl font-bold text-blue-200 mb-4 uppercase tracking-widest">Orientación final</h2>
+            <p className="text-base font-medium leading-relaxed italic max-w-3xl mx-auto dark:text-slate-100">
               "{formatText(ct(reportData.mensaje_final) || resumenEvidencia)}"
             </p>
           </section>
 
           {/* EV-10: transparencia sobre la generación del informe */}
           <section aria-labelledby="como-se-genero" className="break-inside-avoid border border-gray-200 dark:border-slate-600 rounded-xl p-6 bg-gray-50 dark:bg-slate-900">
-            <h2 id="como-se-genero" className="text-lg font-bold text-[#374BA6] dark:text-blue-300 mb-3">Cómo se ha generado este informe</h2>
+            <h2 id="como-se-genero" className="text-lg font-bold text-[#5137E4] dark:text-blue-300 mb-3">Cómo se ha generado este informe</h2>
             <div className="text-sm text-gray-700 dark:text-slate-200 space-y-2">
               <p>
                 Este informe se ha generado automáticamente a partir de tus respuestas en las actividades
@@ -905,11 +929,11 @@ export default function ResultadosPage() {
               <fieldset className="mb-5 flex flex-col items-center gap-4 w-full">
                 <legend className="text-sm font-bold text-center w-full mb-4 text-gray-700 dark:text-white uppercase tracking-widest">¿Te ha resultado útil este informe?</legend>
                 <div className="flex justify-center gap-4 w-full">
-                  <label className="flex items-center gap-2 cursor-pointer bg-gray-50 dark:bg-slate-900 hover:bg-gray-100 dark:hover:bg-slate-950 px-5 py-3 rounded-lg border border-gray-200 dark:border-slate-600 focus-within:ring-2 focus-within:ring-[#374BA6] transition-colors">
+                  <label className="flex items-center gap-2 cursor-pointer bg-gray-50 dark:bg-slate-900 hover:bg-gray-100 dark:hover:bg-slate-950 px-5 py-3 rounded-lg border border-gray-200 dark:border-slate-600 focus-within:ring-2 focus-within:ring-[#5137E4] transition-colors">
                     <input type="radio" name="rating" value="útil" required onChange={(e) => setFeedback({ ...feedback, rating: e.target.value })} className="w-6 h-6 min-w-6 shrink-0" />
                     <span className="text-sm font-bold text-gray-800 dark:text-slate-100">Informe de alto valor</span>
                   </label>
-                  <label className="flex items-center gap-2 cursor-pointer bg-gray-50 dark:bg-slate-900 hover:bg-gray-100 dark:hover:bg-slate-950 px-5 py-3 rounded-lg border border-gray-200 dark:border-slate-600 focus-within:ring-2 focus-within:ring-[#374BA6] transition-colors">
+                  <label className="flex items-center gap-2 cursor-pointer bg-gray-50 dark:bg-slate-900 hover:bg-gray-100 dark:hover:bg-slate-950 px-5 py-3 rounded-lg border border-gray-200 dark:border-slate-600 focus-within:ring-2 focus-within:ring-[#5137E4] transition-colors">
                     <input type="radio" name="rating" value="no útil" required onChange={(e) => setFeedback({ ...feedback, rating: e.target.value })} className="w-6 h-6 min-w-6 shrink-0" />
                     <span className="text-sm font-bold text-gray-800 dark:text-slate-100">Necesita ajustes</span>
                   </label>
@@ -921,7 +945,7 @@ export default function ResultadosPage() {
               <textarea
                 id="tus-comentarios"
                 placeholder="Cuéntanos qué te ha ayudado o qué mejorarías (opcional)"
-                className="w-full p-4 border border-gray-300 dark:border-slate-500 bg-white dark:bg-slate-900 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-slate-300 rounded-lg mb-4 text-sm focus:ring-2 focus:ring-[#374BA6] focus:outline-none transition-shadow"
+                className="w-full p-4 border border-gray-300 dark:border-slate-500 bg-white dark:bg-slate-900 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-slate-300 rounded-lg mb-4 text-sm focus:ring-2 focus:ring-[#5137E4] focus:outline-none transition-shadow"
                 onChange={(e) => setFeedback({ ...feedback, comment: e.target.value })}
                 aria-describedby={feedbackError ? 'feedback-error' : undefined}
                 aria-invalid={feedbackError ? 'true' : 'false'}
@@ -963,7 +987,7 @@ export default function ResultadosPage() {
               disabled={isExportingPdf}
               aria-busy={isExportingPdf}
               aria-live="polite"
-              className="bg-[#374BA6] dark:bg-blue-600 hover:bg-blue-800 dark:hover:bg-blue-700 text-white font-bold py-4 px-10 rounded-lg transition-colors text-base flex items-center justify-center mx-auto gap-3 focus:ring-4 focus:ring-blue-200 disabled:opacity-50"
+              className="bg-[#5137E4] dark:bg-blue-600 hover:bg-blue-800 dark:hover:bg-blue-700 text-white font-bold py-4 px-10 rounded-lg transition-colors text-base flex items-center justify-center mx-auto gap-3 focus:ring-4 focus:ring-blue-200 disabled:opacity-50"
             >
               {isExportingPdf ? (
                 <>
@@ -977,6 +1001,9 @@ export default function ResultadosPage() {
                 </>
               )}
             </button>
+            <p className="mt-3 text-sm text-gray-700 dark:text-slate-200 max-w-md text-center">
+              Si usas lector de pantalla, lee el informe en esta página: el PDF puede no estar preparado para él.
+            </p>
 
             <div className="mt-6">
               <DeleteDeviceDataButton />

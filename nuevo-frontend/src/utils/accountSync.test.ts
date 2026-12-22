@@ -31,6 +31,8 @@ interface Harness {
   setFetchFails: (fails: boolean) => void;
   /** EV-28: hace fallar los próximos N PUT (servidor no disponible). */
   failNextPuts: (n: number) => void;
+  /** Momento del último cambio local sin guardar (null: ninguno). */
+  unsavedAt: number | null;
 }
 
 function tokenFor(accountId: string): string {
@@ -73,6 +75,7 @@ function makeHarness(syncTimeoutMs?: number): Harness {
     puts,
     incidents,
     fetchCalls: 0,
+    unsavedAt: null,
     setFetchDelay: (p) => { fetchDelay = p; },
     setFetchFails: (f) => { fetchFails = f; },
     failNextPuts: (n) => { putsToFail = n; },
@@ -114,6 +117,7 @@ function makeHarness(syncTimeoutMs?: number): Harness {
       },
       logIncident: (message) => { incidents.push(message); },
       syncTimeoutMs,
+      unsavedLocalSince: () => harness.unsavedAt,
     }),
   };
   return harness;
@@ -1125,4 +1129,53 @@ test('EV-38 segunda cuenta con GET colgado: el pase expira y el siguiente verifi
   assert.equal(h.sync.isIdentityVerifiedFor(C.id), true, 'la segunda cuenta verifica igual que la primera');
   assert.equal(h.state.personal.firstName, C.firstName);
   assert.equal(h.state.personal.whatsapp, C.whatsapp);
+});
+
+// Cambios locales sin guardar: cerrar o recargar antes de que termine
+// el guardado no debe hacer perder las últimas respuestas.
+function serverSnapshotOfA(h: Harness, completedGames: string[], updatedAt: string): void {
+  seedServerAccount(h, A.id, {
+    sessionId: A.id, contactKey: A.contactKey, firstName: A.firstName, lastName: 'E2E',
+    email: '', whatsapp: A.whatsapp, jobPreferences: 'Administración', completed: true,
+  }, completedGames);
+  (h.server.get(A.id) as ServerProgress).updated_at = updatedAt;
+}
+
+test('cambios locales sin guardar y más nuevos que el servidor: se suben, no se pierden', async () => {
+  const h = makeHarness();
+  serverSnapshotOfA(h, ['toma-decisiones'], '2026-12-22 10:00:00');
+  registerLocal(h, A.id, A.firstName, A.whatsapp, ['toma-decisiones', 'creatividad']);
+  h.unsavedAt = Date.parse('2026-12-22T10:05:00Z');
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones', 'creatividad']);
+  assert.deepEqual(h.server.get(A.id)?.progress?.completedGames, ['toma-decisiones', 'creatividad']);
+  assert.equal(h.sync.isHydratedFor(A.id), true);
+});
+
+test('cambios locales sin guardar pero el servidor es más nuevo (otro dispositivo): manda el servidor', async () => {
+  const h = makeHarness();
+  serverSnapshotOfA(h, ['toma-decisiones', 'creatividad', 'empatia'], '2026-12-22T10:30:00Z');
+  registerLocal(h, A.id, A.firstName, A.whatsapp, ['toma-decisiones']);
+  h.unsavedAt = Date.parse('2026-12-22T10:05:00Z');
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones', 'creatividad', 'empatia']);
+  assert.equal(h.puts.length, 0);
+});
+
+test('cambios locales sin guardar de otra persona: nunca suben a esta cuenta', async () => {
+  const h = makeHarness();
+  serverSnapshotOfA(h, ['toma-decisiones'], '2026-12-22 10:00:00');
+  registerLocal(h, C.id, C.firstName, C.whatsapp, ['creatividad']);
+  h.unsavedAt = Date.parse('2026-12-22T10:05:00Z');
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.equal(h.puts.some((p) => p.personal['firstName'] === C.firstName), false);
+  assert.equal(h.state.personal.firstName, A.firstName);
+});
+
+test('sin marca de cambios sin guardar: el comportamiento no cambia', async () => {
+  const h = makeHarness();
+  serverSnapshotOfA(h, ['toma-decisiones'], '2026-12-22 10:00:00');
+  registerLocal(h, A.id, A.firstName, A.whatsapp, ['toma-decisiones', 'creatividad']);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones']);
 });

@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react';
-import { reportError, reportMessage, setUserContext, clearUserContext } from '../sentry';
+import { reportError, reportMessage, setUserContext, clearUserContext, withSentryLoaded } from '../sentry';
 
 export const useSentry = () => {
   // Ref para evitar eventos duplicados
@@ -51,18 +51,14 @@ export const useSentry = () => {
   const addContext = useCallback((key: string, value: unknown) => {
     if (import.meta.env.PROD) {
       // En producción, usar Sentry.setContext
-      import('@sentry/react').then(({ setContext }) => {
-        setContext(key, value as Record<string, unknown>);
-      });
+      withSentryLoaded((sentry) => sentry.setContext(key, value as Record<string, unknown>));
     }
   }, []);
 
   // Función para agregar tags
   const addTag = useCallback((key: string, value: string) => {
     if (import.meta.env.PROD) {
-      import('@sentry/react').then(({ setTag }) => {
-        setTag(key, value);
-      });
+      withSentryLoaded((sentry) => sentry.setTag(key, value));
     }
   }, []);
 

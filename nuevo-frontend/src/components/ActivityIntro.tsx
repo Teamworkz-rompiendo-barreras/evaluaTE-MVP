@@ -49,7 +49,7 @@ export default function ActivityIntro({
         </p>
         <ul className="list-disc list-inside space-y-1">
           <li>No hay respuestas incorrectas ni temporizadores.</li>
-          <li>Todas las actividades juntas llevan entre 15 y 30 minutos.</li>
+          <li>Todas las actividades juntas llevan entre 30 y 45 minutos. Puedes repartirlas en varios días.</li>
           <li>Puedes pausar y volver cuando quieras: tu progreso se guarda en este dispositivo.</li>
           <li>Puedes cambiar tu respuesta antes de guardarla, y también volver atrás después.</li>
         </ul>

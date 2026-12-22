@@ -559,7 +559,7 @@ app.add_middleware(
 
 ```python
 # ❌ VULNERABLE
-SECRET_KEY = "Teamworkz_Produccion_2026_Clave_Ultra_Segura_Y_Larga_987654321"
+SECRET_KEY = "[clave retirada del documento]"
 # Problemas: Predecible, fácil de memorizar, sin caracteres especiales
 
 # ✅ CORRECTO

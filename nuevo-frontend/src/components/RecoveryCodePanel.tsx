@@ -60,7 +60,7 @@ export function RecoveryCodeSave({
         pero tardará más.
       </p>
       <p
-        className="text-center text-xl font-bold tracking-widest bg-white dark:bg-gray-800 rounded-lg py-3 px-2 break-all"
+        className="text-center text-xl font-bold tracking-widest text-gray-900 dark:text-gray-100 bg-white dark:bg-gray-800 rounded-lg py-3 px-2 break-all"
         aria-label={`Tu código de recuperación es ${code.split('').join(' ')}`}
       >
         {code}

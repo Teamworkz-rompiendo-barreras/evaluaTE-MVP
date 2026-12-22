@@ -55,15 +55,40 @@ def create_access_token(data: dict, expires_delta: timedelta = None) -> str:
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
+def _session_still_valid(payload: dict) -> bool:
+    """Sesiones de cuenta: comprueba el corte de sesiones.
+
+    El JWT no guarda estado, así que una sesión emitida en el
+    registro (sin probar el correo) seguiría valiendo 7 días aunque
+    el dueño del correo ya hubiera entrado. Cada cuenta guarda una
+    versión de sesión y el token lleva la suya ("sv"): si no
+    coinciden, la sesión ya no sirve. Sin base de datos
+    no hay cuentas que proteger y la sesión se acepta.
+    """
+    sub = payload.get("sub") or ""
+    if not str(sub).startswith("acc_"):
+        return True
+    try:
+        from backend import accounts as acc
+    except ImportError:
+        import accounts as acc
+    engine = acc.get_engine()
+    if engine is None:
+        return True
+    return acc.session_is_current(engine, sub, payload.get("sv"))
+
+
 def decode_token_sub(token: str):
-    """Sub de un JWT válido, o None. Para endpoints opcionales (EV-23)."""
+    """Sub de un JWT válido y vigente, o None. Para endpoints opcionales (EV-23)."""
     if not token:
         return None
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        return payload.get("sub") or None
     except jwt.InvalidTokenError:
         return None
+    if not _session_still_valid(payload):
+        return None
+    return payload.get("sub") or None
 
 
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> str:
@@ -80,8 +105,16 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
                 detail="Token inválido: Ausencia de identificador de usuario.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        if not _session_still_valid(payload):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Sesión no válida. Accede con tu código.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
         return user_id
         
+    except HTTPException:
+        raise
     except jwt.ExpiredSignatureError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

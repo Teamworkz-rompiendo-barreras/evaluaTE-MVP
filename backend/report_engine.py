@@ -61,6 +61,10 @@ async def run_employability_analysis(
                 extracted = await extract_pdf_info(pdf_bytes)
                 cv_text = extracted.get("raw_text", "")
                 cv_text_anon = mask_pii_data(cv_text, candidate_name)
+                if not cv_text_anon.strip():
+                    # CV escaneado o sin texto: no hay nada que enviar
+                    # sin datos personales, así que no se usa la IA.
+                    raise ValueError("el CV no tiene texto extraíble")
 
                 prompt = PromptConfig.get_employability_report_prompt(
                     candidate_data={"fullName": "el candidato"},
@@ -76,7 +80,8 @@ async def run_employability_analysis(
                 )
 
                 api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-                ai_result = await analyze_multimodal_report(pdf_bytes, prompt, api_key=api_key)
+                # A la IA solo llega el texto sin datos de contacto, nunca el PDF.
+                ai_result = await analyze_multimodal_report(None, prompt, api_key=api_key)
 
                 if isinstance(ai_result, dict) and "error" not in ai_result:
                     analysis_result = ai_result
