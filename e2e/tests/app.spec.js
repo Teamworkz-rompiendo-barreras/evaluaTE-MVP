@@ -385,7 +385,7 @@ test('entrar con el código del correo, seguir sin CV, ver respuestas, cerrar se
   await page.locator('#code').fill(` ${code.slice(0, 3)} ${code.slice(3)} `);
   await expect(page.locator('#code')).toHaveValue(code);
   await page.locator('button[type=submit]').click();
-  await expect(page.getByRole('heading', { level: 1, name: /Guarda tu código nuevo/ })).toBeVisible();
+  // El correo ya se probó al registrarse: entra directa a las actividades.
   await page.waitForURL('**/games');
   await noOverflow(page, 'mis actividades');
 
