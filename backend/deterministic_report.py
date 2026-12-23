@@ -1389,7 +1389,7 @@ def generate_deterministic_report(
         **accion,
         "en_pocas_palabras": _easy_read(
             competencias_info["perfil_competencias"],
-            [a.strip() for a in ((prefs_data or {}).get("areas") or []) if isinstance(a, str) and a.strip()],
+            [a.strip() for a in (job_prefs.get("areas") or []) if isinstance(a, str) and a.strip()],
         ),
         "generado_sin_ia": True,
     }
