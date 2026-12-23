@@ -405,7 +405,10 @@ test('entrar con el código del correo, seguir sin CV, ver respuestas, cerrar se
   await expect(erase).toBeFocused();
   await erase.click();
   await page.getByRole('button', { name: 'Sí, borrar mis datos' }).click();
-  await page.waitForURL('**/register/contact');
+  // La página se recarga en el registro y confirma lo que ha pasado.
+  await expect(page.getByText('Hemos borrado tus datos.')).toBeVisible();
+  await expect(page).toHaveURL(/\/register\/contact$/);
+  await page.waitForLoadState('networkidle');
   expect(await completedGames(page)).toBe(0);
   // Tras borrar, lo que se escriba vuelve a guardarse en el dispositivo.
   const me = await request.get('/api/auth/me');
