@@ -443,7 +443,6 @@ export default function ReportBody({ report, candidateName, email, generatedAt, 
               toText(rol?.modalidad) ? `Modalidad: ${toText(rol?.modalidad)}` : '',
             ].filter(Boolean);
             const why = clean(rol?.por_que_encaja);
-            const demand = toText(rol?.demanda_laboral);
             return (
               <li key={idx} className={BOX}>
                 <h3 className="mb-1 text-gray-900">{toText(rol?.titulo)}</h3>
@@ -451,11 +450,6 @@ export default function ReportBody({ report, candidateName, email, generatedAt, 
                 {why && (
                   <p className="mb-2 text-base text-gray-800">
                     <strong>Por qué encaja.</strong> <Rich value={why} />
-                  </p>
-                )}
-                {demand && (
-                  <p className="text-base text-gray-800">
-                    <strong>Demanda.</strong> <Rich value={demand} />
                   </p>
                 )}
               </li>

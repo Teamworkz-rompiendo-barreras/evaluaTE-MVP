@@ -583,7 +583,7 @@ def test_sin_actividades_el_informe_lo_dice_y_no_habla_de_respuestas():
     assert "Todavía no hay actividades completadas" in report["interpretacion_global"]
     assert "Todavía no hay actividades completadas" in report["mensaje_final"]
     assert "tus respuestas en las actividades" not in report["resumen_ejecutivo"]
-    assert report["roles_recomendados"] == [] or all(r["nivel"] == "Junior" for r in report["roles_recomendados"])
+    assert report["roles_recomendados"] == [] or all(r["nivel"] == "De entrada" for r in report["roles_recomendados"])
 
 
 def test_puntuaciones_que_no_son_numeros_no_rompen_el_informe():

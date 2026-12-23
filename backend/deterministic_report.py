@@ -574,8 +574,8 @@ def _tier_key(score: int) -> str:
 
 
 def _puntuacion_global_tier(score: int) -> str:
-    """Clasificación interna (70/45). No se muestra: solo decide «Junior»
-    o «Mid-level» en los roles sugeridos, igual para todos ellos."""
+    """Clasificación interna (70/45). No se muestra: solo decide «De entrada»
+    o «Con autonomía» en los roles sugeridos, igual para todos ellos."""
     if score >= 70:
         return "alto"
     if score >= 45:
@@ -898,7 +898,7 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
 
     fortalezas_principales = [
         {
-            "nombre": c["nombre"].upper(),
+            "nombre": c["nombre"],
             "explicacion_practica": (
                 f"Evidencia sólida en {c['nombre'].lower()}: "
                 f"{c['_fortaleza'] or 'estrategias observables en las situaciones que conviene citar con un ejemplo real.'}"
@@ -909,7 +909,7 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
     if not fuertes and ranked:
         c = ranked[0]
         fortalezas_principales.append({
-            "nombre": c["nombre"].upper(),
+            "nombre": c["nombre"],
             "explicacion_practica": (
                 "Ninguna competencia alcanza todavía evidencia sólida. La evidencia comparativamente más clara "
                 f"está en {c['nombre'].lower()} ({_BAND_LABEL[c['_tier']]}): es un buen punto de partida para "
@@ -919,7 +919,7 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
 
     areas_mejora = [
         {
-            "nombre": c["nombre"].upper(),
+            "nombre": c["nombre"],
             "porque_afecta": (
                 f"Evidencia inicial en {c['nombre'].lower()}: "
                 f"{(c['_porque_afecta'] or 'sin apoyos, estas situaciones pueden quedar sin una vía clara; con ajustes concretos se sostienen mejor').rstrip('.')}."
@@ -944,7 +944,7 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
                 "no es motivo de alarma, y reforzarla ayuda a redondear el perfil."
             )
         areas_mejora.append({
-            "nombre": c["nombre"].upper(),
+            "nombre": c["nombre"],
             "porque_afecta": porque,
             "como_mejorar": "Sugerencias para seguir reforzando",
             "acciones_concretas": _competency_actions(c["_key"], c["nombre"]),
@@ -1006,13 +1006,13 @@ def _build_accion(job_prefs: Dict[str, Any], puntuacion_global: int, scores: Lis
     if needs:
         entornos_ideales.append("Entornos que contemplen: " + "; ".join(needs[:3]) + ".")
     entornos_ideales.append(
-        "Equipos con procesos claros, feedback frecuente y acompañamiento durante la incorporación."
+        "Equipos con procesos claros, comentarios frecuentes sobre tu trabajo y acompañamiento durante la incorporación."
     )
 
-    nivel = "Mid-level" if scores and _puntuacion_global_tier(puntuacion_global) == "alto" else "Junior"
+    nivel = "Con autonomía" if scores and _puntuacion_global_tier(puntuacion_global) == "alto" else "De entrada"
     encaje_nivel = (
         "Es un punto de partida razonable para puestos de entrada en este ámbito."
-        if nivel == "Junior" else
+        if nivel == "De entrada" else
         "Encaja con puestos que piden cierta autonomía en este ámbito, no solo de entrada."
     )
     roles_recomendados = []
@@ -1029,7 +1029,7 @@ def _build_accion(job_prefs: Dict[str, Any], puntuacion_global: int, scores: Lis
                 "en la mayoría de sus puestos; por eso la modalidad figura como presencial."
             )
         roles_recomendados.append({
-            "titulo": f"Especialista en {area}" if nivel == "Mid-level" else f"Auxiliar/Especialista Junior en {area}",
+            "titulo": f"Especialista en {area}" if nivel == "Con autonomía" else f"Auxiliar en {area}",
             "nivel": nivel,
             "modalidad": modalidad,
             "por_que_encaja": por_que_encaja,
@@ -1118,7 +1118,7 @@ def _build_accion(job_prefs: Dict[str, Any], puntuacion_global: int, scores: Lis
     if pivot:
         recursos_adicionales = [{
             "nombre": "Formación en atención al cliente digital y venta online (Coursera, edX o Google Actívate)",
-            "tipo": "FORMACIÓN HABILITANTE",
+            "tipo": "Formación habilitante",
             "descripcion": (
                 f"Refuerza lo necesario para la alternativa en remoto propuesta en {areas[0].lower()}: atención "
                 "al cliente, venta consultiva y herramientas digitales. Coursera (coursera.org), edX (edx.org) y "
@@ -1128,7 +1128,7 @@ def _build_accion(job_prefs: Dict[str, Any], puntuacion_global: int, scores: Lis
     else:
         recursos_adicionales = [{
             "nombre": f"Formación digital gratuita aplicable a {areas[0]} (Google Actívate y Coursera)",
-            "tipo": "FORMACIÓN HABILITANTE",
+            "tipo": "Formación habilitante",
             "descripcion": (
                 "Google Actívate (activate.withgoogle.com) y Coursera (coursera.org) ofrecen formación online "
                 f"gratuita con certificado en habilidades digitales aplicables a {areas[0].lower()}."
@@ -1136,7 +1136,7 @@ def _build_accion(job_prefs: Dict[str, Any], puntuacion_global: int, scores: Lis
         }]
     recursos_adicionales.append({
         "nombre": "Orientación laboral y bolsa de empleo de Fundación ONCE / Fundación Universia",
-        "tipo": "FORMACIÓN COMPLEMENTARIA",
+        "tipo": "Formación complementaria",
         "descripcion": (
             "Fundación ONCE (fundaciononce.es) y Fundación Universia (fundacionuniversia.net) ofrecen orientación "
             "laboral gratuita y una bolsa de empleo específica para personas con discapacidad."
@@ -1144,7 +1144,7 @@ def _build_accion(job_prefs: Dict[str, Any], puntuacion_global: int, scores: Lis
     })
     recursos_adicionales.append({
         "nombre": "Simulacro de entrevista con el SEPE o con Teamworkz",
-        "tipo": "DESARROLLO DE HABILIDAD ESPECÍFICA",
+        "tipo": "Práctica de una habilidad",
         "descripcion": (
             "El Servicio Público de Empleo Estatal (sepe.es) y el equipo de Teamworkz ofrecen orientación "
             "laboral y simulacros de entrevista gratuitos, útiles para convertir los resultados de este informe "
