@@ -286,6 +286,25 @@ test('estructura común: saltar al contenido, una región principal, un h1 y foc
     await page.goto(path, { waitUntil: 'networkidle' });
     await noOverflow(page, `${path} a 320 px`);
   }
+  // A 320 px y con la letra al doble, el panel de tamaño cabe entero
+  // en pantalla y Escape devuelve el foco a su botón.
+  await page.goto('/', { waitUntil: 'networkidle' });
+  const zoomButton = page.getByRole('button', { name: /tamaño del texto/i });
+  await zoomButton.click();
+  const bigger = page.getByRole('button', { name: 'Texto más grande' });
+  for (let i = 0; i < 10; i += 1) await bigger.click();
+  await expect(page.locator('#panel-tamano-texto')).toContainText('200');
+  for (const name of ['Texto más pequeño', 'Texto más grande']) {
+    const box = await page.getByRole('button', { name }).boundingBox();
+    expect(box.x, ` dentro por la izquierda`).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, ` dentro por la derecha`).toBeLessThanOrEqual(320);
+  }
+  await noOverflow(page, 'portada a 320 px y 200 %');
+  await page.keyboard.press('Escape');
+  await expect(zoomButton).toBeFocused();
+  // El enlace del aviso de cookies lleva a su apartado de la política.
+  await page.goto('/privacidad#cookies', { waitUntil: 'networkidle' });
+  await expect(page.locator('#cookies')).toBeFocused();
 });
 
 test('formularios: los errores se anuncian, se enlazan al campo y no borran lo escrito', async ({ page }) => {
@@ -330,9 +349,16 @@ test('entrar con el código del correo, seguir sin CV, ver respuestas, cerrar se
   // Cerrar sesión desde la cabecera y volver a entrar con el código.
   await page.waitForTimeout(1500);
   await page.getByRole('button', { name: 'Cerrar sesión' }).click();
+  // Cerrar sesión espera al guardado y avisa al servidor: o lleva al acceso,
+  // o pregunta antes si queda algo sin subir (y entonces el aviso tiene el foco).
   const anyway = page.getByRole('button', { name: /Cerrar sesión de todos modos/ });
-  if (await anyway.count()) await anyway.click();
-  await page.goto('/acceso', { waitUntil: 'networkidle' });
+  await Promise.race([page.waitForURL('**/acceso'), anyway.waitFor()]);
+  if (await anyway.count()) {
+    await expect(page.getByRole('alertdialog')).toBeFocused();
+    await anyway.click();
+  }
+  await page.waitForURL('**/acceso');
+  await page.waitForLoadState('networkidle');
   await page.fill('#email', email);
   const [sent] = await Promise.all([
     page.waitForResponse((r) => r.url().includes('/api/auth/request-code')),
