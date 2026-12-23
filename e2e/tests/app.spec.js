@@ -233,7 +233,7 @@ test('recorrido completo: registro, 10 actividades, CV, informe y PDF', async ({
   expect([...problems], problems.join('\n')).toEqual([]);
 });
 
-test('acceso con código: cierra la sesión anterior y da un código de recuperación nuevo', async ({ page, request }) => {
+test('acceso con código: entra sin cambiar el código de recuperación', async ({ page, request }) => {
   await rejectCookies(page);
   const email = `acceso${Date.now()}@example.com`;
   await register(page, email);
@@ -247,13 +247,13 @@ test('acceso con código: cierra la sesión anterior y da un código de recupera
   const verified = await request.post('/api/auth/verify-code', { data: { email, code } });
   expect(verified.ok()).toBeTruthy();
   const body = await verified.json();
-  expect(body.recovery_code).toMatch(/^EVR-/);
-  expect(body.recovery_code).not.toBe(firstCode);
-
-  // La sesión del registro deja de valer; la nueva sí vale.
-  expect(oldToken, "la sesión del registro debe estar guardada en el navegador").toBeTruthy();
-  const stale = await request.get('/api/auth/me', { headers: { Authorization: `Bearer ${oldToken}` } });
-  expect(stale.status()).toBe(401);
+  // El correo ya se probó al registrarse: entrar de nuevo no cambia el
+  // código de recuperación ni cierra la sesión que había.
+  expect(body.recovery_code).toBeUndefined();
+  expect(firstCode).toMatch(/^EVR-/);
+  expect(oldToken, 'la sesión del registro debe estar guardada en el navegador').toBeTruthy();
+  const previous = await request.get('/api/auth/me', { headers: { Authorization: `Bearer ${oldToken}` } });
+  expect(previous.status()).toBe(200);
   const fresh = await request.get('/api/auth/me', { headers: { Authorization: `Bearer ${body.access_token}` } });
   expect(fresh.status()).toBe(200);
 });
@@ -386,8 +386,7 @@ test('entrar con el código del correo, seguir sin CV, ver respuestas, cerrar se
   await expect(page.locator('#code')).toHaveValue(code);
   await page.locator('button[type=submit]').click();
   await expect(page.getByRole('heading', { level: 1, name: /Guarda tu código nuevo/ })).toBeVisible();
-  a11y.push(...await audit(page, 'acceso, código de recuperación nuevo'));
-  await confirmRecoveryCodeTo(page, '**/games');
+  await page.waitForURL('**/games');
   await noOverflow(page, 'mis actividades');
 
   // Una actividad entera y sus respuestas.
