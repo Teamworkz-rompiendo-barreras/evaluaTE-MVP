@@ -42,7 +42,7 @@ const GameScenePage: React.FC = () => {
     (state) => isCvStepResolved(state.personal),
   );
   const audioEnabled = useAppSelector((state) => state.accessibility.audioAssistiveMode);
-  const { saveStatus } = useAuth();
+  const { saveStatus, saveNow } = useAuth();
 
   const routeGame = id ? getGameById(id) : undefined;
   const allowed = Boolean(id && routeGame && canOpenGame(id, completedGames));
@@ -67,6 +67,12 @@ const GameScenePage: React.FC = () => {
   const isCompleted = Boolean(id && completedGames.includes(id));
   const isCompletionScreen =
     ready && (currentScene?.id === COMPLETE_SCENE_ID || (!currentScene && isCompleted));
+
+  // Al terminar la actividad se sube al momento, sin esperar la calma
+  // de 2 s: cerrar justo después de la última respuesta no pierde nada.
+  useEffect(() => {
+    if (isCompletionScreen && isCompleted) saveNow();
+  }, [isCompletionScreen, isCompleted, saveNow]);
 
   // Al responder la última situación la actividad queda terminada
   // ahí mismo, sin más pasos.

@@ -81,6 +81,13 @@ interface AuthState {
    */
   saveStatus: SaveStatus;
   /**
+   * Sube ahora lo pendiente, sin esperar la calma de 2 s. Se usa al
+   * terminar una actividad: cerrar la pestaña justo después de la
+   * última respuesta no debe perder la subida. El resultado se lee
+   * en `saveStatus` y los fallos se reintentan solos.
+   */
+  saveNow: () => void;
+  /**
    * EV-33: sincroniza ahora con la cuenta (refresca /me para
    * conocer sus canales) y devuelve true si la recuperación
    * quedó completada (el servidor ya guarda el estado propio).
@@ -321,6 +328,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             keepalive: body.length < 60_000,
           });
           if (resp.status === 401) expireSession(tok);
+          // El cuerpo se lee aunque no se use: una respuesta sin leer
+          // retiene su conexión y, tras varias subidas, el navegador
+          // deja las siguientes en cola sin llegar al servidor.
+          await resp.text().catch(() => '');
           return resp.ok;
         } catch {
           return false;
@@ -1093,7 +1104,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     bumpStreak(emptyStreak());
   }, [accountSync, bumpStreak]);
 
+  const saveNow = useCallback(() => { flushNowRef.current?.(); }, []);
+
   const value: AuthState = {
+    saveNow,
     account,
     token,
     legacy,

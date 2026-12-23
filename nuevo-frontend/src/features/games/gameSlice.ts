@@ -1,3 +1,4 @@
+import { restoreGameLogs } from './gameLogsRecovery';
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { GameLog, SoftSkill } from '../../types/game';
 
@@ -27,7 +28,12 @@ const gameSlice = createSlice({
       return {
         currentGameId: typeof p.currentGameId === 'string' ? p.currentGameId : null,
         completedGames: Array.isArray(p.completedGames) ? p.completedGames : [],
-        gameLogs: p.gameLogs && typeof p.gameLogs === 'object' && !Array.isArray(p.gameLogs) ? p.gameLogs : {},
+        // Si la cuenta trae una actividad hecha con sus respuestas vacías,
+        // se recuperan de la copia que guarda cada competencia.
+        gameLogs: restoreGameLogs({
+          gameLogs: p.gameLogs && typeof p.gameLogs === 'object' && !Array.isArray(p.gameLogs) ? p.gameLogs : {},
+          softSkills: Array.isArray(p.softSkills) ? p.softSkills : [],
+        }),
         softSkills: Array.isArray(p.softSkills) ? p.softSkills : [],
       };
     },

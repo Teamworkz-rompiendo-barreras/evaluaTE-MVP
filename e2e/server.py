@@ -10,12 +10,17 @@ que en producción.
 import json
 import mimetypes
 import re
+import tempfile
 from pathlib import Path
 
 from fastapi import Request
 from fastapi.responses import FileResponse, Response
 
-from backend.main import app
+# Cada arranque usa una base SQLite nueva: los límites por hora (códigos
+# por correo y por IP) no se arrastran de una pasada a la siguiente.
+tempfile.tempdir = tempfile.mkdtemp(prefix="evaluate-e2e-")
+
+from backend.main import app  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "nuevo-frontend" / "dist"

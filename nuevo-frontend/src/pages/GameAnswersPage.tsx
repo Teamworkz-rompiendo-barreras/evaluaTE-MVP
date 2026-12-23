@@ -1,11 +1,12 @@
 // src/pages/GameAnswersPage.tsx
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { Check } from 'lucide-react';
 import { useAppSelector } from '../app/hooks';
 import { getGameById } from '../data/games';
 import { seededShuffle } from '../utils/shuffle';
 import { usePageTitle } from '../hooks/usePageTitle';
+import { logsForGame } from '../features/games/gameLogsRecovery';
 
 /**
  * Respuestas de una actividad, solo para leerlas: cada situación con
@@ -14,7 +15,10 @@ import { usePageTitle } from '../hooks/usePageTitle';
 const GameAnswersPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const game = id ? getGameById(id) : undefined;
-  const logs = useAppSelector((state) => (id ? state.game.gameLogs[id] : undefined)) ?? [];
+  // Si faltan las respuestas pero la copia de la competencia las
+  // conserva, se muestran desde ahí.
+  const gameState = useAppSelector((state) => state.game);
+  const logs = useMemo(() => (id ? logsForGame(gameState, id) : []), [gameState, id]);
   const isCompleted = useAppSelector((state) =>
     id ? state.game.completedGames.includes(id) : false,
   );

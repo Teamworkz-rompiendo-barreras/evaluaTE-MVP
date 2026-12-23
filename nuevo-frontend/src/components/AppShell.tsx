@@ -4,6 +4,7 @@ import { Minus, Moon, Plus, Sun, Volume2 } from 'lucide-react';
 import logo from '../assets/logo-teamworkz.webp';
 import { useAppDispatch, useAppSelector } from '../app/hooks';
 import { toggleAudioAssistiveMode } from '../app/accessibilitySlice';
+import { persistor } from '../app/store';
 import { useAuth } from '../context/AuthContext';
 import { canSpeak, speak, stopSpeaking } from '../utils/speech';
 
@@ -86,6 +87,8 @@ function AccessibilityControls() {
     if (audio) stopSpeaking();
     else speak('Lectura en voz alta activada. En las actividades verás botones para escuchar cada texto.');
     dispatch(toggleAudioAssistiveMode());
+    // Se guarda al momento: recargar justo después no pierde el ajuste.
+    void persistor.flush();
   };
 
   return (
