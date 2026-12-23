@@ -434,3 +434,19 @@ test('servidor: un archivo que no existe da 404 y la API contesta con texto', as
   const unknown = await request.post('/api/auth/request-code', { data: { email: `nadie${Date.now()}@example.com` } });
   expect(unknown.ok()).toBeTruthy();
 });
+
+test('sesión que ya no vale: lleva al acceso y no deja peticiones abiertas', async ({ page }) => {
+  await rejectCookies(page);
+  await register(page, `caducada${Date.now()}@example.com`);
+  await confirmRecoveryCode(page);
+  await fillPreferences(page);
+  await page.waitForTimeout(1500);
+  const token = await page.evaluate(() => Object.values(localStorage).find((v) => /^eyJ/.test(v)) || Object.values(sessionStorage).find((v) => /^eyJ/.test(v)));
+  // Borrar los datos desde otro sitio invalida la sesión de este navegador.
+  const erased = await page.request.delete('/api/account/data', { headers: { Authorization: `Bearer ${token}` } });
+  expect(erased.status()).toBe(200);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForURL('**/acceso');
+  await page.waitForLoadState('networkidle', { timeout: 15_000 });
+  await expect(page.getByText(/Tu sesión ha caducado/)).toBeVisible();
+});

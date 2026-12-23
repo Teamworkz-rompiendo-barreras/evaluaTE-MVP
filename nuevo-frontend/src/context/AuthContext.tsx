@@ -162,8 +162,13 @@ function readUnsavedMark(accountId: string): number | null {
 // instancia sana. EV-40: nunca desde la caché (lo garantiza apiFetch).
 const SESSION_TIMEOUT_MS = 12000;
 
-function sessionFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
-  return apiFetch(path, { ...init, token, timeoutMs: SESSION_TIMEOUT_MS });
+async function sessionFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
+  const resp = await apiFetch(path, { ...init, token, timeoutMs: SESSION_TIMEOUT_MS });
+  if (resp.ok) return resp;
+  // El rechazo se lee siempre entero: una respuesta sin leer deja la
+  // petición abierta en el navegador.
+  const body = await resp.text().catch(() => '');
+  return new Response(body || null, { status: resp.status, headers: resp.headers });
 }
 
 // Al cerrar sesión: espera máxima a la subida en vuelo y al aviso al
