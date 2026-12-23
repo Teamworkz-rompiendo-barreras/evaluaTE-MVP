@@ -339,7 +339,7 @@ test('volver al paso 1 no pierde lo escrito en el paso 2', async ({ page }) => {
   await page.fill('#jobPreferences', 'almacén');
   await page.selectOption('#workMode', 'presencial');
   await page.getByRole('link', { name: 'Volver al paso 1' }).click();
-  await page.getByRole('button', { name: 'Seguir al paso 2' }).click();
+  await page.getByRole('button', { name: 'Seguir al paso 2', exact: true }).click();
   await expect(page.locator('#jobPreferences')).toHaveValue('almacén');
   await expect(page.locator('#workMode')).toHaveValue('presencial');
 });
