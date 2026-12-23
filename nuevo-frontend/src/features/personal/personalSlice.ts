@@ -222,14 +222,6 @@ export const personalSlice = createSlice({
       }
     },
 
-    // Quita el currículum para elegir otro o seguir sin él.
-    clearCV(state) {
-      state.cvFile = null;
-      state.cvAnalysis = undefined;
-      state.cvSkipped = false;
-      delete state.report;
-    },
-
     // Seguir sin currículum.
     skipCV(state) {
       if (state.cvFile !== null) {
@@ -279,10 +271,6 @@ export const personalSlice = createSlice({
       },
     },
 
-    clearReport(state) {
-      delete state.report;
-    },
-
     // Reinicia todo el estado
     resetPersonalState() {
       return initialState;
@@ -304,11 +292,9 @@ export const {
   saveContact,
   savePreferences,
   saveCV,
-  clearCV,
   skipCV,
   saveSoftSkills,
   saveReport,
-  clearReport,
   resetPersonalState,
 } = personalSlice.actions;
 

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { useAppDispatch } from '../app/hooks';
 import { resetEvaluationState, wipeLocalEvaluation } from '../utils/evaluationReset';
 import { apiFetch } from '../utils/api';
+import { setFlashNotice } from '../utils/flashNotice';
 import { clearToken, getStoredToken, getTokenInfo } from '../utils/session';
 import { useAuth } from '../context/AuthContext';
 
@@ -14,7 +14,6 @@ import { useAuth } from '../context/AuthContext';
  */
 export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () => void }) {
   const dispatch = useAppDispatch();
-  const navigate = useNavigate();
   const { invalidateSyncToken } = useAuth();
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -31,6 +30,14 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
   }, [confirming]);
 
   const cancel = () => setConfirming(false);
+
+  // Se sale recargando la página, como al cerrar sesión: no queda nada
+  // de la evaluación en memoria y ninguna redirección de la ruta
+  // protegida, que acaba de quedarse sin sesión, puede adelantarse.
+  const leaveTo = (path: string, notice: 'datos-borrados' | 'borrado-local') => {
+    setFlashNotice(notice);
+    window.location.assign(path);
+  };
 
   const handleDelete = async () => {
     setDeleteError('');
@@ -57,9 +64,8 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
         resetEvaluationState(dispatch);
         clearToken();
         await wipeLocalEvaluation();
-        setDeleting(false);
         onDeleted?.();
-        navigate('/acceso', { state: { notice: 'borrado-local' } });
+        leaveTo('/acceso', 'borrado-local');
         return;
       }
       if (!deleted) {
@@ -72,15 +78,13 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
       // debounce ni sincronización en vuelo recrea el snapshot.
       invalidateSyncToken(token);
     }
-    // Primero se sale de la pantalla: si se limpiara antes la sesión, la
-    // ruta protegida mandaría al acceso a mitad del borrado.
-    navigate('/register/contact', { state: { deleted: true } });
     resetEvaluationState(dispatch);
     // La salida es completa también en memoria: sin token, el
     // contexto de sesión deja de mostrar la cuenta borrada.
     clearToken();
     onDeleted?.();
     await wipeLocalEvaluation();
+    leaveTo('/register/contact', 'datos-borrados');
   };
 
   if (!confirming) {

@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { RecoveryCodeSave } from '../components/RecoveryCodePanel';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { apiFetch } from '../utils/api';
+import { clearFlashNotice, readFlashNotice } from '../utils/flashNotice';
 import { EMAIL_PATTERN } from '../utils/validation';
 
 type Field = 'email' | 'code' | 'recovery_code';
@@ -47,7 +48,10 @@ export default function LoginPage() {
   const firstRender = useRef(true);
 
   // Se llega así tras borrar los datos con la sesión ya caducada.
-  const deletedLocalOnly = (location.state as { notice?: unknown } | null)?.notice === 'borrado-local';
+  const [deletedLocalOnly] = useState(() => readFlashNotice() === 'borrado-local');
+  useEffect(() => {
+    if (deletedLocalOnly) clearFlashNotice();
+  }, [deletedLocalOnly]);
   const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
   const destination = from && from !== '/acceso' ? from : '/games';
 

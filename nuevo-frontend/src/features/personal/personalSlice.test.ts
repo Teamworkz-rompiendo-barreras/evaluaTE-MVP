@@ -8,10 +8,8 @@ import {
   startSession,
   savePreferences,
   saveCV,
-  clearCV,
   skipCV,
   saveReport,
-  clearReport,
   computeRegistrationCompleted,
   hasJobPreferences,
   isCvStepResolved,
@@ -41,7 +39,6 @@ test('saveReport guarda el informe como completado y con fecha', () => {
   assert.deepEqual(state.report?.report, { resumen: 'ok' });
   const at = Date.parse(state.report?.generatedAt ?? '');
   assert.ok(at >= before && at <= Date.now());
-  assert.equal(reduce(state, clearReport()).report, undefined);
 });
 
 test('cambiar una respuesta retira el informe guardado', () => {
@@ -64,15 +61,6 @@ test('saveCV anula «seguir sin currículum»', () => {
   let state = reduce(initial(), skipCV());
   assert.equal(state.cvSkipped, true);
   state = reduce(state, saveCV(CV));
-  assert.equal(state.cvSkipped, false);
-});
-
-test('clearCV quita el documento, el informe y la marca de seguir sin CV', () => {
-  let state = reduce(initial(), saveCV(CV));
-  state = reduce(state, saveReport({ resumen: 'ok' }));
-  state = reduce(state, clearCV());
-  assert.equal(state.cvFile, null);
-  assert.equal(state.report, undefined);
   assert.equal(state.cvSkipped, false);
 });
 

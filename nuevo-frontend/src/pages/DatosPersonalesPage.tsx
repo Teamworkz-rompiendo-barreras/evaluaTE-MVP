@@ -5,10 +5,11 @@ import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector } from '../app/hooks';
 import type { RootState } from '../app/store';
 import { saveContact, startSession } from '../features/personal/personalSlice';
-import { useLocation, useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { LoadingScreen } from '../components/AppShell';
 import { EMAIL_PATTERN, cleanName } from '../utils/validation';
 import { apiErrorMessage, apiFetch } from '../utils/api';
+import { clearFlashNotice, readFlashNotice } from '../utils/flashNotice';
 import { contactKeyFor, contactsContradict, contactsMatch, newSessionId, storeToken, getStoredToken, getTokenInfo, clearToken } from '../utils/session';
 import { resetEvaluationState, wipeLocalEvaluation } from '../utils/evaluationReset';
 import { buildSnapshot } from '../utils/progressSync';
@@ -36,14 +37,11 @@ const DatosPersonalesPage: React.FC = () => {
   usePageTitle('Tus datos · Paso 1 de 2 · EvalúaTE');
   const dispatch = useAppDispatch();
   const store = useStore<RootState>();
-  const location = useLocation();
-  // Se llega aquí con esta marca justo después de borrar los datos.
-  const justDeleted = (location.state as { deleted?: unknown } | null)?.deleted === true;
+  // Se llega aquí con este aviso justo después de borrar los datos.
+  const [justDeleted] = useState(() => readFlashNotice() === 'datos-borrados');
   useEffect(() => {
-    if (!justDeleted) return;
-    const timer = window.setTimeout(() => document.querySelector<HTMLElement>('#contenido h1')?.focus(), 80);
-    return () => window.clearTimeout(timer);
-  }, [justDeleted, location.key]);
+    if (justDeleted) clearFlashNotice();
+  }, [justDeleted]);
   const navigate = useNavigate();
   const current = useAppSelector(state => state.personal);
   const completedGames = useAppSelector(state => state.game.completedGames);
