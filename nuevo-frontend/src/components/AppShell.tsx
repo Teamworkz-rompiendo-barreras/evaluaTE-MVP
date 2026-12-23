@@ -327,6 +327,7 @@ export function LoadingScreen({ label = 'Cargando…' }: { label?: string }) {
 
 /** Armazón común: saltar al contenido, cabecera, contenido y pie. */
 export default function AppShell({ children, banner }: { children: ReactNode; banner?: ReactNode }) {
+  const { leaving } = useAuth();
   return (
     <div className="flex min-h-screen flex-col">
       <a
@@ -343,7 +344,7 @@ export default function AppShell({ children, banner }: { children: ReactNode; ba
       {banner}
       <AppHeader />
       <main id="contenido" tabIndex={-1} className="flex-1">
-        {children}
+        {leaving ? <LoadingScreen label={leaving} /> : children}
       </main>
       <AppFooter />
     </div>

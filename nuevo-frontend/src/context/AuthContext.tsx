@@ -124,6 +124,13 @@ interface AuthState {
    * ese `version` para que el guardado siguiente no choque con un 409.
    */
   noteServerVersion: (version: number) => void;
+  /**
+   * Texto mientras se sale recargando la página (cerrar sesión, borrar
+   * datos) o null. Mientras tanto no se pinta ninguna pantalla: lo que
+   * se escribiera se perdería al recargar.
+   */
+  leaving: string | null;
+  beginLeaving: (label: string) => void;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -162,8 +169,13 @@ function readUnsavedMark(accountId: string): number | null {
 // instancia sana. EV-40: nunca desde la caché (lo garantiza apiFetch).
 const SESSION_TIMEOUT_MS = 12000;
 
-function sessionFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
-  return apiFetch(path, { ...init, token, timeoutMs: SESSION_TIMEOUT_MS });
+async function sessionFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
+  const resp = await apiFetch(path, { ...init, token, timeoutMs: SESSION_TIMEOUT_MS });
+  if (resp.ok) return resp;
+  // El rechazo se lee siempre entero: una respuesta sin leer deja la
+  // petición abierta en el navegador.
+  const body = await resp.text().catch(() => '');
+  return new Response(body || null, { status: resp.status, headers: resp.headers });
 }
 
 // Al cerrar sesión: espera máxima a la subida en vuelo y al aviso al
@@ -237,6 +249,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [legacy, setLegacy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [expired, setExpired] = useState(false);
+  const [leaving, setLeaving] = useState<string | null>(null);
+  // Al volver atrás, el navegador puede restaurar la página tal como
+  // quedó al salir: sin esto se quedaría en el aviso de espera.
+  useEffect(() => {
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) setLeaving(null); };
+    window.addEventListener('pageshow', restore);
+    return () => window.removeEventListener('pageshow', restore);
+  }, []);
   const [recoveryNeeded, setRecoveryNeeded] = useState(false);
   const [syncPending, setSyncPending] = useState(false);
   const [identityVerified, setIdentityVerified] = useState(false);
@@ -1123,6 +1143,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         return false;
       }
     }
+    setLeaving('Cerrando sesión…');
     // El servidor invalida los tokens de la cuenta: uno copiado de
     // este dispositivo deja de valer. Antes se espera a la subida en
     // vuelo (con `force` no se ha esperado arriba), para que el token
@@ -1200,6 +1221,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     signOut,
     invalidateSyncToken,
     noteServerVersion,
+    leaving,
+    beginLeaving: setLeaving,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

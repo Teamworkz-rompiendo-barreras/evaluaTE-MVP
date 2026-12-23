@@ -14,7 +14,7 @@ import { useAuth } from '../context/AuthContext';
  */
 export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () => void }) {
   const dispatch = useAppDispatch();
-  const { invalidateSyncToken } = useAuth();
+  const { invalidateSyncToken, beginLeaving } = useAuth();
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -61,6 +61,7 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
       if (expired) {
         // Sesión caducada: reintentar daría siempre el mismo error. Se
         // borra lo de este dispositivo y se explica cómo borrar el resto.
+        beginLeaving('Borrando tus datos…');
         resetEvaluationState(dispatch);
         clearToken();
         await wipeLocalEvaluation();
@@ -78,6 +79,7 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
       // debounce ni sincronización en vuelo recrea el snapshot.
       invalidateSyncToken(token);
     }
+    beginLeaving('Borrando tus datos…');
     resetEvaluationState(dispatch);
     // La salida es completa también en memoria: sin token, el
     // contexto de sesión deja de mostrar la cuenta borrada.
