@@ -1,5 +1,5 @@
 // src/pages/GameScenePage.tsx
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 
 import { useParams, useNavigate } from 'react-router-dom'
 import { useSelector, useDispatch } from 'react-redux'
@@ -16,6 +16,7 @@ import { usePageTitle } from '../hooks/usePageTitle'
 import ActivityIntro from '../components/ActivityIntro'
 import { removeLastGameLog } from '../features/games/gameSlice'
 import { shouldStartGame } from '../utils/gameNavigation'
+import { useAuth } from '../context/AuthContext'
 
 const GameScenePage: React.FC = () => {
   const { id } = useParams<{ id: string }>()
@@ -37,6 +38,15 @@ const GameScenePage: React.FC = () => {
   const accessibility = useSelector((state: RootState) => state.accessibility)
   const completedGames = useSelector((state: RootState) => state.game.completedGames)
   const personal = useSelector((state: RootState) => state.personal)
+  const { saveNow } = useAuth()
+  // Guardado verificado al terminar: 'saving' hasta que el
+  // servidor confirma; si falla, error visible con reintento.
+  // No se afirma «guardadas» antes de esa confirmación.
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const saveAttemptedFor = useRef<string | null>(null)
+  const currentGameLogs = useSelector((state: RootState) => (id ? state.game.gameLogs[id] : undefined))
+  const gameLogsRef = useRef(currentGameLogs)
+  gameLogsRef.current = currentGameLogs
 
   // Variables auxiliares para la UI
   const allGamesCount = 10;
@@ -84,6 +94,31 @@ const GameScenePage: React.FC = () => {
     }
   }, [currentGame, currentScene, completedGames, markGameComplete]);
 
+  // Al llegar al cierre con la actividad marcada terminada, el
+  // guardado se verifica en el servidor en el acto (no solo el
+  // debounce de 2 s: cerrar rápido tras la última escena podía
+  // perder la subida y la actividad quedaba sin respuestas).
+  const completionSaveKey = currentGame && completedGames.includes(currentGame.id)
+    ? `${currentGame.id}:${(gameLogsRef.current ?? []).length}`
+    : null
+  useEffect(() => {
+    if (!isCompletionScreen || !completionSaveKey) return
+    if (saveAttemptedFor.current === completionSaveKey) return
+    saveAttemptedFor.current = completionSaveKey
+    setSaveState('saving')
+    let cancelled = false
+    saveNow().then((ok) => {
+      if (!cancelled) setSaveState(ok ? 'saved' : 'error')
+    })
+    return () => { cancelled = true }
+  }, [isCompletionScreen, completionSaveKey, saveNow])
+
+  const retrySave = () => {
+    saveAttemptedFor.current = null
+    setSaveState('saving')
+    saveNow().then((ok) => setSaveState(ok ? 'saved' : 'error'))
+  }
+
   // Sin escenas y sin completar (estado heredado): volver al menú,
   // salvo que toque mostrar el aviso de "falta adjuntar CV". Una
   // actividad completada muestra su pantalla de cierre, no salta sola.
@@ -116,6 +151,9 @@ const GameScenePage: React.FC = () => {
 
   const handleChangePreviousAnswer = () => {
     if (id) dispatch(removeLastGameLog(id))
+    // Al re-completar, el guardado debe verificarse otra vez.
+    saveAttemptedFor.current = null
+    setSaveState('idle')
   }
 
   // Detectar si es la primera escena
@@ -260,8 +298,21 @@ const GameScenePage: React.FC = () => {
               Actividad terminada
             </h2>
             <p role="status" className="text-lg text-gray-700 dark:text-gray-200 mb-2">
-              Tus respuestas están guardadas.
+              {saveState === 'saved'
+                ? 'Tus respuestas están guardadas.'
+                : saveState === 'error'
+                  ? 'No hemos podido guardar tus respuestas en tu cuenta todavía. Siguen en este dispositivo: pulsa «Reintentar guardado» antes de salir.'
+                  : 'Guardando tus respuestas en tu cuenta…'}
             </p>
+            {saveState === 'error' && (
+              <button
+                type="button"
+                onClick={retrySave}
+                className="mb-4 bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
+              >
+                Reintentar guardado
+              </button>
+            )}
             <p className="text-gray-600 dark:text-gray-300 mb-6">
               {allDoneAfterThis
                 ? 'Has completado las 10 actividades. El siguiente paso es adjuntar tu currículum para generar tu informe.'

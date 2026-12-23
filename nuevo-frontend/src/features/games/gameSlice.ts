@@ -1,5 +1,7 @@
-import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { GameLog, SoftSkill } from '../../types/game';
+import { createSlice } from '@reduxjs/toolkit';
+import type { PayloadAction } from '@reduxjs/toolkit';
+import type { GameLog, SoftSkill } from '../../types/game.ts';
+import { restoreGameLogs } from './gameLogsRecovery.ts';
 
 interface GameState {
   currentGameId: string | null;
@@ -23,7 +25,14 @@ const gameSlice = createSlice({
   reducers: {
     // EV-15: hidrata el estado desde la cuenta (el servidor manda).
     hydrateGameState: (_state, action: PayloadAction<Partial<GameState>>) => {
-      return { ...initialState, ...action.payload };
+      const hydrated = { ...initialState, ...action.payload };
+      // Caso Aida (2026-12-23): si el snapshot trae la actividad
+      // completada pero gameLogs vacío (borrado al reabrir con el
+      // código anterior a la #188), las respuestas se restauran
+      // desde la copia de softSkills y la siguiente sincronización
+      // deja la cuenta reparada en la base de datos.
+      hydrated.gameLogs = restoreGameLogs(hydrated);
+      return hydrated;
     },
 
     updateGameProgress: (state, action: PayloadAction<{ currentGameId: string }>) => {
@@ -80,11 +89,6 @@ const gameSlice = createSlice({
       state.currentGameId = null;
     },
 
-    resetGameLogs: (state, action: PayloadAction<string>) => {
-      // Limpia los logs del juego indicado
-      delete state.gameLogs[action.payload];
-    },
-
     // EV-06: respuesta reversible — retirar la última respuesta para
     // volver a responder esa escena.
     removeLastGameLog: (state, action: PayloadAction<string>) => {
@@ -106,7 +110,6 @@ export const {
   addAdaptation,
   resetGameState,
   clearCurrentGame,
-  resetGameLogs,
   removeLastGameLog
 } = gameSlice.actions;
 

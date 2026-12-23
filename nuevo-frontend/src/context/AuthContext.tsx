@@ -88,6 +88,15 @@ interface AuthState {
    */
   syncNow: (knownAccount?: Account | null) => Promise<boolean>;
   /**
+   * Guardado verificado inmediato del estado local ya probado
+   * propio, sin re-hidratar antes (hidratar podría pisar lo
+   * recién hecho con el snapshot anterior del servidor). Al
+   * terminar una actividad no basta el debounce de 2 s: un
+   * cierre rápido tras la última escena perdía la subida.
+   * Devuelve true solo si el servidor ya guarda este estado.
+   */
+  saveNow: () => Promise<boolean>;
+  /**
    * EV-39: adopta la cuenta que el servidor acaba de confirmar
    * (respuesta del registro paso 1) antes de guardar el token:
    * load() sincroniza con sus canales sin duplicar /me en la
@@ -917,6 +926,29 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return false;
   }, [account, accountSync, bumpStreak, syncFromServer]);
 
+  const saveNow = useCallback(async (): Promise<boolean> => {
+    const tok = getStoredToken();
+    const info = getTokenInfo(tok);
+    if (!tok || !info?.isAccount || info.expired) return false;
+    if (!accountSync.isHydratedFor(info.sub) || !accountSync.isIdentityVerifiedFor(info.sub)) {
+      // Sin identidad probada no se sube nada: la sincronización
+      // completa es quien debe resolver la sesión primero.
+      return syncNow();
+    }
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const outcome = await accountSync.uploadIfAllowed(tok, info.sub);
+      if (outcome === 'uploaded' || outcome === 'unchanged') {
+        setSaveError(false);
+        return true;
+      }
+      if (attempt < 2) {
+        await new Promise((resolve) => { window.setTimeout(resolve, 1000); });
+      }
+    }
+    setSaveError(true);
+    return false;
+  }, [accountSync, syncNow]);
+
   // EV-39: la respuesta del registro (paso 1) ya trae la cuenta
   // confirmada por el servidor. Adoptarla antes de guardar el
   // token hace que load() sincronice con sus canales sin pedir
@@ -1020,6 +1052,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     identityVerified,
     saveError,
     syncNow,
+    saveNow,
     adoptAccount,
     signIn,
     signOut,

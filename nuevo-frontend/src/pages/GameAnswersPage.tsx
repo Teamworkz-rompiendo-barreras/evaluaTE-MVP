@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useAppSelector } from '../app/hooks';
 import { getGameById } from '../data/games';
 import { usePageTitle } from '../hooks/usePageTitle';
+import { logsForGame } from '../features/games/gameLogsRecovery';
 
 /**
  * Modo lectura de una actividad completada (feedback 2026-12-22):
@@ -15,7 +16,9 @@ const GameAnswersPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const game = id ? getGameById(id) : undefined;
-  const logs = useAppSelector((state) => (id ? state.game.gameLogs[id] : undefined)) ?? [];
+  // Respaldo caso Aida: si gameLogs está vacío pero la copia de
+  // softSkills conserva las respuestas, el modo lectura las muestra.
+  const logs = useAppSelector((state) => (id ? logsForGame(state.game, id) : []));
   const isCompleted = useAppSelector((state) =>
     id ? state.game.completedGames.includes(id) : false,
   );
