@@ -1381,17 +1381,21 @@ def ats_band(score: Any) -> str:
 
 
 def _strip_scores(text: str) -> str:
-    text = re.sub(r"\s*\(\d+\s*/\s*100\)", "", text)
-    text = re.sub(r"un resultado de \d+\s*/\s*100", "la evidencia observada", text)
-    text = re.sub(r"resultado destacado \(\d+\s*/\s*100\)", "evidencia sólida", text)
-    text = re.sub(r"La puntuación de \d+\s*/\s*100 en", "La evidencia inicial en", text)
-    text = re.sub(r"puntuación global de empleabilidad de \d+\s*/\s*100", "evidencia observada en las actividades", text)
-    text = re.sub(r"puntuación global de \d+\s*/\s*100", "evidencia observada en las actividades", text)
-    text = re.sub(r"\d+\s*/\s*100", "", text)
-    text = re.sub(r"\d+\s+de\s+100\b", "la banda de evidencia", text)
+    # Repeticiones acotadas: el texto puede venir de un informe guardado
+    # y una expresión sin tope tarda de más con cadenas hechas a propósito.
+    n, s = r"\d{1,3}", r"[ \t]{0,2}"
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(rf"[ \t]?\({n}{s}/{s}100\)", "", text)
+    text = re.sub(rf"un resultado de {n}{s}/{s}100", "la evidencia observada", text)
+    text = re.sub(rf"resultado destacado \({n}{s}/{s}100\)", "evidencia sólida", text)
+    text = re.sub(rf"La puntuación de {n}{s}/{s}100 en", "La evidencia inicial en", text)
+    text = re.sub(rf"puntuación global de empleabilidad de {n}{s}/{s}100", "evidencia observada en las actividades", text)
+    text = re.sub(rf"puntuación global de {n}{s}/{s}100", "evidencia observada en las actividades", text)
+    text = re.sub(rf"{n}{s}/{s}100", "", text)
+    text = re.sub(rf"{n} de 100\b", "la banda de evidencia", text)
     text = re.sub(r"de nivel (medio|alto|bajo) en esta dimensión", "en esta dimensión", text)
     text = re.sub(r"[ \t]{2,}", " ", text)
-    text = re.sub(r"\s+([.,;:])", r"\1", text)
+    text = re.sub(r"[ \t]([.,;:])", r"\1", text)
     return text.strip()
 
 
@@ -1473,7 +1477,7 @@ def apply_evidence_bands(report: Dict[str, Any]) -> Dict[str, Any]:
         return key, COMPETENCY_CONTENT.get(key), scores.get(key)
 
     for f in _dicts(report.get("fortalezas_principales")):
-        f["nombre"] = re.sub(r"\s+SOBRESALIENTE$", "", str(f.get("nombre") or ""), flags=re.IGNORECASE)
+        f["nombre"] = re.sub(r"[ \t]{1,3}SOBRESALIENTE$", "", str(f.get("nombre") or "")[:200], flags=re.IGNORECASE)
         key, content, score = _content_for(f["nombre"])
         if content and score is not None and _tier_key(score) == "alto":
             nombre = names.get(key, f["nombre"].title())
@@ -1485,7 +1489,7 @@ def apply_evidence_bands(report: Dict[str, Any]) -> Dict[str, Any]:
             f["explicacion_practica"] = _clean_text(f.get("explicacion_practica", ""))
 
     for m in _dicts(report.get("areas_mejora")):
-        m["nombre"] = re.sub(r"\s+SOBRESALIENTE$", "", str(m.get("nombre") or ""), flags=re.IGNORECASE)
+        m["nombre"] = re.sub(r"[ \t]{1,3}SOBRESALIENTE$", "", str(m.get("nombre") or "")[:200], flags=re.IGNORECASE)
         key, content, score = _content_for(m["nombre"])
         if content and score is not None and _tier_key(score) == "bajo":
             nombre = names.get(key, m["nombre"].title())
@@ -1540,7 +1544,8 @@ def apply_evidence_bands(report: Dict[str, Any]) -> Dict[str, Any]:
         cv["ats_banda"] = ats_band(cv.get("ats_compatibilidad"))
         explicacion = _clean_text(cv.get("ats_explicacion", ""))
         if isinstance(explicacion, str):
-            explicacion = re.sub(r"\s+(?:del|de un|de)\s+\d+\s*%", "", re.sub(r"\d+\s*%", "", explicacion)).strip()
+            explicacion = re.sub(r" (?:del|de un|de) \d{1,3} ?%", "", explicacion)
+            explicacion = re.sub(r"\d{1,3} ?%", "", explicacion).strip()
         cv["ats_explicacion"] = explicacion
 
     for rol in _dicts(report.get("roles_recomendados")):
