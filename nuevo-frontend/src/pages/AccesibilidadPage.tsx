@@ -52,7 +52,7 @@ export default function AccesibilidadPage() {
         <section aria-labelledby="acc-falta" className="space-y-3">
           <h2 id="acc-falta">Qué falta o no es accesible todavía</h2>
           <ul className="list-disc space-y-2 pl-6">
-            <li>El informe en PDF lleva etiquetas para lectores de pantalla, pero todavía no se ha comprobado con un validador ni con un lector de pantalla. Si el PDF te da problemas, usa el informe que ves en la página.</li>
+            <li>El informe en PDF lleva etiquetas para lectores de pantalla, y pasa la comprobación automática PDF/UA (veraPDF), pero todavía no se ha probado con un lector de pantalla. Si el PDF te da problemas, usa el informe que ves en la página.</li>
             <li>Todavía no hemos hecho una revisión completa con lectores de pantalla ni con personas usuarias.</li>
             <li>El informe y la política de privacidad empiezan con un resumen escrito en frases cortas. Ni ese resumen ni las actividades han pasado una validación de lectura fácil.</li>
             <li>La lectura en voz alta usa la voz de tu dispositivo. En algunos dispositivos no está disponible.</li>

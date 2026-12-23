@@ -81,7 +81,7 @@ def test_catalog_declares_language_title_and_tags():
     assert root["/ViewerPreferences"]["/DisplayDocTitle"].value is True
     assert reader.metadata.title == "Informe de empleabilidad de Laura"
     assert reader.xmp_metadata.dc_title["x-default"] == "Informe de empleabilidad de Laura"
-    assert "pdfuaid" not in root["/Metadata"].get_data().decode("utf-8")
+    assert "<pdfuaid:part>1</pdfuaid:part>" in root["/Metadata"].get_data().decode("utf-8")
     assert root["/Outlines"]["/Count"] != 0
 
 
