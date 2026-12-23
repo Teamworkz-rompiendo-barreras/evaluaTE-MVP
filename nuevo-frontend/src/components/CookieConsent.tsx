@@ -38,15 +38,24 @@ export default function CookieConsent() {
     const band = bandRef.current;
     const root = document.documentElement;
     const reserve = () => {
-      const height = `${band.offsetHeight}px`;
+      // Con la letra muy grande o la pantalla baja, una banda fija taparía
+      // la página: entonces va en su sitio, antes de la cabecera.
+      band.style.position = '';
+      band.style.maxHeight = '';
+      const tall = band.offsetHeight > window.innerHeight * 0.45;
+      band.style.position = tall ? 'static' : '';
+      band.style.maxHeight = tall ? 'none' : '';
+      const height = tall ? '0px' : `${band.offsetHeight}px`;
       root.style.scrollPaddingBottom = height;
       document.body.style.paddingBottom = height;
     };
     reserve();
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(reserve) : null;
     observer?.observe(band);
+    window.addEventListener('resize', reserve);
     return () => {
       observer?.disconnect();
+      window.removeEventListener('resize', reserve);
       root.style.scrollPaddingBottom = '';
       document.body.style.paddingBottom = '';
     };
@@ -78,7 +87,7 @@ export default function CookieConsent() {
             <Link to="/privacidad#cookies">Más detalle en la política de privacidad</Link>.
           </p>
         </div>
-        <div className="flex shrink-0 gap-3">
+        <div className="flex shrink-0 flex-wrap gap-3">
           <button type="button" className="btn btn-secondary flex-1" onClick={() => choose('rejected')}>
             Rechazar
           </button>

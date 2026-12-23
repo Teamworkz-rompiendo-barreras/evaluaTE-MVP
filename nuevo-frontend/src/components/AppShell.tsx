@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Minus, Moon, Plus, Sun, Volume2 } from 'lucide-react';
+import ScreenReader from './ScreenReader';
 import logo from '../assets/logo-teamworkz.webp';
 import { useAppDispatch, useAppSelector } from '../app/hooks';
 import { toggleAudioAssistiveMode } from '../app/accessibilitySlice';
@@ -107,7 +108,7 @@ function AccessibilityControls() {
 
   const toggleAudio = () => {
     if (audio) stopSpeaking();
-    else speak('Lectura en voz alta activada. En las actividades verás botones para escuchar cada texto.');
+    else speak('Lectura en voz alta activada.');
     dispatch(toggleAudioAssistiveMode());
     // Se guarda al momento: recargar justo después no pierde el ajuste.
     void persistor.flush();
@@ -247,13 +248,13 @@ function AppHeader() {
   return (
     <header className="bg-teamworkz-navy text-white print:hidden">
       <div className="relative mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
-        <Link to="/" className="flex items-center gap-3 rounded-lg text-white no-underline" aria-label="EvalúaTE, de Teamworkz. Ir al inicio">
-          <img src={logo} alt="" width={480} height={123} className="h-9 w-auto sm:h-11" decoding="async" />
+        <Link to="/" className="flex min-h-[44px] items-center gap-3 rounded-lg text-white no-underline" aria-label="EvalúaTE, de Teamworkz. Ir al inicio">
+          <img src={logo} alt="" width={480} height={123} className="h-[min(2.25rem,13vw)] w-auto sm:h-11" decoding="async" />
           <span aria-hidden="true" className="hidden font-heading text-lg font-bold sm:inline">EvalúaTE</span>
         </Link>
         <AccessibilityControls />
         {signedIn && (
-          <nav aria-label="Tu evaluación" className="flex w-full items-center gap-2 border-t border-white/20 pt-2 text-base sm:w-auto sm:border-0 sm:pt-0">
+          <nav aria-label="Tu evaluación" className="flex w-full flex-wrap items-center gap-2 border-t border-white/20 pt-2 text-base sm:w-auto sm:border-0 sm:pt-0">
             <Link to="/games" className="inline-flex min-h-[44px] items-center rounded px-2 font-semibold text-white">
               Mis actividades
             </Link>
@@ -328,6 +329,7 @@ export function LoadingScreen({ label = 'Cargando…' }: { label?: string }) {
 /** Armazón común: saltar al contenido, cabecera, contenido y pie. */
 export default function AppShell({ children, banner }: { children: ReactNode; banner?: ReactNode }) {
   const { leaving } = useAuth();
+  const readAloud = useAppSelector((state) => state.accessibility.audioAssistiveMode);
   return (
     <div className="flex min-h-screen flex-col">
       <a
@@ -344,6 +346,7 @@ export default function AppShell({ children, banner }: { children: ReactNode; ba
       {banner}
       <AppHeader />
       <main id="contenido" tabIndex={-1} className="flex-1">
+        {readAloud && canSpeak() && <ScreenReader />}
         {leaving ? <LoadingScreen label={leaving} /> : children}
       </main>
       <AppFooter />

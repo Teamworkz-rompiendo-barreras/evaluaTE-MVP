@@ -17,7 +17,7 @@ const STEPS = [
     text: `Son ${GAME_IDS.length} actividades con situaciones reales de trabajo. Eliges qué harías tú. Puedes parar cuando quieras y seguir otro día.`,
   },
   {
-    title: 'Lee tu informe',
+    title: 'Lee tu informe',
     text: 'Tus fortalezas, lo que puedes reforzar y pasos concretos para tu búsqueda de empleo.',
   },
 ];
@@ -66,7 +66,7 @@ export default function LandingPage() {
             )}
           </div>
 
-          <ul className="flex list-none flex-wrap justify-center gap-2 p-0">
+          <ul className="mx-auto grid w-fit max-w-full list-none grid-cols-1 gap-2 p-0 min-[30rem]:grid-cols-2">
             {FACTS.map((fact) => (
               <li key={fact} className="chip">
                 <Check aria-hidden="true" size={18} className="text-brand-700" />
@@ -85,7 +85,7 @@ export default function LandingPage() {
               <li key={step.title} className="card card-compact reveal" style={{ transitionDelay: `${index * 90}ms` }}>
                 <span
                   aria-hidden="true"
-                  className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-brand-600 font-heading text-xl font-extrabold text-white"
+                  className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-brand-700 font-heading text-xl font-extrabold text-white"
                 >
                   {index + 1}
                 </span>

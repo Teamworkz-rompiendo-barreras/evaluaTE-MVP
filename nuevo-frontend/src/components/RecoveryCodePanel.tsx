@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { BreakableText } from './BreakableText';
 
 /**
  * Código de recuperación: permite entrar con el correo cuando el
@@ -10,12 +11,15 @@ export function RecoveryCodeSave({
   onConfirmed,
   confirmLabel = 'Ya lo he guardado',
   bare = false,
+  keepScroll = false,
 }: {
   code: string;
   onConfirmed: () => void;
   confirmLabel?: string;
   /** Sin marco propio, cuando ya va dentro de una tarjeta. */
   bare?: boolean;
+  /** El código aparece donde se pidió: no se sube al principio. */
+  keepScroll?: boolean;
 }) {
   const [saved, setSaved] = useState(false);
   const [status, setStatus] = useState('');
@@ -23,9 +27,9 @@ export function RecoveryCodeSave({
 
   // Aparece tras pulsar un botón que ya no está: el foco va a su título.
   useEffect(() => {
-    window.scrollTo(0, 0);
-    titleRef.current?.focus({ preventScroll: true });
-  }, []);
+    if (!keepScroll) window.scrollTo(0, 0);
+    titleRef.current?.focus({ preventScroll: !keepScroll });
+  }, [keepScroll]);
 
   const copy = async () => {
     try {
@@ -60,9 +64,9 @@ export function RecoveryCodeSave({
         Normalmente entrarás con un código que te enviamos por correo. Si algún día ese correo no
         llega, podrás entrar con este otro código. Guárdalo donde no lo pierdas y no lo compartas.
       </p>
-      <p className="break-all rounded-lg border border-gray-300 bg-gray-50 px-3 py-4 text-center text-xl font-bold tracking-wider text-gray-900">
+      <p className="rounded-lg border border-gray-300 bg-gray-50 px-3 py-4 text-center text-xl font-bold tracking-wider text-gray-900">
         <span className="sr-only">Tu código es </span>
-        {code}
+        <BreakableText value={code} />
       </p>
       <div className="flex flex-col gap-3 sm:flex-row">
         <button type="button" onClick={() => void copy()} className="btn btn-secondary">Copiar el código</button>

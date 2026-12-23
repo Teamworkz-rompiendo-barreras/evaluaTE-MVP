@@ -20,6 +20,9 @@ import { usePageTitle } from '../hooks/usePageTitle';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 import { useAuth } from '../context/AuthContext';
 import { RecoveryCodeSave } from '../components/RecoveryCodePanel';
+import { BreakableText } from '../components/BreakableText';
+import { WaitNotice } from '../components/WaitNotice';
+import { retryAfter, useCountdown } from '../hooks/useCountdown';
 
 type ContactForm = {
   firstName: string;
@@ -30,6 +33,7 @@ type ContactForm = {
 };
 
 
+const TOO_SOON = 'Has pedido un código hace muy poco.';
 const CHANNEL_MSG = 'Escribe tu correo electrónico. Lo usamos para enviarte el código con el que entras.';
 
 
@@ -51,6 +55,11 @@ const DatosPersonalesPage: React.FC = () => {
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState('');
   const [resent, setResent] = useState(false);
+  const resend = useCountdown();
+  // Terminada la espera, el aviso de «hace muy poco» ya no es verdad.
+  useEffect(() => {
+    if (resend.left === 0) setServerError((text) => (text === TOO_SOON ? '' : text));
+  }, [resend.left]);
   const codeRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (pending) codeRef.current?.focus();
@@ -282,6 +291,13 @@ const DatosPersonalesPage: React.FC = () => {
         focusSummary();
         return;
       }
+      const wait = retryAfter(response);
+      if (wait) {
+        resend.start(wait);
+        setServerError(TOO_SOON);
+        focusSummary();
+        return;
+      }
       if (response.status === 429) {
         setServerError(await apiErrorMessage(response, 'Has hecho demasiados intentos. Espera un rato y vuelve a probar.'));
         focusSummary();
@@ -295,6 +311,7 @@ const DatosPersonalesPage: React.FC = () => {
 
       if (result?.status === 'codigo_enviado') {
         setPending({ data, devCode: result.dev_code });
+        resend.start(60);
         setCode('');
         setCodeError('');
         return;
@@ -544,7 +561,7 @@ const DatosPersonalesPage: React.FC = () => {
             <p className="kicker">Paso 1 de 2</p>
             <h1 className="mb-2">Revisa tu correo</h1>
             <p>
-              Hemos enviado un código de 6 cifras a <strong className="break-all">{pending.data.email.trim()}</strong>.
+              Hemos enviado un código de 6 cifras a <strong><BreakableText value={pending.data.email.trim()} /></strong>.
               Escríbelo aquí. Si no lo ves, mira en la carpeta de correo no deseado.
             </p>
             {pending.devCode && <p className="field-help">Código de desarrollo: <span data-testid="dev-code">{pending.devCode}</span></p>}
@@ -565,13 +582,14 @@ const DatosPersonalesPage: React.FC = () => {
           </button>
           <p role="status" className="sr-only">{resent && !serverError ? 'Te hemos enviado otro código.' : ''}</p>
           <div className="flex flex-col gap-3 sm:flex-row sm:justify-between">
-            <button type="button" className="btn-link" disabled={submitting} onClick={() => void resendCode()}>
+            <button type="button" className="btn-link" disabled={submitting || resend.left > 0} onClick={() => void resendCode()}>
               Enviarme otro código
             </button>
             <button type="button" className="btn-link" onClick={() => { setPending(null); setServerError(''); }}>
               Cambiar el correo
             </button>
           </div>
+          <WaitNotice left={resend.left} />
         </form>
       </div>
     );
@@ -747,6 +765,8 @@ const DatosPersonalesPage: React.FC = () => {
             </a>
           </p>
         </div>
+
+        <WaitNotice left={resend.left} />
 
         <button type="submit" disabled={submitting} aria-busy={submitting} className="btn btn-primary w-full">
           {submitting ? 'Guardando…' : 'Guardar y seguir al paso 2'}

@@ -182,7 +182,7 @@ export default function PreferencesStep() {
         aria-invalid={invalid(field)}
         aria-describedby={errorId(field)}
       >
-        <option value="">Elige una opción</option>
+        <option value="">Elige</option>
         {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
       </select>
       {fieldError(field)}

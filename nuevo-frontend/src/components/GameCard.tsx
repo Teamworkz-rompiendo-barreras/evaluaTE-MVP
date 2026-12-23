@@ -51,7 +51,7 @@ const STATUS_TEXT: Record<GameCardStatus, string> = {
 };
 
 const STATUS_CLASSES: Record<GameCardStatus, string> = {
-  done: 'bg-green-100 text-green-800',
+  done: 'bg-green-100 text-green-900',
   'in-progress': 'bg-brand-100 text-brand-800',
   next: 'bg-brand-100 text-brand-800',
   locked: 'bg-gray-200 text-gray-700',
@@ -73,20 +73,20 @@ const GameCard: React.FC<GameCardProps> = ({ game, number, total, status, onOpen
 
   return (
     <div className="card card-compact flex h-full flex-col">
-      <div className="flex items-start gap-4">
+      <div className="flex flex-wrap items-start gap-4">
         <span
           className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${
-            status === 'done' ? 'bg-green-100 text-green-800' : status === 'locked' ? 'bg-gray-200 text-gray-700' : 'bg-brand-100 text-brand-800'
+            status === 'done' ? 'bg-green-100 text-green-900' : status === 'locked' ? 'bg-gray-200 text-gray-700' : 'bg-brand-100 text-brand-800'
           }`}
         >
           <Icon aria-hidden="true" size={26} />
         </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-gray-600">
+        <div className="min-w-0 grow basis-40">
+          <p className="text-sm font-semibold text-gray-700">
             Actividad {number} de {total}
           </p>
           <h3 className="text-gray-900">{game.title}</h3>
-          <p className="mt-1 text-sm text-gray-600">{game.subtitle}</p>
+          <p className="mt-1 text-sm text-gray-700">{game.subtitle}</p>
         </div>
       </div>
 
@@ -99,7 +99,7 @@ const GameCard: React.FC<GameCardProps> = ({ game, number, total, status, onOpen
         </span>
 
         {status === 'locked' ? (
-          <p className="text-sm text-gray-600">Se abre al terminar la anterior</p>
+          <p className="text-sm text-gray-700">Se abre al terminar la anterior</p>
         ) : (
           <button
             type="button"

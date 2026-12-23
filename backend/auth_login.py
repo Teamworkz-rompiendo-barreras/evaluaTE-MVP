@@ -236,7 +236,7 @@ def request_code(request: Request, body: Dict[str, Any] = Depends(json_object)):
             acc.contact_key_for(email), "email", client_ip(request),
         )
     except acc.RateLimitError as rl:
-        raise field_errors(429, {"contact": _rate_limit_message(rl.retry_after)})
+        raise field_errors(429, {"contact": _rate_limit_message(rl.retry_after)}, rl.retry_after)
     response: Dict[str, Any] = {"status": "ok", "message": GENERIC_SENT, "method": "email"}
     # Limitación conocida: el correo solo se envía si hay cuenta, así que la respuesta tarda algo más con cuenta que sin ella.
     if account and code:
@@ -262,7 +262,7 @@ def send_registration_code(engine, account, email: str, ip: str) -> Optional[str
     try:
         code = acc.create_login_code(engine, account["id"], acc.contact_key_for(email), "email", ip)
     except acc.RateLimitError as rl:
-        raise field_errors(429, {"contact": _rate_limit_message(rl.retry_after)})
+        raise field_errors(429, {"contact": _rate_limit_message(rl.retry_after)}, rl.retry_after)
     if smtp_configured():
         try:
             send_login_code_email(account["email"], code)
@@ -356,7 +356,7 @@ def recovery_login(request: Request, body: Dict[str, Any] = Depends(json_object)
     try:
         account = acc.verify_recovery_code(engine, email, code, client_ip(request))
     except acc.RateLimitError as rl:
-        raise field_errors(429, {"recovery_code": too_many_attempts_message(rl.retry_after)})
+        raise field_errors(429, {"recovery_code": too_many_attempts_message(rl.retry_after)}, rl.retry_after)
     if not account:
         raise field_errors(401, {"recovery_code": RECOVERY_CODE_ERROR})
     _seen(engine, account["id"])

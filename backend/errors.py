@@ -46,10 +46,12 @@ class ApiError(HTTPException):
         self.extra = extra or None
 
 
-def field_errors(status_code: int, errors: Dict[str, str]) -> ApiError:
+def field_errors(status_code: int, errors: Dict[str, str],
+                 retry_after: Optional[int] = None) -> ApiError:
     """Error de formulario: `detail` resume y `errors` detalla por campo."""
     message = errors.get("contact") or next(iter(errors.values()), INVALID_BODY)
-    return ApiError(status_code, message, errors=errors)
+    headers = {"Retry-After": str(retry_after)} if retry_after else None
+    return ApiError(status_code, message, errors=errors, headers=headers)
 
 
 def install_error_handlers(app: FastAPI) -> None:
