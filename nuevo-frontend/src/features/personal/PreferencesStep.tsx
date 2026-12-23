@@ -55,6 +55,10 @@ function savedAnswers(personal: RootState['personal']): PrefData {
   }
 }
 
+// Lo escrito y aún sin guardar, para no perderlo al volver al paso 1.
+// Solo en memoria: hay datos de salud y no se escriben en el dispositivo.
+let draft: { owner: string | undefined; values: PrefData } | null = null
+
 export default function PreferencesStep() {
   usePageTitle('Qué trabajo buscas · Paso 2 de 2 · EvalúaTE')
   const dispatch = useAppDispatch()
@@ -73,15 +77,23 @@ export default function PreferencesStep() {
     handleSubmit,
     watch,
     reset,
+    getValues,
     formState: { errors },
   } = useForm<PrefData>({
     mode: 'onSubmit',
-    defaultValues: savedAnswers(current),
+    defaultValues: draft && draft.owner === current.sessionId ? draft.values : savedAnswers(current),
   })
+
+  const ownerRef = useRef<string | undefined>(current.sessionId);
+  useEffect(() => () => {
+    // El permiso sobre datos de salud no se conserva: se da cada vez.
+    draft = submittedRef.current
+      ? null
+      : { owner: ownerRef.current, values: { ...getValues(), gdprConsent: false } };
+  }, [getValues]);
 
   // Si la sesión pasa a ser de otra cuenta (otra pestaña), el
   // formulario se rehace con las respuestas de esa cuenta.
-  const ownerRef = useRef<string | undefined>(current.sessionId);
   useEffect(() => {
     if (current.sessionId !== ownerRef.current) {
       ownerRef.current = current.sessionId;
