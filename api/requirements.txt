@@ -2,7 +2,7 @@
 # tope superior: admite parches de seguridad y evita cambios que rompan.
 # FastAPI sigue en 0.x y puede romper entre menores, así que su tope es
 # la menor siguiente a la probada.
-fastapi>=0.115,<0.169
+fastapi>=0.168.3,<0.169
 pydantic>=2.7,<3
 python-dotenv>=1.0,<2
 python-multipart>=0.0.31,<0.1
