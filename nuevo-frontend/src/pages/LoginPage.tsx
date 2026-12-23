@@ -281,7 +281,7 @@ export default function LoginPage() {
         <div role="status">{notice && <p className="alert alert-ok">{notice}</p>}</div>
 
         <WaitNotice left={blocked.left} action="volver a probar" />
-        {step !== 'code' && <WaitNotice left={resend.left} />}
+        {step !== 'code' && step !== 'recovery-saved' && <WaitNotice left={resend.left} />}
 
         {step === 'recovery-saved' && (
           <RecoveryCodeSave

@@ -69,6 +69,7 @@ const DatosPersonalesPage: React.FC = () => {
   // acaba de registrarse aquí y los avisos de «sesión anterior» y de
   // «ya tienes cuenta» no le corresponden.
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
+  const [afterCode, setAfterCode] = useState('/register/preferences');
   const justRegistered = submitting || Boolean(recoveryCode);
   // EV-23: los datos guardados solo son «de esta persona» si hay un
   // token válido cuyo titular es la sesión guardada. Sin eso, son de
@@ -485,7 +486,13 @@ const DatosPersonalesPage: React.FC = () => {
       const stored = await saved.json();
       if ((stored?.version ?? 0) > 0) {
         await signIn(session.access_token, session.account);
-        navigate('/games');
+        if (session.recovery_code) {
+          setPending(null);
+          setAfterCode('/games');
+          setRecoveryCode(session.recovery_code);
+        } else {
+          navigate('/games');
+        }
         return;
       }
       setPending(null);
@@ -513,6 +520,21 @@ const DatosPersonalesPage: React.FC = () => {
     dataConsent: 'Privacidad',
   };
 
+  // Código recién emitido: nada puede taparlo, porque solo se enseña una vez.
+  if (recoveryCode) {
+    return (
+      <div className="mx-auto w-full max-w-xl px-4 py-8">
+        <p className="kicker">Paso 1 de 2</p>
+        <h1 className="mb-4">Tu cuenta está creada</h1>
+        <RecoveryCodeSave
+          code={recoveryCode}
+          onConfirmed={() => navigate(afterCode)}
+          confirmLabel={afterCode === '/games' ? 'Ya lo he guardado, ir a mis actividades' : 'Ya lo he guardado, seguir al paso 2'}
+        />
+      </div>
+    );
+  }
+
   // Con sesión de cuenta y la identidad aún sin comprobar no se
   // muestra el formulario (el estado guardado podría ser de otra
   // cuenta). Si la persona ya está escribiendo, se mantiene.
@@ -538,20 +560,6 @@ const DatosPersonalesPage: React.FC = () => {
     return <LoadingScreen label="Recuperando tu evaluación…" />;
   }
 
-  // Recién registrada: solo se ve el código que hay que guardar.
-  if (recoveryCode) {
-    return (
-      <div className="mx-auto w-full max-w-xl px-4 py-8">
-        <p className="kicker">Paso 1 de 2</p>
-        <h1 className="mb-4">Tu cuenta está creada</h1>
-        <RecoveryCodeSave
-          code={recoveryCode}
-          onConfirmed={() => navigate('/register/preferences')}
-          confirmLabel="Ya lo he guardado, seguir al paso 2"
-        />
-      </div>
-    );
-  }
 
   if (pending) {
     return (

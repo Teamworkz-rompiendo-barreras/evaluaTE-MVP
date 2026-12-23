@@ -11,8 +11,8 @@ ReportLab no genera PDF etiquetado, así que se hace en tres pasos:
 3. `write_structure` añade con pypdf el árbol, el idioma, el título visible
    y los metadatos XMP.
 
-No se declara conformidad PDF/UA en los metadatos (pdfuaid:part): falta
-validarla con una herramienta como veraPDF o PAC.
+Los metadatos declaran PDF/UA-1 (pdfuaid:part), validado con veraPDF
+1.30.4. Si se cambia la maquetación hay que volver a validarlo.
 """
 from contextlib import contextmanager
 from copy import copy
@@ -232,7 +232,9 @@ def _xmp(title: str, author: str, subject: str) -> bytes:
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"
-    xmlns:xmp="http://ns.adobe.com/xap/1.0/">
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/">
+   <pdfuaid:part>1</pdfuaid:part>
    <dc:title><rdf:Alt><rdf:li xml:lang="x-default">{escape(title)}</rdf:li></rdf:Alt></dc:title>
    <dc:creator><rdf:Seq><rdf:li>{escape(author)}</rdf:li></rdf:Seq></dc:creator>
    <dc:description><rdf:Alt><rdf:li xml:lang="x-default">{escape(subject)}</rdf:li></rdf:Alt></dc:description>
