@@ -12,6 +12,7 @@ from reportlab.pdfgen import canvas
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.pool import StaticPool
 
+from conftest import finish_registration
 from backend import accounts as acc
 from backend import auth_login
 from backend.cv_structure_analyzer import analyze_cv, section_key
@@ -44,6 +45,7 @@ def register(email=EMAIL, first="Ana", last="Prueba", token=None):
         json={"firstName": first, "lastName": last, "email": email, "dataConsent": True},
         headers=bearer(token) if token else {},
     )
+    resp = finish_registration(client, resp, email)
     assert resp.status_code == 200, resp.text
     return resp.json()
 
@@ -99,9 +101,10 @@ def test_registrar_a_otra_persona_con_mi_sesion_no_toca_mi_cuenta():
 def test_mi_sesion_no_abre_la_cuenta_de_un_correo_ajeno_ya_registrado():
     register("marta@correo.com", "Marta", "Dueña")
     ana = register()
-    resp = register("marta@correo.com", "Ana", "Prueba", token=ana["access_token"])
-    assert resp["status"] == "cuenta_existente"
-    assert resp["access_token"] is None and resp["account"] is None
+    resp = client.post("/api/register/contact", headers=bearer(ana["access_token"]), json={
+        "firstName": "Ana", "lastName": "Prueba", "email": "marta@correo.com", "dataConsent": True,
+    }).json()
+    assert resp["status"] == "codigo_enviado" and "access_token" not in resp
     marta = acc.find_account_by_email(acc.get_engine(), "marta@correo.com")
     assert marta["first_name"] == "Marta", "el registro no cambia el nombre de una cuenta ajena"
 
@@ -111,7 +114,7 @@ def test_reenviar_mi_registro_actualiza_mi_nombre():
     again = register(EMAIL, "Ana María", "Prueba", token=ana["access_token"])
     assert again["status"] == "registrado" and again["user_id"] == ana["user_id"]
     assert again["account"]["firstName"] == "Ana María"
-    assert again["recovery_code"] is None
+    assert "recovery_code" not in again
 
 
 def test_sin_token_o_con_token_ajeno_la_respuesta_es_401_en_castellano():
@@ -144,7 +147,7 @@ def test_sin_base_de_datos_las_rutas_con_sesion_dan_503(monkeypatch):
 
 def test_pedir_codigo_responde_igual_con_cuenta_y_sin_ella(fresh_db, monkeypatch):
     monkeypatch.setattr(acc, "is_development", lambda: False)
-    register()
+    acc.create_or_link_account(acc.get_engine(), "Ana", "Prueba", EMAIL, data_consent=True)
     known = client.post("/api/auth/request-code", json={"email": EMAIL})
     unknown = client.post("/api/auth/request-code", json={"email": "nadie@correo.com"})
     assert known.status_code == unknown.status_code == 200
@@ -171,7 +174,7 @@ def test_el_correo_sin_cuenta_no_se_guarda_en_claro_ni_da_un_codigo_valido():
 
 def test_si_falla_el_envio_del_correo_la_respuesta_no_cambia(monkeypatch):
     monkeypatch.setattr(acc, "is_development", lambda: False)
-    register()
+    acc.create_or_link_account(acc.get_engine(), "Ana", "Prueba", EMAIL, data_consent=True)
 
     def boom(to, code):
         raise OSError("smtp caído")
@@ -758,3 +761,16 @@ def test_arrancar_la_api_no_carga_las_librerias_pesadas():
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
     assert result.stdout.strip() == "[]", result.stdout + result.stderr
+
+
+def test_el_registro_no_dice_si_el_correo_ya_tiene_cuenta(fresh_db, monkeypatch):
+    monkeypatch.setattr(acc, "is_development", lambda: False)
+    monkeypatch.setattr(auth_login, "smtp_configured", lambda: True)
+    monkeypatch.setattr("backend.main.smtp_configured", lambda: True)
+    acc.create_or_link_account(acc.get_engine(), "Marta", "Dueña", "marta@correo.com", data_consent=True)
+    body = {"firstName": "Ana", "lastName": "Prueba", "dataConsent": True}
+    known = client.post("/api/register/contact", json={**body, "email": "marta@correo.com"})
+    new = client.post("/api/register/contact", json={**body, "email": "nueva@correo.com"})
+    assert known.status_code == new.status_code == 200
+    assert known.json() == new.json() == {"status": "codigo_enviado", "channel": "email"}
+    assert [to for to, _ in fresh_db] == ["marta@correo.com", "nueva@correo.com"]

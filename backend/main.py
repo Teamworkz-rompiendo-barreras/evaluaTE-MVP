@@ -23,6 +23,7 @@ try:
     from backend.auth_login import (
         NOT_YOUR_DATA, client_ip, json_object, parse_json, router as auth_router,
         too_many_attempts_message,
+        send_registration_code, smtp_configured,
     )
     from backend.errors import ApiError, INVALID_BODY, UNAVAILABLE, field_errors, install_error_handlers
     from backend.game_scoring import score_answers
@@ -33,6 +34,7 @@ except ImportError:
     from auth_login import (
         NOT_YOUR_DATA, client_ip, json_object, parse_json, router as auth_router,
         too_many_attempts_message,
+        send_registration_code, smtp_configured,
     )
     from errors import ApiError, INVALID_BODY, UNAVAILABLE, field_errors, install_error_handlers
     from game_scoring import score_answers
@@ -137,6 +139,8 @@ def register_contact(request: Request, body: Dict[str, Any] = Depends(json_objec
     if errors:
         raise field_errors(422, errors)
 
+    if not smtp_configured() and not acc.is_development():
+        raise ApiError(503, UNAVAILABLE)
     engine = _engine_or_503()
     auth_header = request.headers.get("authorization", "")
     bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
@@ -157,35 +161,20 @@ def register_contact(request: Request, body: Dict[str, Any] = Depends(json_objec
         logger.error("No se pudo crear la cuenta en el registro: %s", type(exc).__name__)
         raise ApiError(503, UNAVAILABLE)
 
-    # Si el correo ya tiene cuenta, el registro no abre sesión: solo
-    # continúa quien ya la tiene (reenvío del formulario). El resto
-    # entra con su código. Conocer un correo ajeno no abre su evaluación.
-    if existing and authenticated_id != account["id"]:
-        return {
-            "status": "cuenta_existente",
-            "existing": True,
-            "user_id": None,
-            "account": None,
-            "access_token": None,
-            "token_type": "bearer",
-            "channel": "email",
-        }
-    # El código de recuperación se entrega solo al crear la cuenta. Si
-    # falla, la cuenta ya existe: se entra igual y la web puede pedir
-    # otro después con POST /api/auth/recovery-code.
-    recovery_code = None
-    if not existing:
-        try:
-            recovery_code = acc.issue_recovery_code(engine, account["id"])
-            account = acc.find_account_by_id(engine, account["id"]) or account
-        except Exception as exc:
-            logger.error("No se pudo emitir el código de recuperación: %s", type(exc).__name__)
+    # Sin sesión propia de esa cuenta, sea nueva o ya existiera, el
+    # registro no abre sesión: envía un código al correo y contesta lo
+    # mismo. Así no se puede saber qué correos tienen cuenta.
+    if authenticated_id != account["id"]:
+        dev_code = send_registration_code(engine, account, email, client_ip(request))
+        response: Dict[str, Any] = {"status": "codigo_enviado", "channel": "email"}
+        if dev_code:
+            response["dev_code"] = dev_code
+        return response
     return {
         "status": "registrado",
         "existing": existing,
         "user_id": account["id"],
         "account": acc.public_account(account),
-        "recovery_code": recovery_code,
         "access_token": account_token(account),
         "token_type": "bearer",
         "channel": "email",

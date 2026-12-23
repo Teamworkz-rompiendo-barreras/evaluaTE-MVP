@@ -719,9 +719,12 @@ def create_login_code(engine, account_id: Optional[str], contact_key: str,
     with engine.begin() as conn:
         wait = None
         # Espera de reenvío: solo cuentan las peticiones anteriores a
-        # esta, para que de dos simultáneas pase una y no ninguna.
+        # esta, para que de dos simultáneas pase una y no ninguna. Un
+        # código ya acertado no hace esperar: el correo llegó y la
+        # persona lo demostró (los límites por hora siguen contando).
         last = conn.execute(
             text("SELECT created_at FROM login_codes WHERE contact_key = :ck AND id <> :own "
+                 "AND verified_at IS NULL "
                  "AND (created_at < :created OR (created_at = :created AND id < :own)) "
                  "ORDER BY created_at DESC LIMIT 1"),
             {"ck": stored_key, "own": row_id, "created": _iso(now)},

@@ -46,7 +46,16 @@ const DatosPersonalesPage: React.FC = () => {
   const current = useAppSelector(state => state.personal);
   const completedGames = useAppSelector(state => state.game.completedGames);
   const [submitting, setSubmitting] = useState(false);
-  const [existingAccount, setExistingAccount] = useState(false);
+  // Registro a la espera del código enviado al correo.
+  const [pending, setPending] = useState<{ data: ContactForm; devCode?: string } | null>(null);
+  const [code, setCode] = useState('');
+  const [codeError, setCodeError] = useState('');
+  const [resent, setResent] = useState(false);
+  const codeRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (pending) codeRef.current?.focus();
+  }, [pending]);
+  const { signIn } = useAuth();
   // Código de recuperación recién emitido: mientras se muestra, la persona
   // acaba de registrarse aquí y los avisos de «sesión anterior» y de
   // «ya tienes cuenta» no le corresponden.
@@ -246,7 +255,6 @@ const DatosPersonalesPage: React.FC = () => {
     }
 
     setSubmitting(true);
-    setExistingAccount(false);
     try {
       const storedToken = getStoredToken();
       // Con límite de tiempo: si el servidor no responde, el botón no
@@ -285,15 +293,27 @@ const DatosPersonalesPage: React.FC = () => {
 
       const result = await response.json().catch(() => ({}));
 
-      // EV-23: el contacto ya tiene cuenta y no hay sesión suya:
-      // no se guarda token ni se entra en su evaluación; se accede
-      // con el código, como en el login.
-      if (result?.existing && !result?.access_token) {
-        setExistingAccount(true);
-        focusSummary();
+      if (result?.status === 'codigo_enviado') {
+        setPending({ data, devCode: result.dev_code });
+        setCode('');
+        setCodeError('');
         return;
       }
 
+      await finishRegistration(result, data, storedToken, whatsapp);
+    } catch {
+      setServerError('No hemos podido conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo: tus datos siguen en el formulario.');
+      focusSummary();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const finishRegistration = async (
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    result: any, data: ContactForm, storedToken: string | null, whatsapp: string,
+  ) => {
+      const email = data.email.trim();
       // EV-01 + EV-23: si la cuenta devuelta no es la de la sesión
       // guardada, es otra persona: su sesión empieza de cero y nunca
       // hereda progreso, CV ni informe. El reinicio va antes de
@@ -417,12 +437,54 @@ const DatosPersonalesPage: React.FC = () => {
         return;
       }
       navigate('/register/preferences');
+  };
+
+  const confirmCode = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!pending) return;
+    const digits = code.replace(/\D/g, '');
+    if (digits.length !== 6) {
+      setCodeError('Escribe las 6 cifras del código.');
+      codeRef.current?.focus();
+      return;
+    }
+    setSubmitting(true);
+    setCodeError('');
+    try {
+      const email = pending.data.email.trim();
+      const response = await apiFetch('/api/auth/verify-code', {
+        method: 'POST', body: JSON.stringify({ email, code: digits }),
+      });
+      if (!response.ok) {
+        setCodeError(await apiErrorMessage(response, 'El código no es correcto o ha caducado. Pide otro.'));
+        codeRef.current?.focus();
+        return;
+      }
+      const session = await response.json();
+      // Si la cuenta ya tenía una evaluación, se entra en ella tal
+      // como está: lo recién escrito no la pisa.
+      const saved = await apiFetch('/api/progress', { token: session.access_token });
+      if (!saved.ok) throw new Error('server');
+      const stored = await saved.json();
+      if ((stored?.version ?? 0) > 0) {
+        await signIn(session.access_token, session.account);
+        navigate('/games');
+        return;
+      }
+      setPending(null);
+      await finishRegistration({ ...session, user_id: session.account.id }, pending.data, null, '');
     } catch {
-      setServerError('No hemos podido conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo: tus datos siguen en el formulario.');
-      focusSummary();
+      setCodeError('No hemos podido conectar con el servidor. Inténtalo de nuevo.');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const resendCode = async () => {
+    if (!pending) return;
+    setResent(false);
+    await onSubmit(pending.data);
+    setResent(true);
   };
 
   const errorEntries = Object.entries(errors) as Array<[keyof ContactForm, { message?: string }]>;
@@ -470,6 +532,47 @@ const DatosPersonalesPage: React.FC = () => {
           onConfirmed={() => navigate('/register/preferences')}
           confirmLabel="Ya lo he guardado, seguir al paso 2"
         />
+      </div>
+    );
+  }
+
+  if (pending) {
+    return (
+      <div className="mx-auto w-full max-w-xl px-4 py-8">
+        <form onSubmit={confirmCode} className="card space-y-6" noValidate>
+          <div>
+            <p className="kicker">Paso 1 de 2</p>
+            <h1 className="mb-2">Revisa tu correo</h1>
+            <p>
+              Hemos enviado un código de 6 cifras a <strong className="break-all">{pending.data.email.trim()}</strong>.
+              Escríbelo aquí. Si no lo ves, mira en la carpeta de correo no deseado.
+            </p>
+            {pending.devCode && <p className="field-help">Código de desarrollo: <span data-testid="dev-code">{pending.devCode}</span></p>}
+          </div>
+          {serverError && <p className="alert alert-error" role="alert">{serverError}</p>}
+          <div>
+            <label htmlFor="codigo" className="field-label">Código de 6 cifras</label>
+            <input
+              id="codigo" ref={codeRef} type="text" inputMode="numeric" autoComplete="one-time-code"
+              maxLength={12} value={code} onChange={(event) => setCode(event.target.value)}
+              aria-required="true" aria-invalid={Boolean(codeError)}
+              aria-describedby={codeError ? 'codigo-error' : undefined}
+            />
+            {codeError && <p id="codigo-error" className="field-error" role="alert">{codeError}</p>}
+          </div>
+          <button type="submit" disabled={submitting} aria-busy={submitting} className="btn btn-primary w-full">
+            {submitting ? 'Comprobando…' : 'Comprobar el código'}
+          </button>
+          <p role="status" className="sr-only">{resent && !serverError ? 'Te hemos enviado otro código.' : ''}</p>
+          <div className="flex flex-col gap-3 sm:flex-row sm:justify-between">
+            <button type="button" className="btn-link" disabled={submitting} onClick={() => void resendCode()}>
+              Enviarme otro código
+            </button>
+            <button type="button" className="btn-link" onClick={() => { setPending(null); setServerError(''); }}>
+              Cambiar el correo
+            </button>
+          </div>
+        </form>
       </div>
     );
   }
@@ -547,16 +650,6 @@ const DatosPersonalesPage: React.FC = () => {
             <strong>Añade tu correo para poder volver a tu evaluación.</strong> Escríbelo abajo y
             guarda. Tu evaluación se conserva y entrarás con un código que te enviamos por correo.
           </p>
-        )}
-
-        {existingAccount && (
-          <div ref={summaryRef} tabIndex={-1} role="alert" className="alert alert-info space-y-3">
-            <p>
-              <strong>Este correo ya tiene una evaluación.</strong> Para protegerla, se abre entrando
-              con el código que te enviamos por correo. Seguirás donde lo dejaste.
-            </p>
-            <Link to="/acceso" className="btn btn-primary">Entrar con mi correo</Link>
-          </div>
         )}
 
         {(errorEntries.length > 0 || serverError) && (
@@ -665,7 +758,6 @@ const DatosPersonalesPage: React.FC = () => {
             <DeleteDeviceDataButton
               onDeleted={() => {
                 reset({ firstName: '', lastName: '', email: '', whatsapp: '', dataConsent: false });
-                setExistingAccount(false);
                 setPreviousSessionDismissed(true);
               }}
             />

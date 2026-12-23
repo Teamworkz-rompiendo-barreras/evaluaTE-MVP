@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
+from sqlalchemy import text
 from backend import accounts as acc
 from backend.main import app, validate_contact_channel
 
@@ -45,7 +46,8 @@ def test_whatsapp_enviado_se_ignora_si_hay_correo():
     _fresh_db()
     resp = _register(whatsapp="+34600000000")
     assert resp.status_code == 200
-    assert resp.json()["account"]["whatsapp"] is None
+    with acc.get_engine().connect() as conn:
+        assert conn.execute(text("SELECT phone FROM accounts")).scalar() is None
 
 
 def test_errores_por_campo_con_detail_legible():

@@ -15,6 +15,7 @@ from reportlab.pdfgen import canvas
 from sqlalchemy import create_engine, event, inspect as sa_inspect, text
 from sqlalchemy.pool import StaticPool
 
+from conftest import finish_registration
 from backend import accounts as acc
 from backend import auth_login
 from backend import cv_structure_analyzer as cv
@@ -52,10 +53,10 @@ def register(email=EMAIL, ip=None, token=None, **extra):
     headers = {"X-Forwarded-For": ip} if ip else {}
     if token:
         headers.update(bearer(token))
-    return client.post(
+    return finish_registration(client, client.post(
         "/api/register/contact", headers=headers,
         json={"firstName": "Ana", "lastName": "Prueba", "email": email, "dataConsent": True, **extra},
-    )
+    ), email)
 
 
 def personal(account_id, email=EMAIL, **extra):
@@ -274,14 +275,19 @@ def test_el_registro_tiene_limite_por_ip_y_la_cuenta_existente_tambien_cuenta(mo
     ip = "203.0.113.7"
     assert register("uno@correo.com", ip=ip).json()["status"] == "registrado"
     assert register("dos@correo.com", ip=ip).json()["status"] == "registrado"
-    assert register("uno@correo.com", ip=ip).json()["status"] == "cuenta_existente"
+    # Una cuenta que ya existe recibe la misma respuesta que una nueva.
+    assert client.post("/api/register/contact", headers={"X-Forwarded-For": ip}, json={
+        "firstName": "Ana", "lastName": "Prueba", "email": "uno@correo.com", "dataConsent": True,
+    }).json()["status"] == "codigo_enviado"
     blocked = register("tres@correo.com", ip=ip)
     assert blocked.status_code == 429
     assert blocked.json()["errors"]["contact"].startswith("Has hecho demasiados intentos. Espera ")
     assert acc.find_account_by_email(acc.get_engine(), "tres@correo.com") is None
     # Un formulario con errores no gasta intentos y otra conexión no se ve afectada.
     assert register("tres@correo.com", ip="203.0.113.8").status_code == 200
-    # Los registros no gastan el cupo de códigos de esa IP.
+    # Pasada la espera entre códigos, se puede pedir otro desde esa IP.
+    with acc.get_engine().begin() as conn:
+        conn.execute(text("DELETE FROM login_codes"))
     resp = client.post("/api/auth/request-code", json={"email": "uno@correo.com"},
                        headers={"X-Forwarded-For": ip})
     assert resp.status_code == 200
@@ -318,7 +324,7 @@ def test_si_falla_el_codigo_de_recuperacion_el_registro_entrega_la_sesion(monkey
     resp = register()
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["status"] == "registrado" and body["access_token"] and body["recovery_code"] is None
+    assert body["status"] == "registrado" and body["access_token"] and body.get("recovery_code") is None
     assert body["account"]["hasRecoveryCode"] is False
     # La web puede pedirlo después con su sesión.
     monkeypatch.setattr(acc, "issue_recovery_code", real_issue)
