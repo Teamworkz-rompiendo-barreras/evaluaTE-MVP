@@ -81,3 +81,17 @@ def test_el_resumen_facil_sale_en_el_pdf():
     texto = " ".join(page.extract_text() for page in PdfReader(BytesIO(build_report_pdf(report, "Ana"))).pages)
     assert "En pocas palabras" in texto
     assert "Este informe no es un examen." in texto
+
+
+def test_un_codigo_acertado_no_obliga_a_esperar_para_pedir_otro():
+    import pytest
+
+    engine = _engine()
+    account_id = _account(engine, "ana@example.com", 1)
+    key = acc.contact_key_for("ana@example.com")
+    code = acc.create_login_code(engine, account_id, key, "email", "203.0.113.1")
+    with pytest.raises(acc.RateLimitError):
+        acc.create_login_code(engine, account_id, key, "email", "203.0.113.1")
+    row = acc.check_code(engine, key, code)
+    assert row and acc.consume_code(engine, row["id"])
+    assert acc.create_login_code(engine, account_id, key, "email", "203.0.113.1")
