@@ -1,0 +1,6 @@
+DejaVu Sans (regular y negrita), versión 2.37.
+Fuente libre (licencia Bitstream Vera / DejaVu, que permite usarla,
+copiarla e incrustarla sin coste): https://dejavu-fonts.github.io/License.html
+
+El PDF del informe la incrusta solo cuando el texto lleva caracteres
+que Helvetica no tiene (por ejemplo, nombres en polaco, griego o cirílico).

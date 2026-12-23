@@ -13,7 +13,7 @@ import {
 } from '../utils/evidenceBands.ts';
 
 // Escenas reescritas de las 10 competencias (propuesta aprobada por
-// Ester el 2026-12-22): práctica propia sin puntuar + 5 escenas
+// Ester el 2026-12-22): práctica propia sin puntuar + 5 situaciones
 // puntuables, 4 opciones defendibles, evidencia 0-2 (máximo 10),
 // subtítulo profesional, sin emojis en las opciones y feedback
 // neutro. Adulto y empleable, nunca infantil.
@@ -36,11 +36,12 @@ test('las 10 competencias están presentes en orden', () => {
 });
 
 for (const id of EXPECTED_IDS) {
-  test(`${id}: práctica propia + 5 escenas puntuables con evidencia 0-2`, () => {
+  test(`${id}: práctica propia + 5 situaciones puntuables con evidencia 0-2`, () => {
     const game = games.find((g) => g.id === id);
     assert.ok(game, `existe ${id}`);
-    // Subtítulo profesional: «Día N · <qué se observa en el trabajo>».
-    assert.match(game.subtitle, /^Día \d+ · .{10,}$/, game.subtitle);
+    // Subtítulo profesional: qué se observa en el trabajo.
+    assert.match(game.subtitle, /^.{10,}$/, game.subtitle);
+    assert.doesNotMatch(game.subtitle, /^Día \d/);
     const practice = game.scenes.filter((s) => s.practice);
     const scored = game.scenes.filter(
       (s) => !s.practice && s.id !== 'game-complete',
@@ -55,7 +56,7 @@ for (const id of EXPECTED_IDS) {
       assert.ok(!/\p{Extended_Pictographic}/u.test(option.text), option.text);
     }
     scored.forEach((scene, index) => {
-      assert.equal(scene.title, `Escena ${index + 1} de 5`);
+      assert.equal(scene.title, `Situación ${index + 1} de 5`);
       assert.equal(scene.type, 'choice', 'sin arrastrar: radios reales');
       assert.equal(scene.options?.length, 4, scene.id);
       for (const option of scene.options ?? []) {
@@ -73,7 +74,7 @@ for (const id of EXPECTED_IDS) {
           evidences.filter((e) => e === 2).length >= 2,
         scene.id,
       );
-      // Máximo alcanzable por competencia: 10 (5 escenas x 2).
+      // Máximo alcanzable por competencia: 10 (5 situaciones x 2).
     });
     const complete = game.scenes.find((s) => s.id === 'game-complete');
     assert.match(complete?.description ?? '', /Actividad terminada\. Tus respuestas están guardadas\./);

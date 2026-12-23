@@ -1,408 +1,265 @@
-// src/pages/GameScenePage.tsx
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { ArrowRight } from 'lucide-react';
+import { isCvStepResolved } from '../features/personal/personalSlice';
 
-import { useParams, useNavigate } from 'react-router-dom'
-import { useSelector, useDispatch } from 'react-redux'
+import { useAppDispatch, useAppSelector } from '../app/hooks';
+import { useGameController } from '../features/games/useGameController';
+import { removeLastGameLog } from '../features/games/gameSlice';
+import { canOpenGame, games, getGameById } from '../data/games';
+import { shouldStartGame } from '../utils/gameNavigation';
+import { useAuth } from '../context/AuthContext';
+import { usePageTitle } from '../hooks/usePageTitle';
+import type { GameLog } from '../types/game';
+import ActivityIntro from '../components/ActivityIntro';
+import GameScene from '../components/GameScene';
+import ProgressBar from '../components/ProgressBar';
 
-// Importamos datos del juego
-import { useGameController } from '../features/games/useGameController'
-import GameScene from '../components/GameScene'
-import ProgressBar from '../components/ProgressBar'
+const COMPLETE_SCENE_ID = 'game-complete';
 
-import { RootState } from '../app/store'
-import { GameLog } from '../types/game';
-import { games } from '../data/games'
-import { usePageTitle } from '../hooks/usePageTitle'
-import ActivityIntro from '../components/ActivityIntro'
-import { removeLastGameLog } from '../features/games/gameSlice'
-import { shouldStartGame } from '../utils/gameNavigation'
-import { useAuth } from '../context/AuthContext'
-
+/**
+ * Una actividad: presentación, ejemplo de práctica, situaciones y cierre.
+ * La cabecera ocupa una línea y la situación va justo debajo.
+ */
 const GameScenePage: React.FC = () => {
-  const { id } = useParams<{ id: string }>()
-  const navigate = useNavigate()
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const dispatch = useAppDispatch();
 
-  // Estado del juego — una sola llamada al hook
   const {
     currentGame,
     currentScene,
     startGame,
     completeScene,
-    goToScene,
     completeGame: markGameComplete,
-  } = useGameController()
+  } = useGameController();
 
-  usePageTitle(currentGame ? `${currentGame.title} · EvaluaTE` : 'Actividad · EvaluaTE')
-
-  // Estado de accesibilidad
-  const accessibility = useSelector((state: RootState) => state.accessibility)
-  const completedGames = useSelector((state: RootState) => state.game.completedGames)
-  const personal = useSelector((state: RootState) => state.personal)
-  const { saveNow } = useAuth()
-  // Guardado verificado al terminar: 'saving' hasta que el
-  // servidor confirma; si falla, error visible con reintento.
-  // No se afirma «guardadas» antes de esa confirmación.
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
-  const saveAttemptedFor = useRef<string | null>(null)
-  const currentGameLogs = useSelector((state: RootState) => (id ? state.game.gameLogs[id] : undefined))
-  const gameLogsRef = useRef(currentGameLogs)
-  gameLogsRef.current = currentGameLogs
-
-  // Variables auxiliares para la UI
-  const allGamesCount = 10;
-  const allGamesCompleted = completedGames.length >= allGamesCount;
-  const hasCv = Boolean(personal.cvFile);
-
-  // EV-42: la actividad en pantalla es la de la ruta. Antes solo
-  // se arrancaba si no había ninguna, y al pasar a la siguiente
-  // actividad la anterior se reabría en el render intermedio y
-  // bloqueaba el arranque de la nueva: hacían falta dos clics.
-  useEffect(() => {
-    if (shouldStartGame(id, currentGame?.id)) {
-      startGame(id!)
-    }
-  }, [id, currentGame, startGame])
-
-  useEffect(() => {
-    const hasContactData = Boolean(personal?.firstName && personal?.lastName);
-    const hasPreferences = personal?.jobPreferences && (
-      typeof personal.jobPreferences === 'string'
-        ? personal.jobPreferences.trim() !== ''
-        : personal.jobPreferences?.areas && personal.jobPreferences?.areas?.length > 0
-    );
-    const hasPersonalData = hasContactData && (hasPreferences || personal.completed);
-
-    if (!hasPersonalData) {
-      navigate('/register/contact');
-    }
-  }, [personal, navigate]);
-
-  // Feedback 2026-12-22: al responder la última escena se llega a
-  // la pantalla de cierre y la actividad queda marcada como
-  // terminada ahí mismo, sin tener que «responder» un radio falso
-  // de «Volver al menú» ni pulsar «Guardar y seguir» otra vez.
-  const isCompletionScreen = Boolean(
-    currentGame && (
-      currentScene?.id === 'game-complete' ||
-      (!currentScene && completedGames.includes(currentGame.id))
-    ),
+  const completedGames = useAppSelector((state) => state.game.completedGames);
+  const gameLogs = useAppSelector((state) => (id ? state.game.gameLogs[id] : undefined));
+  const sessionId = useAppSelector((state) => state.personal.sessionId) ?? '';
+  const hasCvStep = useAppSelector(
+    (state) => isCvStepResolved(state.personal),
   );
+  const audioEnabled = useAppSelector((state) => state.accessibility.audioAssistiveMode);
+  const { saveStatus, saveNow } = useAuth();
+
+  const routeGame = id ? getGameById(id) : undefined;
+  const allowed = Boolean(id && routeGame && canOpenGame(id, completedGames));
+  usePageTitle(routeGame ? `${routeGame.title} · EvalúaTE` : 'Actividad · EvalúaTE');
+
+  // La presentación se descarta por actividad: la página se reutiliza
+  // al pasar de una actividad a la siguiente.
+  const [introDismissedFor, setIntroDismissedFor] = useState<string | null>(null);
+  // Respuesta que la persona tenía antes de volver atrás para cambiarla.
+  const [restoredChoice, setRestoredChoice] = useState<
+    { gameId: string; sceneId: string; optionId: string } | null
+  >(null);
+
+  // La actividad en pantalla es siempre la de la ruta.
+  const ready = Boolean(id && currentGame && currentGame.id === id);
   useEffect(() => {
-    if (currentGame && currentScene?.id === 'game-complete' &&
-        !completedGames.includes(currentGame.id)) {
+    if (id && allowed && shouldStartGame(id, currentGame?.id)) {
+      startGame(id);
+    }
+  }, [id, allowed, currentGame?.id, startGame]);
+
+  const isCompleted = Boolean(id && completedGames.includes(id));
+  const isCompletionScreen =
+    ready && (currentScene?.id === COMPLETE_SCENE_ID || (!currentScene && isCompleted));
+
+  // Al terminar la actividad se sube al momento, sin esperar la calma
+  // de 2 s: cerrar justo después de la última respuesta no pierde nada.
+  useEffect(() => {
+    if (isCompletionScreen && isCompleted) saveNow();
+  }, [isCompletionScreen, isCompleted, saveNow]);
+
+  // Al responder la última situación la actividad queda terminada
+  // ahí mismo, sin más pasos.
+  useEffect(() => {
+    if (ready && currentScene?.id === COMPLETE_SCENE_ID && !isCompleted) {
       markGameComplete();
     }
-  }, [currentGame, currentScene, completedGames, markGameComplete]);
+  }, [ready, currentScene?.id, isCompleted, markGameComplete]);
 
-  // Al llegar al cierre con la actividad marcada terminada, el
-  // guardado se verifica en el servidor en el acto (no solo el
-  // debounce de 2 s: cerrar rápido tras la última escena podía
-  // perder la subida y la actividad quedaba sin respuestas).
-  const completionSaveKey = currentGame && completedGames.includes(currentGame.id)
-    ? `${currentGame.id}:${(gameLogsRef.current ?? []).length}`
-    : null
+  const answeredScenes = gameLogs?.length ?? 0;
+  const showIntro = !isCompletionScreen && answeredScenes === 0 && introDismissedFor !== id;
+  const view = isCompletionScreen ? 'done' : showIntro ? 'intro' : `scene:${currentScene?.id ?? ''}`;
+
+  // Foco dentro de la misma actividad: al pasar de la presentación a
+  // una situación, de una situación a otra o al cierre, el foco va al
+  // encabezado de lo nuevo. Al cambiar de ruta lo mueve el armazón.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const lastView = useRef<{ id: string | undefined; view: string } | null>(null);
   useEffect(() => {
-    if (!isCompletionScreen || !completionSaveKey) return
-    if (saveAttemptedFor.current === completionSaveKey) return
-    saveAttemptedFor.current = completionSaveKey
-    setSaveState('saving')
-    let cancelled = false
-    saveNow().then((ok) => {
-      if (!cancelled) setSaveState(ok ? 'saved' : 'error')
-    })
-    return () => { cancelled = true }
-  }, [isCompletionScreen, completionSaveKey, saveNow])
-
-  const retrySave = () => {
-    saveAttemptedFor.current = null
-    setSaveState('saving')
-    saveNow().then((ok) => setSaveState(ok ? 'saved' : 'error'))
-  }
-
-  // Sin escenas y sin completar (estado heredado): volver al menú,
-  // salvo que toque mostrar el aviso de "falta adjuntar CV". Una
-  // actividad completada muestra su pantalla de cierre, no salta sola.
-  useEffect(() => {
-    if (currentGame && !currentScene && !completedGames.includes(currentGame.id) &&
-        !(allGamesCompleted && !hasCv)) {
-      navigate('/games');
+    if (!ready) return;
+    const previous = lastView.current;
+    lastView.current = { id, view };
+    if (previous && previous.id === id && previous.view !== view) {
+      headingRef.current?.focus();
     }
-  }, [currentGame, currentScene, completedGames, allGamesCompleted, hasCv, navigate]);
+  }, [id, view, ready]);
 
-  const handleSceneComplete = (log: GameLog) => {
-    completeScene(log)
+  if (!id || !routeGame || !allowed) {
+    return <Navigate to="/games" replace />;
   }
 
-  const handleNextScene = (sceneId: string) => {
-    goToScene(sceneId)
+  if (!ready || !currentGame) {
+    return (
+      <div className="mx-auto w-full max-w-3xl px-4 py-8">
+        <h1 className="sr-only">Actividad</h1>
+        <div role="status" className="flex flex-col items-center gap-4 py-16 text-center">
+          <span className="spinner" aria-hidden="true" />
+          <p className="text-gray-700">Cargando la actividad…</p>
+        </div>
+      </div>
+    );
   }
 
-  const dispatch = useDispatch()
-  const gameLogs = useSelector((state: RootState) => (id ? state.game.gameLogs[id] : undefined))
-  const answeredScenes = gameLogs?.length ?? 0
-  const [introDismissed, setIntroDismissed] = useState(false)
-  // EV-42: cada actividad muestra su presentación; la página se
-  // reutiliza entre actividades y sin esto la siguiente heredaba
-  // la presentación ya descartada de la anterior.
-  useEffect(() => {
-    setIntroDismissed(false)
-  }, [id])
-  const showIntro = answeredScenes === 0 && !introDismissed
-
-  const handleChangePreviousAnswer = () => {
-    if (id) dispatch(removeLastGameLog(id))
-    // Al re-completar, el guardado debe verificarse otra vez.
-    saveAttemptedFor.current = null
-    setSaveState('idle')
+  // Estado heredado sin situación que mostrar y sin terminar.
+  if (!currentScene && !isCompletionScreen) {
+    return <Navigate to="/games" replace />;
   }
 
-  // Detectar si es la primera escena
-  const isFirstScene = currentGame && currentScene && currentGame.scenes[0]?.id === currentScene.id;
-
-  // Contador honesto: la práctica no es una escena puntuable y la
-  // pantalla final tampoco. «Ejemplo» y luego «Escena 1 de 5»…«5 de 5».
-  const scoredScenes = currentGame
-    ? currentGame.scenes.filter((s) => !s.practice && s.id !== 'game-complete')
-    : [];
+  const scoredScenes = currentGame.scenes.filter(
+    (s) => !s.practice && s.id !== COMPLETE_SCENE_ID,
+  );
   const scoredIndex = currentScene
     ? scoredScenes.findIndex((s) => s.id === currentScene.id)
     : -1;
-  const sceneLabel = currentScene?.practice
-    ? 'Ejemplo de práctica (no puntúa)'
-    : isCompletionScreen
-      ? 'Actividad terminada'
-      : `Escena ${scoredIndex + 1} de ${scoredScenes.length}`;
-  const progressCurrent = currentScene?.practice
-    ? 0
-    : isCompletionScreen
-      ? scoredScenes.length
-      : scoredIndex + 1;
+  const sceneHeading = currentScene?.practice
+    ? 'Ejemplo de práctica (no cuenta)'
+    : `Situación ${scoredIndex + 1} de ${scoredScenes.length}`;
+  // La barra cuenta situaciones ya respondidas: en la práctica, ninguna.
+  const scenesDone = isCompletionScreen
+    ? scoredScenes.length
+    : Math.max(0, scoredIndex);
+  const progressText = isCompletionScreen
+    ? 'Actividad terminada'
+    : showIntro
+      ? `Un ejemplo de práctica y ${scoredScenes.length} situaciones`
+      : sceneHeading;
 
-  const currentGameIndex = games.findIndex(g => g.id === currentGame?.id);
-  const nextGame = currentGameIndex >= 0 ? games[currentGameIndex + 1] : undefined;
-  const effectiveCompletedCount = new Set([
-    ...completedGames,
-    ...(currentGame ? [currentGame.id] : []),
-  ]).size;
-  const allDoneAfterThis = effectiveCompletedCount >= games.length;
+  const activityNumber = games.findIndex((g) => g.id === currentGame.id) + 1;
+  const nextGame = games[activityNumber];
+  const completedCount = new Set([...completedGames, currentGame.id]).size;
+  const allDoneAfterThis = completedCount >= games.length;
 
-  if (!currentGame) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <h2 className="text-2xl font-bold mb-4">Cargando juego...</h2>
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mx-auto"></div>
-        </div>
-      </div>
-    )
-  }
+  const handleSceneComplete = (log: GameLog) => {
+    setRestoredChoice(null);
+    completeScene(log);
+  };
 
-  if (!currentScene && !isCompletionScreen) {
-    if (allGamesCompleted && !hasCv) {
-      return (
-        <div className="flex items-center justify-center min-h-screen">
-          <div className="text-center">
-            <h2 className="text-2xl font-bold mb-4">¡Falta adjuntar el CV!</h2>
-  
-            <p className="mb-4">
-              Has completado todas las actividades. Para generar el informe de empleabilidad, necesitas adjuntar tu CV.
-            </p>
-  
-            <button
-              onClick={() => navigate('/upload-cv')}
-              className="px-6 py-3 bg-[#5137e4] text-white rounded-lg hover:bg-[#2d3f96]"
-            >
-              Ir a adjuntar CV
-            </button>
-          </div>
-        </div>
-      );
-    }
-  
-    return null;
-  }
+  const handleChangePreviousAnswer = () => {
+    const last = gameLogs?.[gameLogs.length - 1];
+    setRestoredChoice(
+      last?.selectedOptionId
+        ? { gameId: id, sceneId: last.sceneId, optionId: last.selectedOptionId }
+        : null,
+    );
+    dispatch(removeLastGameLog(id));
+  };
+
+  const initialOptionId =
+    currentScene && restoredChoice?.gameId === id && restoredChoice.sceneId === currentScene.id
+      ? restoredChoice.optionId
+      : undefined;
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 py-8 transition-colors">
-      <div className="container mx-auto px-4 max-w-4xl">
-        {/* Header del juego */}
-        <div className="mb-8 text-center">
-          <div className="flex items-center justify-center mb-4">
-            <span className="text-4xl mr-4" aria-hidden="true">{currentGame.icon}</span>
-            <div>
-              <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">
-                {currentGame.title}
-              </h1>
-              <p className="text-lg text-gray-600 dark:text-gray-300">{currentGame.subtitle}</p>
-            </div>
-          </div>
-          {/* EV-05: posición en la evaluación siempre visible */}
-          <p className="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
-            Actividad {games.findIndex(g => g.id === currentGame.id) + 1} de {games.length} · {sceneLabel}
+    <div className="mx-auto w-full max-w-3xl px-4 py-8">
+      <h1 className="mb-3 text-xl text-gray-900 sm:text-2xl">
+        Actividad {activityNumber} de {games.length} · {currentGame.title}
+      </h1>
+      <ProgressBar
+        current={scenesDone}
+        total={scoredScenes.length}
+        text={progressText}
+        showText={false}
+      />
+
+      {isCompletionScreen ? (
+        <section className="card" aria-labelledby="actividad-terminada">
+          <h2 id="actividad-terminada" ref={headingRef} tabIndex={-1} className="mb-3 text-gray-900">
+            Actividad terminada
+          </h2>
+          <p className="mb-6 text-gray-700">
+            {allDoneAfterThis
+              ? hasCvStep
+                ? `Has terminado las ${games.length} actividades. Tu informe está listo.`
+                : `Has terminado las ${games.length} actividades. Solo queda un paso para ver tu informe.`
+              : `Llevas ${completedCount} de ${games.length} actividades terminadas. Puedes seguir ahora o dejarlo aquí y continuar otro día.`}
           </p>
-
-          {/* Barra de progreso */}
-          <div className="mb-4">
-            <ProgressBar
-              current={progressCurrent}
-              total={scoredScenes.length}
-              label="Escena"
-            />
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+            {allDoneAfterThis ? (
+              <Link to={hasCvStep ? '/resultados' : '/upload-cv'} className="btn btn-primary">
+                {hasCvStep ? 'Ver mi informe' : 'Último paso: tu currículum (CV)'}
+                <ArrowRight aria-hidden="true" size={20} />
+              </Link>
+            ) : nextGame ? (
+              <button
+                type="button"
+                onClick={() => navigate(`/games/${nextGame.id}`)}
+                className="btn btn-primary"
+              >
+                Seguir con «{nextGame.title}»
+                <ArrowRight aria-hidden="true" size={20} />
+              </button>
+            ) : null}
+            <Link to={`/games/${currentGame.id}/respuestas`} className="btn btn-secondary">
+              Ver mis respuestas
+            </Link>
           </div>
+        </section>
+      ) : showIntro ? (
+        <ActivityIntro
+          scenario={currentGame.scenario}
+          totalScenes={scoredScenes.length}
+          full={activityNumber === 1}
+          headingRef={headingRef}
+          onStart={() => setIntroDismissedFor(id)}
+        />
+      ) : currentScene ? (
+        <GameScene
+          key={currentScene.id}
+          scene={currentScene}
+          heading={sceneHeading}
+          headingRef={headingRef}
+          seed={`${sessionId}${currentGame.id}${currentScene.id}`}
+          initialOptionId={initialOptionId}
+          audioEnabled={audioEnabled}
+          onSceneComplete={handleSceneComplete}
+        />
+      ) : null}
 
-          {/* Información general solo en la PRIMERA escena */}
-          {isFirstScene && (
-            <div className="bg-white dark:bg-slate-800 rounded-lg p-4 shadow-sm transition-colors">
-              <p className="text-sm text-gray-600 dark:text-gray-300 mb-2">
-                <strong>Día:</strong> {currentGame.day} | <strong>Escenario:</strong> {currentGame.scenario}
-              </p>
-              <p className="text-gray-700 dark:text-gray-200">{currentGame.description}</p>
-            </div>
-          )}
-        </div>
-
-        {answeredScenes > 0 && !isCompletionScreen && (
-          <p role="status" className="text-center text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">
-            Respuesta guardada
+      {/* Estado del guardado: solo dice «guardada» cuando lo está. «Guardando…»
+          se ve pero no se anuncia, para no pisar la lectura de la situación nueva. */}
+      <div className="mt-4 min-h-[1.6rem]">
+        {answeredScenes > 0 && saveStatus === 'saving' && (
+          <p className="text-sm text-gray-600">Guardando tu respuesta…</p>
+        )}
+      </div>
+      <div role="status">
+        {answeredScenes > 0 && saveStatus === 'error' && (
+          <p className="alert alert-warn">
+            Tus respuestas están guardadas en este dispositivo. Todavía no hemos podido guardarlas en tu cuenta. Lo volveremos a intentar.
           </p>
         )}
-
-        {/* EV-06: pausa visible y respuesta reversible */}
-        {!isCompletionScreen && (
-        <div className="flex flex-wrap justify-center gap-3 mb-4">
-          <button
-            type="button"
-            onClick={() => navigate('/games')}
-            className="border border-gray-300 dark:border-gray-500 font-semibold py-2 px-5 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100 min-h-[44px]"
-          >
-            Pausar y volver luego
-          </button>
-          {answeredScenes > 0 && (
-            <button
-              type="button"
-              onClick={handleChangePreviousAnswer}
-              className="border border-gray-300 dark:border-gray-500 font-semibold py-2 px-5 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100 min-h-[44px]"
-            >
-              Cambiar mi respuesta anterior
-            </button>
-          )}
-        </div>
+        {answeredScenes > 0 && saveStatus === 'saved' && (
+          <p className="text-sm font-semibold text-gray-700">Respuesta guardada.</p>
         )}
+      </div>
 
-        {/* Cierre claro de actividad (feedback 2026-12-22): qué ha
-            pasado y qué sigue, con botones. Sin radio falso ni
-            «Guardar y seguir». Tono adulto. */}
-        {isCompletionScreen ? (
-          <div className="bg-white dark:bg-slate-800 rounded-lg shadow-lg p-8 text-center transition-colors">
-            <h2 className="text-2xl font-bold mb-3 dark:text-gray-100" tabIndex={-1} autoFocus>
-              Actividad terminada
-            </h2>
-            <p role="status" className="text-lg text-gray-700 dark:text-gray-200 mb-2">
-              {saveState === 'saved'
-                ? 'Tus respuestas están guardadas.'
-                : saveState === 'error'
-                  ? 'No hemos podido guardar tus respuestas en tu cuenta todavía. Siguen en este dispositivo: pulsa «Reintentar guardado» antes de salir.'
-                  : 'Guardando tus respuestas en tu cuenta…'}
-            </p>
-            {saveState === 'error' && (
-              <button
-                type="button"
-                onClick={retrySave}
-                className="mb-4 bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
-              >
-                Reintentar guardado
-              </button>
-            )}
-            <p className="text-gray-600 dark:text-gray-300 mb-6">
-              {allDoneAfterThis
-                ? 'Has completado las 10 actividades. El siguiente paso es adjuntar tu currículum para generar tu informe.'
-                : `Llevas ${effectiveCompletedCount} de ${games.length} actividades completadas. Puedes seguir con la siguiente o volver al menú y continuar cuando quieras.`}
-            </p>
-            <div className="flex flex-col sm:flex-row flex-wrap justify-center gap-3">
-              {allDoneAfterThis ? (
-                <button
-                  type="button"
-                  onClick={() => navigate('/upload-cv')}
-                  className="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
-                >
-                  Adjuntar mi currículum
-                </button>
-              ) : nextGame ? (
-                <button
-                  type="button"
-                  onClick={() => navigate(`/games/${nextGame.id}`)}
-                  className="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
-                >
-                  Siguiente actividad: {nextGame.title}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => navigate(`/games/${currentGame.id}/respuestas`)}
-                className="border border-gray-300 dark:border-gray-500 font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100 min-h-[44px]"
-              >
-                Ver mis respuestas
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/games')}
-                className="border border-gray-300 dark:border-gray-500 font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100 min-h-[44px]"
-              >
-                Volver al menú de actividades
-              </button>
-            </div>
-            {answeredScenes > 0 && (
-              <button
-                type="button"
-                onClick={handleChangePreviousAnswer}
-                className="mt-5 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 underline min-h-[44px]"
-              >
-                Cambiar mi última respuesta
-              </button>
-            )}
-          </div>
-        ) : showIntro ? (
-          <ActivityIntro
-            activityTitle={currentGame.title}
-            activityNumber={games.findIndex(g => g.id === currentGame.id) + 1}
-            totalActivities={games.length}
-            totalScenes={scoredScenes.length}
-            hasPracticeScene={currentGame.scenes.some((s) => s.practice)}
-            onStart={() => setIntroDismissed(true)}
-            onPause={() => navigate('/games')}
-          />
-        ) : (
-        <div className="bg-white dark:bg-slate-800 rounded-lg shadow-lg overflow-hidden transition-colors">
-          <GameScene
-            key={currentScene!.id}
-            scene={currentScene!}
-            sceneIndex={Math.max(0, progressCurrent - 1)}
-            totalScenes={scoredScenes.length}
-            onSceneComplete={handleSceneComplete}
-            onNextScene={handleNextScene}
-            accessibility={{
-              contrastLevel: accessibility.contrastLevel === 'alto' || accessibility.contrastLevel === 'muy-alto' ? 'high' : 'normal',
-              fontScale: accessibility.fontScale,
-              audioEnabled: accessibility.audioAssistiveMode,
-              visualHelp: accessibility.showPictograms,
-              timeExtensions: true
-            }}
-          />
-        </div>
-        )}
-
-        {/* Navegación */}
-        <div className="mt-8 flex justify-between">
-          <button
-            onClick={() => navigate('/games')}
-            className="px-4 py-2 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
-          >
-            ← Volver al menú
+      <div className="mt-4 flex flex-col items-start gap-1">
+        {answeredScenes > 0 && (
+          <button type="button" onClick={handleChangePreviousAnswer} className="btn-link">
+            {isCompletionScreen ? 'Cambiar mi última respuesta' : 'Cambiar mi respuesta anterior'}
           </button>
-        </div>
+        )}
+        <Link to="/games" className="btn-link">
+          {isCompletionScreen ? 'Volver a mis actividades' : 'Pausar y seguir luego'}
+        </Link>
       </div>
     </div>
-  )
-}
+  );
+};
 
-export default GameScenePage
+export default GameScenePage;

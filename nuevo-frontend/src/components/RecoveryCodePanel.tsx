@@ -1,164 +1,89 @@
-import { useState } from 'react';
-import { getStoredToken } from '../utils/session';
+import { useEffect, useRef, useState } from 'react';
 
 /**
- * Código de recuperación personal (sin WhatsApp, auditoría
- * 2026-12-22). Sustituye a la confirmación por WhatsApp: la persona
- * guarda su código y puede volver con correo + código si no le
- * llega el correo. En servidor solo queda su hash; regenerar
- * invalida el anterior y usarlo lo rota.
+ * Código de recuperación: permite entrar con el correo cuando el
+ * código de 6 cifras no llega. El servidor solo guarda su huella;
+ * crear uno nuevo anula el anterior y usarlo lo cambia.
  */
 export function RecoveryCodeSave({
   code,
   onConfirmed,
-  confirmLabel = 'Continuar',
+  confirmLabel = 'Ya lo he guardado',
+  bare = false,
 }: {
   code: string;
   onConfirmed: () => void;
   confirmLabel?: string;
+  /** Sin marco propio, cuando ya va dentro de una tarjeta. */
+  bare?: boolean;
 }) {
   const [saved, setSaved] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState('');
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  // Aparece tras pulsar un botón que ya no está: el foco va a su título.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    titleRef.current?.focus({ preventScroll: true });
+  }, []);
 
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(code);
-      setCopied(true);
+      setStatus('Código copiado.');
     } catch {
-      setCopied(false);
+      setStatus('No se ha podido copiar. Selecciona el código y cópialo a mano, o descárgalo.');
     }
   };
 
   const download = () => {
-    const blob = new Blob(
-      [
-        'Tu código de recuperación de EvaluaTE\n\n' +
-          `${code}\n\n` +
-          'Guárdalo en un lugar seguro. Te permite volver a tu evaluación\n' +
-          'con tu correo si no te llega el código por correo.\n' +
-          'No lo compartas: quien lo tenga podría entrar en tu cuenta.\n' +
-          'Al usarlo, EvaluaTE te dará uno nuevo.\n',
-      ],
-      { type: 'text/plain;charset=utf-8' },
-    );
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'codigo-recuperacion-evaluate.txt';
-    a.click();
+    const text =
+      'Tu código de recuperación de EvalúaTE\n\n' +
+      `${code}\n\n` +
+      'Guárdalo en un lugar seguro. Sirve para entrar en tu evaluación\n' +
+      'con tu correo si no te llega el código por correo.\n' +
+      'No lo compartas: quien lo tenga podría entrar en tu cuenta.\n' +
+      'Cuando lo uses, EvalúaTE te dará uno nuevo.\n';
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'codigo-recuperacion-evaluate.txt';
+    link.click();
     URL.revokeObjectURL(url);
+    setStatus('Código descargado.');
   };
 
   return (
-    <div className="border border-blue-300 dark:border-blue-600 bg-blue-50 dark:bg-slate-900 rounded-lg p-4 space-y-3">
-      <h2 className="font-semibold dark:text-gray-100">Guarda tu código de recuperación</h2>
-      <p className="text-sm text-gray-700 dark:text-gray-300">
-        Este código te permite volver a tu evaluación con tu correo si no te
-        llega el código por correo. Guárdalo en un lugar seguro. No lo
-        compartas: quien lo tenga podría entrar en tu cuenta. Puedes copiarlo
-        o descargarlo. Si lo pierdes, podremos ayudarte a recuperar el acceso,
-        pero tardará más.
+    <section aria-labelledby="codigo-titulo" className={bare ? "space-y-4" : "card space-y-4"}>
+      <h2 id="codigo-titulo" ref={titleRef} tabIndex={-1}>Guarda tu código de recuperación</h2>
+      <p>
+        Normalmente entrarás con un código que te enviamos por correo. Si algún día ese correo no
+        llega, podrás entrar con este otro código. Guárdalo donde no lo pierdas y no lo compartas.
       </p>
-      <p
-        className="text-center text-xl font-bold tracking-widest text-gray-900 dark:text-gray-100 bg-white dark:bg-gray-800 rounded-lg py-3 px-2 break-all"
-        aria-label={`Tu código de recuperación es ${code.split('').join(' ')}`}
-      >
+      <p className="break-all rounded-lg border border-gray-300 bg-gray-50 px-3 py-4 text-center text-xl font-bold tracking-wider text-gray-900">
+        <span className="sr-only">Tu código es </span>
         {code}
       </p>
-      <div className="flex flex-wrap gap-3">
-        <button
-          type="button"
-          onClick={() => void copy()}
-          className="border border-blue-700 dark:border-blue-300 text-blue-900 dark:text-blue-100 font-semibold py-2 px-4 rounded min-h-[44px] focus:outline-none focus:ring-4 focus:ring-blue-300"
-        >
-          {copied ? 'Copiado' : 'Copiar el código'}
-        </button>
-        <button
-          type="button"
-          onClick={download}
-          className="border border-blue-700 dark:border-blue-300 text-blue-900 dark:text-blue-100 font-semibold py-2 px-4 rounded min-h-[44px] focus:outline-none focus:ring-4 focus:ring-blue-300"
-        >
-          Descargar el código
-        </button>
+      <div className="flex flex-col gap-3 sm:flex-row">
+        <button type="button" onClick={() => void copy()} className="btn btn-secondary">Copiar el código</button>
+        <button type="button" onClick={download} className="btn btn-secondary">Descargarlo en un archivo</button>
       </div>
-      <div className="flex items-start gap-2">
+      <p role="status" className="min-h-[1.5rem] font-semibold">{status}</p>
+      <label htmlFor="recovery-saved" className="flex cursor-pointer items-start gap-3">
         <input
           id="recovery-saved"
           type="checkbox"
+          className="mt-0.5"
           checked={saved}
-          onChange={(e) => setSaved(e.target.checked)}
-          className="mt-1 w-6 h-6 min-w-6"
+          onChange={(event) => setSaved(event.target.checked)}
+          aria-describedby="recovery-saved-help"
         />
-        <label htmlFor="recovery-saved" className="text-sm dark:text-gray-200 min-h-[44px]">
-          He guardado mi código de recuperación y entiendo que debo mantenerlo en secreto.
-        </label>
-      </div>
-      <button
-        type="button"
-        disabled={!saved}
-        onClick={onConfirmed}
-        className="w-full bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white font-semibold py-3 px-4 rounded min-h-[44px] focus:outline-none focus:ring-4 focus:ring-blue-300"
-      >
+        <span>He guardado mi código de recuperación.</span>
+      </label>
+      <button type="button" disabled={!saved} onClick={onConfirmed} className="btn btn-primary w-full">
         {confirmLabel}
       </button>
-    </div>
-  );
-}
-
-export default function RecoveryCodePanel({ hasRecoveryCode }: { hasRecoveryCode?: boolean }) {
-  const [code, setCode] = useState<string | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const regenerate = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const token = getStoredToken();
-      const resp = await fetch('/api/auth/recovery-code', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: '{}',
-      });
-      const payload = await resp.json().catch(() => ({}));
-      if (!resp.ok || !payload.recovery_code) {
-        setError('No hemos podido crear tu código de recuperación ahora. Puedes seguir con tu evaluación e intentarlo más tarde.');
-        return;
-      }
-      setCode(payload.recovery_code);
-    } catch {
-      setError('No hemos podido crear tu código de recuperación ahora. Revisa tu conexión e inténtalo de nuevo.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (code) {
-    return <RecoveryCodeSave code={code} onConfirmed={() => setCode(null)} confirmLabel="Ya lo he guardado" />;
-  }
-
-  return (
-    <div className="border border-gray-200 dark:border-gray-600 rounded-lg p-4 space-y-3">
-      <h2 className="font-semibold dark:text-gray-100">Tu código de recuperación</h2>
-      <p className="text-sm text-gray-600 dark:text-gray-400">
-        {hasRecoveryCode
-          ? 'Ya tienes un código de recuperación guardado por ti. Si lo has perdido, crea uno nuevo: el anterior dejará de servir.'
-          : 'Crea tu código de recuperación y guárdalo: te permitirá volver a tu evaluación con tu correo si no te llega el código por correo.'}{' '}
-      </p>
-      {error && (
-        <p className="text-sm text-red-700 dark:text-red-300" role="alert">{error}</p>
-      )}
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void regenerate()}
-        className="border border-blue-700 dark:border-blue-300 text-blue-900 dark:text-blue-100 font-semibold py-2 px-4 rounded min-h-[44px] disabled:opacity-50 focus:outline-none focus:ring-4 focus:ring-blue-300"
-      >
-        {busy ? 'Creando…' : hasRecoveryCode ? 'Crear un código nuevo' : 'Crear mi código de recuperación'}
-      </button>
-    </div>
+      <p id="recovery-saved-help" className="field-help">Marca la casilla para poder seguir.</p>
+    </section>
   );
 }

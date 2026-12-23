@@ -1,28 +1,43 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
 import { useAppDispatch } from '../app/hooks';
-import { resetPersonalState } from '../features/personal/personalSlice';
-import { resetGameState } from '../features/games/gameSlice';
-import { resetProgressState } from '../features/progress/progressSlice';
-import { persistor } from '../app/store';
-import { clearDeviceEvaluationData, clearToken, getStoredToken, getTokenInfo } from '../utils/session';
+import { resetEvaluationState, wipeLocalEvaluation } from '../utils/evaluationReset';
+import { apiFetch } from '../utils/api';
+import { setFlashNotice } from '../utils/flashNotice';
+import { clearToken, getStoredToken, getTokenInfo } from '../utils/session';
 import { useAuth } from '../context/AuthContext';
 
 /**
- * EV-01: «Borrar mis datos de este dispositivo».
- * Elimina borrador, progreso, CV e informe guardados localmente y
- * vuelve al registro con estado vacío. Pide confirmación en línea.
- * EV-25: también se ofrece en /register/contact con sesión activa
- * (salida siempre alcanzable); `onDeleted` permite a la página
- * limpiar su formulario cuando el borrado ocurre sin cambiar de ruta.
+ * «Borrar todos mis datos»: borra la evaluación en este dispositivo y
+ * en la cuenta (queda solo el correo, para poder volver a entrar).
+ * Pide confirmación en la propia página. `onDeleted` deja que la
+ * página limpie su formulario cuando el borrado no cambia de ruta.
  */
 export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () => void }) {
   const dispatch = useAppDispatch();
-  const navigate = useNavigate();
   const { invalidateSyncToken } = useAuth();
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const openRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const wasConfirming = useRef(false);
+
+  // El foco sigue a lo que aparece: al panel al abrirlo y al botón al cancelar.
+  useEffect(() => {
+    if (confirming) panelRef.current?.focus();
+    else if (wasConfirming.current) openRef.current?.focus();
+    wasConfirming.current = confirming;
+  }, [confirming]);
+
+  const cancel = () => setConfirming(false);
+
+  // Se sale recargando la página, como al cerrar sesión: no queda nada
+  // de la evaluación en memoria y ninguna redirección de la ruta
+  // protegida, que acaba de quedarse sin sesión, puede adelantarse.
+  const leaveTo = (path: string, notice: 'datos-borrados' | 'borrado-local') => {
+    setFlashNotice(notice);
+    window.location.assign(path);
+  };
 
   const handleDelete = async () => {
     setDeleteError('');
@@ -37,16 +52,25 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
     const token = getStoredToken();
     if (token && getTokenInfo(token)?.isAccount) {
       let deleted = false;
+      let expired = false;
       try {
-        const resp = await fetch('/api/account/data', {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        const resp = await apiFetch('/api/account/data', { method: 'DELETE', token });
         deleted = resp.ok;
+        expired = resp.status === 401;
       } catch { deleted = false; }
+      if (expired) {
+        // Sesión caducada: reintentar daría siempre el mismo error. Se
+        // borra lo de este dispositivo y se explica cómo borrar el resto.
+        resetEvaluationState(dispatch);
+        clearToken();
+        await wipeLocalEvaluation();
+        onDeleted?.();
+        leaveTo('/acceso', 'borrado-local');
+        return;
+      }
       if (!deleted) {
         setDeleting(false);
-        setDeleteError('No hemos podido borrar tus datos de tu cuenta. Inténtalo de nuevo: no se ha borrado nada todavía.');
+        setDeleteError('No hemos podido borrar tus datos. No se ha borrado nada. Inténtalo de nuevo.');
         return;
       }
       // EV-32: barrera de sincronización. El token borrado queda
@@ -54,58 +78,43 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
       // debounce ni sincronización en vuelo recrea el snapshot.
       invalidateSyncToken(token);
     }
-    dispatch(resetPersonalState());
-    dispatch(resetGameState());
-    dispatch(resetProgressState());
-    clearDeviceEvaluationData();
-    // EV-25: la salida es completa también en memoria: sin token,
-    // el contexto de sesión deja de mostrar la cuenta borrada.
+    resetEvaluationState(dispatch);
+    // La salida es completa también en memoria: sin token, el
+    // contexto de sesión deja de mostrar la cuenta borrada.
     clearToken();
-    try { await persistor.purge(); persistor.pause(); } catch { /* ignore */ }
-    setDeleting(false);
     onDeleted?.();
-    navigate('/register/contact');
+    await wipeLocalEvaluation();
+    leaveTo('/register/contact', 'datos-borrados');
   };
 
   if (!confirming) {
     return (
-      <button
-        type="button"
-        onClick={() => setConfirming(true)}
-        className="text-sm font-semibold text-red-700 dark:text-red-300 underline focus:outline-none focus:ring-4 focus:ring-red-300 rounded px-2 py-2 min-h-[44px]"
-      >
+      <button ref={openRef} type="button" onClick={() => setConfirming(true)} className="btn-link is-danger">
         Borrar todos mis datos
       </button>
     );
   }
 
   return (
-    <div className="border border-red-300 dark:border-red-700 bg-red-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
-      <p className="text-sm text-red-900 dark:text-red-100 mb-3">
-        Se borrarán tu nombre, tu progreso, tu CV y tu informe, en este dispositivo y en
-        nuestro servidor. Solo guardaremos tu correo, por si quieres volver a entrar.
-        Esta acción no se puede deshacer.
+    <div
+      ref={panelRef}
+      tabIndex={-1}
+      role="group"
+      aria-labelledby="borrar-titulo"
+      className="alert alert-error space-y-3 text-left"
+    >
+      <h2 id="borrar-titulo" className="text-lg">¿Borrar todos tus datos?</h2>
+      <p>
+        Se borran tu nombre, tus respuestas, tu currículum (CV) y tu informe, en este dispositivo y en nuestro
+        servidor. Solo guardamos tu correo, por si quieres volver a entrar. No se puede deshacer.
       </p>
-      {deleteError && (
-        <p className="text-sm font-medium text-red-800 dark:text-red-200 mb-3">{deleteError}</p>
-      )}
-      <div className="flex flex-wrap gap-3">
-        <button
-          type="button"
-          onClick={handleDelete}
-          disabled={deleting}
-          aria-busy={deleting}
-          className="bg-red-700 hover:bg-red-800 disabled:opacity-60 text-white font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-red-300 min-h-[44px]"
-        >
+      {deleteError && <p className="font-semibold" role="alert">{deleteError}</p>}
+      <div className="flex flex-col gap-3 sm:flex-row">
+        <button type="button" onClick={() => void handleDelete()} disabled={deleting} aria-busy={deleting} className="btn btn-danger">
           {deleting ? 'Borrando…' : 'Sí, borrar mis datos'}
         </button>
-        <button
-          type="button"
-          onClick={() => setConfirming(false)}
-          disabled={deleting}
-          className="border border-gray-300 dark:border-gray-500 font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100 min-h-[44px]"
-        >
-          Cancelar
+        <button type="button" onClick={cancel} disabled={deleting} className="btn btn-secondary">
+          No, conservarlos
         </button>
       </div>
     </div>

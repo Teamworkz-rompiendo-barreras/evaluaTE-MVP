@@ -1,10 +1,12 @@
-# Tratar lockfile de pnpm como generado (mostrar diffs)
-nuevo-frontend/pnpm-lock.yaml linguist-generated
-
-# Colapsar assets
-*.png -diff linguist-generated
-*.zip -diff linguist-generated
-*.log -diff linguist-generated
-
-# Normalizar fin de línea
+# Fin de línea normalizado
 * text=auto eol=lf
+
+# Binarios
+*.png binary
+*.webp binary
+*.pdf binary
+*.woff2 binary
+
+# Generados: plegados en los diffs de GitHub
+nuevo-frontend/package-lock.json linguist-generated
+e2e/package-lock.json linguist-generated

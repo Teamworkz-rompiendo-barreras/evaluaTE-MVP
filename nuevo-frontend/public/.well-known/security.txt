@@ -1,0 +1,5 @@
+Contact: mailto:hola@teamworkz.co
+Expires: 2027-12-31T23:00:00.000Z
+Preferred-Languages: es, en
+Canonical: https://evaluate.teamworkz.co/.well-known/security.txt
+Policy: https://github.com/Teamworkz-rompiendo-barreras/evaluaTE-MVP/blob/main/SECURITY.md

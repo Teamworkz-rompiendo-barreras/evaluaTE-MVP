@@ -34,6 +34,9 @@ export interface KnownAccount {
   whatsapp: string | null;
   firstName: string | null;
   lastName: string | null;
+  /** Cuenta antigua solo-WhatsApp: debe añadir su correo. */
+  needsEmailMigration?: boolean;
+  hasRecoveryCode?: boolean;
 }
 
 export const ACCOUNT_STORAGE_KEY = 'evaluate-account';
@@ -45,6 +48,10 @@ export function serializeKnownAccount(account: KnownAccount): string {
     whatsapp: account.whatsapp ?? null,
     firstName: account.firstName ?? null,
     lastName: account.lastName ?? null,
+    // Sin estos dos avisos, al recargar se perdía «añade tu correo»
+    // y volvía a ofrecerse un código de recuperación ya creado.
+    ...(typeof account.needsEmailMigration === 'boolean' ? { needsEmailMigration: account.needsEmailMigration } : {}),
+    ...(typeof account.hasRecoveryCode === 'boolean' ? { hasRecoveryCode: account.hasRecoveryCode } : {}),
   });
 }
 
@@ -60,6 +67,8 @@ export function parseKnownAccount(raw: string | null | undefined): KnownAccount 
       whatsapp: str(parsed['whatsapp']),
       firstName: str(parsed['firstName']),
       lastName: str(parsed['lastName']),
+      ...(typeof parsed['needsEmailMigration'] === 'boolean' ? { needsEmailMigration: parsed['needsEmailMigration'] } : {}),
+      ...(typeof parsed['hasRecoveryCode'] === 'boolean' ? { hasRecoveryCode: parsed['hasRecoveryCode'] } : {}),
     };
   } catch {
     return null;
@@ -77,4 +86,28 @@ export function knownAccountForToken(
 ): KnownAccount | null {
   if (!account || !sub || account.id !== sub) return null;
   return account;
+}
+
+/**
+ * Qué hacer al arrancar con la evaluación guardada en el dispositivo.
+ *
+ * - Sin token, o con el token caducado: se conserva. Una sesión que
+ *   caduca no borra lo que la persona hizo y aún no subió; antes, al
+ *   recargar con el token caducado se descartaba, en contra de lo que
+ *   promete el aviso de sesión caducada. Conservarlo no lo acerca a
+ *   la cuenta de nadie: sin sesión no se sube nada, y al entrar la
+ *   sincronización descarta lo que no sea de esa cuenta (mismo
+ *   `sessionId` y contacto que coincide) antes de pedir o subir nada.
+ * - Con sesión en vigor: se conserva solo si es de su titular; lo de
+ *   otra cuenta se descarta antes de que ninguna pantalla lo vea.
+ */
+export function persistedStateFate(input: {
+  tokenInfo: { sub: string; expired: boolean } | null;
+  ownerSessionId: string;
+  hasEvaluationData: boolean;
+}): 'keep' | 'discard' {
+  const { tokenInfo, ownerSessionId, hasEvaluationData } = input;
+  if (!tokenInfo || tokenInfo.expired) return 'keep';
+  if (ownerSessionId === tokenInfo.sub) return 'keep';
+  return hasEvaluationData ? 'discard' : 'keep';
 }

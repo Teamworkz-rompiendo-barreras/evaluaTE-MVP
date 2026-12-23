@@ -1,0 +1,18 @@
+{
+  "name": "EvalúaTE · Evaluación de empleabilidad de Teamworkz",
+  "short_name": "EvalúaTE",
+  "description": "10 actividades breves de situaciones reales de trabajo y un informe claro con tus fortalezas.",
+  "lang": "es",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "browser",
+  "background_color": "#f9f9f9",
+  "theme_color": "#1c2340",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

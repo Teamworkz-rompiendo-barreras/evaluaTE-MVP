@@ -37,3 +37,49 @@ test('EV-39 datos persistidos corruptos o sin id de cuenta se ignoran', () => {
   assert.equal(parseKnownAccount('{"id":"usr_123"}'), null);
   assert.equal(parseKnownAccount('{"email":"a@b.c"}'), null);
 });
+
+test('los avisos de la cuenta (correo pendiente y código de recuperación) sobreviven a la recarga', () => {
+  const restored = parseKnownAccount(serializeKnownAccount({ ...C, needsEmailMigration: true, hasRecoveryCode: false }));
+  assert.equal(restored?.needsEmailMigration, true);
+  assert.equal(restored?.hasRecoveryCode, false);
+  // Una cuenta guardada por una versión anterior no los trae: quedan sin definir, no en falso.
+  const old = parseKnownAccount(JSON.stringify(C));
+  assert.equal(old?.needsEmailMigration, undefined);
+  assert.equal(old?.hasRecoveryCode, undefined);
+  // Un valor que no es booleano se ignora.
+  assert.equal(parseKnownAccount(JSON.stringify({ ...C, hasRecoveryCode: 'si' }))?.hasRecoveryCode, undefined);
+});
+
+// Evaluación guardada en el dispositivo al arrancar: qué se conserva.
+
+test('con el token caducado se conserva lo guardado, como sin token', async () => {
+  const { persistedStateFate } = await import('./accountSession.ts');
+  assert.equal(persistedStateFate({ tokenInfo: null, ownerSessionId: 'acc_a', hasEvaluationData: true }), 'keep');
+  // Antes se descartaba: recargar con la sesión caducada borraba lo
+  // que no había llegado a subir.
+  assert.equal(persistedStateFate({
+    tokenInfo: { sub: 'acc_a', expired: true }, ownerSessionId: 'acc_a', hasEvaluationData: true,
+  }), 'keep');
+  // También si el token caducado era de otra cuenta: sin sesión no se
+  // sube nada, y al entrar decide la sincronización.
+  assert.equal(persistedStateFate({
+    tokenInfo: { sub: 'acc_c', expired: true }, ownerSessionId: 'acc_a', hasEvaluationData: true,
+  }), 'keep');
+});
+
+test('con sesión en vigor solo se conserva lo del titular', async () => {
+  const { persistedStateFate } = await import('./accountSession.ts');
+  assert.equal(persistedStateFate({
+    tokenInfo: { sub: 'acc_a', expired: false }, ownerSessionId: 'acc_a', hasEvaluationData: true,
+  }), 'keep');
+  assert.equal(persistedStateFate({
+    tokenInfo: { sub: 'acc_c', expired: false }, ownerSessionId: 'acc_a', hasEvaluationData: true,
+  }), 'discard');
+  assert.equal(persistedStateFate({
+    tokenInfo: { sub: 'acc_c', expired: false }, ownerSessionId: '', hasEvaluationData: true,
+  }), 'discard');
+  // Sin datos de evaluación no hay nada que descartar.
+  assert.equal(persistedStateFate({
+    tokenInfo: { sub: 'acc_c', expired: false }, ownerSessionId: '', hasEvaluationData: false,
+  }), 'keep');
+});

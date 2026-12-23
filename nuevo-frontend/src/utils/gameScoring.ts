@@ -8,7 +8,7 @@
 import type { Game, GameLog } from '../types/game';
 
 export interface GameScore {
-  /** Media 0-100 de las escenas puntuables respondidas. */
+  /** Media 0-100 de las situaciones puntuables respondidas. */
   score: number;
   /** Escenas puntuables con respuesta. */
   answered: number;
@@ -46,7 +46,7 @@ export function scoreGame(game: Game, logs: readonly GameLog[] | undefined): Gam
     sum += option?.score || 0;
   }
   return {
-    score: answered > 0 ? Math.round(sum / answered) : 0,
+    score: scoredScenes.length > 0 ? Math.round(sum / scoredScenes.length) : 0,
     answered,
     total: scoredScenes.length,
   };
@@ -78,7 +78,7 @@ export function answersForCompletedGames(
  * Clave de puntuación que usa el servidor: por actividad, la
  * competencia y la evidencia (0-100) de cada opción de cada escena
  * puntuable. Se guarda en backend/scoring_key.json y un test
- * comprueba que coincide con las escenas.
+ * comprueba que coincide con las situaciones.
  */
 export function buildScoringKey(allGames: readonly Game[]) {
   const key: Record<string, { skill: string; scenes: Record<string, Record<string, number>> }> = {};

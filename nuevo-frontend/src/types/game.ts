@@ -1,42 +1,12 @@
 // src/types/game.ts
 
-/**
- * Opción seleccionada por el usuario en una escena
- */
-export interface SceneOption {
-  text: string;
-  isCorrect?: boolean; // Hacemos isCorrect opcional
-  skillImpact?: Record<string, number>; // Ej: {'Toma de decisiones': 0.9}
-  feedback?: string; // Mensaje tras elegir esta opción
-  requiresAdaptation?: boolean; // Si se activa algún ajuste de accesibilidad
-}
-
-/**
- * Paso o momento dentro de una escena
- */
-export interface GameStep {
-  text: string;
-  image?: string;
-  audio?: string; // Para usuarios que prefieren audios
-  options: SceneOption[];
-  timeLimit?: number; // Límite de tiempo (opcional)
-  autoProceed?: boolean; // Avanzar automáticamente tras elección
-}
-
-/**
- * Escena completa del minijuego
- */
+/** Escena de una actividad: una situación con sus respuestas. */
 export interface GameScene {
   id: string;
   title: string;
   description: string;
-  type: 'choice' | 'drag-drop' | 'text-input' | 'audio' | 'visual-exploration';
+  type: 'choice';
   options?: GameOption[];
-  dragDropConfig?: DragDropConfig;
-  audioConfig?: AudioConfig;
-  visualConfig?: VisualConfig;
-  timeLimit?: number; // en segundos
-  adaptiveHelp?: boolean;
   /** Escena de práctica: se responde igual, pero no puntúa. */
   practice?: boolean;
   nextSceneId?: string;
@@ -45,61 +15,12 @@ export interface GameScene {
 export interface GameOption {
   id: string;
   text: string;
-  icon?: string;
   score: number; // 0-100
-  /** Evidencia 0-2 en competencias reescritas (score = evidence * 50). */
+  /** Evidencia 0-2 (score = evidence * 50). */
   evidence?: 0 | 1 | 2;
-  feedback?: string;
-  nextSceneId?: string;
 }
 
-export interface DragDropConfig {
-  items: DragDropItem[];
-  targetZones: DragDropZone[];
-  correctOrder?: string[];
-}
-
-export interface DragDropItem {
-  id: string;
-  text: string;
-  icon?: string;
-  category?: string;
-}
-
-export interface DragDropZone {
-  id: string;
-  title: string;
-  accepts: string[];
-}
-
-export interface AudioConfig {
-  audioUrl: string;
-  transcript?: string;
-  questions: AudioQuestion[];
-}
-
-export interface AudioQuestion {
-  id: string;
-  question: string;
-  options: GameOption[];
-}
-
-export interface VisualConfig {
-  imageUrl: string;
-  interactiveAreas: InteractiveArea[];
-  explorationMode?: boolean;
-}
-
-export interface InteractiveArea {
-  id: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  action: 'click' | 'hover' | 'drag';
-  feedback?: string;
-}
-
+/** Respuesta dada en una escena. */
 export interface GameLog {
   sceneId: string;
   selectedOptionId?: string;
@@ -109,6 +30,7 @@ export interface GameLog {
   timestamp: Date;
 }
 
+/** Resultado de una actividad terminada. */
 export interface SoftSkill {
   id: string;
   name: string;
@@ -136,53 +58,4 @@ export interface Game {
   completed: boolean;
   score?: number;
   logs: GameLog[];
-}
-
-export interface GameState {
-  currentGameId?: string;
-  currentSceneId?: string;
-  completedGames: string[];
-  gameLogs: Record<string, GameLog[]>;
-  adaptations: string[];
-  accessibility: AccessibilitySettings;
-}
-
-export interface AccessibilitySettings {
-  contrastLevel: 'normal' | 'high';
-  fontScale: number; // 80-150%
-  audioEnabled: boolean;
-  visualHelp: boolean;
-  timeExtensions: boolean;
-}
-
-export interface EvaluationResult {
-  userId: string;
-  softSkills: SoftSkill[];
-  employabilityScore: number;
-  level: 'Baja empleabilidad' | 'Empleabilidad media' | 'Alta empleabilidad';
-  cvAnalysis?: CVAnalysis;
-  jobPreferences?: JobPreferences;
-  reportGeneratedAt: Date;
-}
-
-export interface CVAnalysis {
-  structure: 'bueno' | 'regular' | 'mejorable';
-  coherence: 'bueno' | 'regular' | 'mejorable';
-  experience: 'bueno' | 'regular' | 'mejorable';
-  skills: string[];
-  score: number; // 0-100
-}
-
-export interface JobPreferences {
-  areas: string[];
-  needs: string[];
-  environment: string[];
-  schedule: string[];
-}
-
-export interface GameProgress {
-  totalGames: number;
-  completedGames: number;
-  currentGame?: string;
-  overallScore?: number;
 }

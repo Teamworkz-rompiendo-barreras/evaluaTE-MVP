@@ -1,10 +1,8 @@
 import { useEffect } from 'react';
 
-/** EV-05: título de pestaña por pantalla. */
+/** Título de la pestaña de cada pantalla. */
 export function usePageTitle(title: string): void {
   useEffect(() => {
-    const previous = document.title;
     document.title = title;
-    return () => { document.title = previous; };
   }, [title]);
 }

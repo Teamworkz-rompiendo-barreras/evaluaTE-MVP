@@ -1,119 +1,122 @@
-// src/pages/GameDashboardPage.tsx
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
-import { games } from '../data/games';
-import GameCard from '../components/GameCard';
-import { useAppSelector, useAppDispatch } from '../app/hooks';
-import { useGameController } from '../features/games/useGameController';
-import { clearCurrentGame } from '../features/games/gameSlice';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowRight } from 'lucide-react';
+import { canOpenGame, games } from '../data/games';
+import GameCard, { type GameCardStatus } from '../components/GameCard';
+import ProgressBar from '../components/ProgressBar';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
+import { useAppDispatch, useAppSelector } from '../app/hooks';
+import { clearCurrentGame } from '../features/games/gameSlice';
+import { useAuth } from '../context/AuthContext';
 import { usePageTitle } from '../hooks/usePageTitle';
+import { isCvStepResolved } from '../features/personal/personalSlice';
 
+/**
+ * Panel de actividades: cuánto llevas, qué toca ahora (un único botón
+ * principal) y las diez actividades con su estado.
+ */
 const GameDashboardPage: React.FC = () => {
-  usePageTitle('Tus actividades · EvaluaTE');
+  usePageTitle('Tus actividades · EvalúaTE');
   const navigate = useNavigate();
-  const game = useAppSelector((state) => state.game);
-  const { isGameAvailable } = useGameController();
   const dispatch = useAppDispatch();
+  const completedGames = useAppSelector((state) => state.game.completedGames);
+  const gameLogs = useAppSelector((state) => state.game.gameLogs);
+  const hasCvStep = useAppSelector(
+    (state) => isCvStepResolved(state.personal),
+  );
+  const { saveStatus } = useAuth();
 
-  // Eliminar o comentar los console.log
-  // console.log('GameDashboardPage - Renderizando versión con games importado');
-  // console.log('GameDashboardPage - Total de juegos:', games.length);
-  // console.log('GameDashboardPage - Componente montado correctamente');
+  const total = games.length;
+  const doneCount = games.filter((g) => completedGames.includes(g.id)).length;
+  const allDone = doneCount >= total;
+  const nextGame = games.find((g) => !completedGames.includes(g.id));
+  const hasStarted = doneCount > 0 || games.some((g) => (gameLogs[g.id]?.length ?? 0) > 0);
 
-  // Accesibilidad (puedes adaptar según tu lógica real)
-  const accessibility = {
-    contrastLevel: 'normal' as const,
-    fontScale: 100,
-    audioEnabled: true,
-    visualHelp: false,
-    timeExtensions: false,
+  const statusFor = (gameId: string): GameCardStatus => {
+    if (completedGames.includes(gameId)) return 'done';
+    if (!canOpenGame(gameId, completedGames)) return 'locked';
+    return (gameLogs[gameId]?.length ?? 0) > 0 ? 'in-progress' : 'next';
   };
 
-  // Lógica real de desbloqueo y completado
-  const isUnlocked = (gameId: string, idx: number) => {
-    if (idx === 0) return true;
-    return isGameAvailable(gameId);
+  const openGame = (gameId: string) => {
+    if (completedGames.includes(gameId)) {
+      // Actividad hecha: se ven las respuestas, nunca se reinicia.
+      navigate(`/games/${gameId}/respuestas`);
+      return;
+    }
+    if (!canOpenGame(gameId, completedGames)) return;
+    dispatch(clearCurrentGame());
+    navigate(`/games/${gameId}`);
   };
-  const isCompleted = (gameId: string) => game.completedGames.includes(gameId);
-  const isCurrent = (gameId: string, idx: number) => {
-    // El primer juego no completado y desbloqueado es el actual
-    if (!isCompleted(gameId) && isUnlocked(gameId, idx)) return true;
-    return false;
-  };
-
-  // El botón de resultados solo está activo si todos los juegos están completados
-  const allCompleted = game.completedGames.length === games.length;
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 py-8 transition-colors">
-      <div className="container mx-auto px-4 max-w-6xl">
-        {/* Header */}
-        <div className="text-center mb-8">
-          <h1 className="text-4xl font-bold text-gray-800 dark:text-gray-100 mb-4">
-            EvalúaTE · Actividades de competencias
-          </h1>
-          <p className="text-lg text-gray-600 dark:text-gray-300 mb-6">
-            10 competencias laborales, una actividad por competencia
-          </p>
-        </div>
+    <div className="mx-auto w-full max-w-5xl px-4 py-8">
+      <h1 className="mb-2 text-gray-900">Tus actividades</h1>
+      <p className="mb-6 max-w-3xl text-gray-700">
+        Son {total} actividades cortas. Cada una tiene un ejemplo de práctica y 5 situaciones de
+        trabajo. No hay tiempo límite ni respuestas incorrectas, y puedes hacerlas hoy o en
+        varios días.
+      </p>
 
-        {/* Contexto general de los minijuegos */}
-        <div className="bg-blue-50 dark:bg-blue-900/30 p-4 rounded-lg mb-8 no-max-width">
-          <h2 className="font-bold text-xl mb-2 dark:text-gray-100">Te damos la bienvenida a tus actividades</h2>
-          <p className="text-gray-700 dark:text-gray-200">
-            Cada actividad presenta situaciones reales de trabajo: primero un ejemplo de práctica que no puntúa y después 5 escenas. No hay temporizadores y puedes pausar y retomar cuando quieras. El informe describe la evidencia observada en cada competencia, con estrategias y ajustes útiles para el puesto.
-          </p>
-        </div>
+      <section aria-labelledby="progreso-titulo" className="surface-navy mb-8 rounded-[22px] p-5 sm:p-8">
+        <h2 id="progreso-titulo" className="sr-only">Tu progreso</h2>
+        <ProgressBar
+          current={doneCount}
+          total={total}
+          text={`${doneCount} de ${total} actividades terminadas`}
+          onNavy
+        />
 
-        {/* Grid de minijuegos - DINÁMICO */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">
-          {(Array.isArray(games) ? games : []).map((g, idx) => (
+        {allDone ? (
+          <>
+            <p className="mb-4">
+              {hasCvStep
+                ? `Has terminado las ${total} actividades. Tu informe está listo.`
+                : `Has terminado las ${total} actividades. Solo queda un paso para ver tu informe.`}
+            </p>
+            <Link to={hasCvStep ? '/resultados' : '/upload-cv'} className="btn btn-accent w-full sm:w-auto">
+              {hasCvStep ? 'Ver mi informe' : 'Último paso: tu currículum (CV)'}
+              <ArrowRight aria-hidden="true" size={20} />
+            </Link>
+          </>
+        ) : nextGame ? (
+          <button
+            type="button"
+            onClick={() => openGame(nextGame.id)}
+            className="btn btn-accent w-full sm:w-auto"
+          >
+            {hasStarted ? `Continuar con «${nextGame.title}»` : 'Empezar la primera actividad'}
+            <ArrowRight aria-hidden="true" size={20} />
+          </button>
+        ) : null}
+
+        {saveStatus === 'error' && (
+          <p role="status" className="alert alert-warn mt-4">
+            Tus respuestas están guardadas en este dispositivo. Todavía no hemos podido guardarlas en tu cuenta. Lo volveremos a intentar.
+          </p>
+        )}
+      </section>
+
+      <h2 className="mb-4 text-gray-900">Las {total} actividades</h2>
+      <ul className="grid list-none grid-cols-1 gap-4 p-0 md:grid-cols-2">
+        {games.map((g, index) => (
+          <li key={g.id}>
             <GameCard
-              key={g.id}
               game={g}
-              isUnlocked={isUnlocked(g.id, idx)}
-              isCurrent={isCurrent(g.id, idx)}
-              isCompleted={isCompleted(g.id)}
-              accessibility={accessibility}
-              onClick={() => {
-                // Actividad completada: modo lectura, nunca reiniciar.
-                if (isCompleted(g.id)) {
-                  navigate(`/games/${g.id}/respuestas`);
-                } else if (isUnlocked(g.id, idx)) {
-                  dispatch(clearCurrentGame());
-                  navigate(`/games/${g.id}`);
-                }
-              }}
+              number={index + 1}
+              total={total}
+              status={statusFor(g.id)}
+              onOpen={() => openGame(g.id)}
             />
-          ))}
-        </div>
+          </li>
+        ))}
+      </ul>
 
-
-
-        {/* Botones de acción */}
-        <div className="mt-8 flex justify-center space-x-4">
-          <button
-            onClick={() => navigate('/register/contact')}
-            className="px-6 py-3 min-h-[44px] bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition-colors"
-          >
-            ← Datos Personales
-          </button>
-          <button
-            onClick={() => allCompleted && navigate('/upload-cv')}
-            className={`px-6 py-3 min-h-[44px] rounded-lg transition-colors font-semibold ${allCompleted
-                ? 'bg-[#5137e4] text-white shadow-md hover:bg-[#2d3f96] hover:shadow-lg'
-                : 'bg-gray-300 text-gray-600 cursor-not-allowed'
-              }`}
-            disabled={!allCompleted}
-          >
-            Ir a adjuntar currículum →
-          </button>
-        </div>
-
-        <div className="mt-10 flex justify-center">
-          <DeleteDeviceDataButton />
-        </div>
+      <div className="mt-10 flex flex-col items-start gap-2 border-t border-gray-200 pt-6">
+        <Link to="/register/contact" className="btn-link">
+          Cambiar mis datos
+        </Link>
+        <DeleteDeviceDataButton />
       </div>
     </div>
   );

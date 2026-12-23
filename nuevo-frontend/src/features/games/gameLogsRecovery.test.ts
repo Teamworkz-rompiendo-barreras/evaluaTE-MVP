@@ -73,7 +73,7 @@ test('completar → recargar (hidratar el snapshot) → modo lectura con respues
   }
   state = gameReducer(
     state,
-    completeGame({ gameId: 'decision-making', score: 60, softSkill: skill }),
+    completeGame({ gameId: 'decision-making', softSkill: skill }),
   );
   // Snapshot tal como se sube a la cuenta y vuelve al entrar.
   const snapshot = JSON.parse(JSON.stringify(state));

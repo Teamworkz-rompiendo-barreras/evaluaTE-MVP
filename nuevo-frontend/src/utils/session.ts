@@ -7,9 +7,7 @@
  * «Borrar mis datos de este dispositivo» elimina todo rastro local.
  */
 
-export const SESSION_ACTIVE_KEY = 'evaluate-session-active';
 export const TOKEN_KEY = 'evaluate-access-token';
-export const USER_ID_KEY = 'evaluate-user-id';
 
 export function contactKeyFor(email: string, whatsapp: string): string {
   const e = email.trim().toLowerCase();
@@ -79,14 +77,6 @@ export function newSessionId(): string {
   }
 }
 
-export function markSessionActive(): void {
-  try { sessionStorage.setItem(SESSION_ACTIVE_KEY, '1'); } catch { /* ignore */ }
-}
-
-export function isSessionActive(): boolean {
-  try { return sessionStorage.getItem(SESSION_ACTIVE_KEY) === '1'; } catch { return false; }
-}
-
 export const AUTH_CHANGED_EVENT = 'evaluate-auth-changed';
 
 export function getStoredToken(): string | null {
@@ -98,12 +88,10 @@ export function getStoredToken(): string | null {
   } catch { return null; }
 }
 
-export function storeToken(token: string, userId: string): void {
+export function storeToken(token: string): void {
   try {
     localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(USER_ID_KEY, userId);
     sessionStorage.setItem(TOKEN_KEY, token);
-    sessionStorage.setItem(USER_ID_KEY, userId);
   } catch { /* ignore */ }
   try { window.dispatchEvent(new Event(AUTH_CHANGED_EVENT)); } catch { /* ignore */ }
 }
@@ -111,9 +99,7 @@ export function storeToken(token: string, userId: string): void {
 export function clearToken(): void {
   try {
     localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_ID_KEY);
     sessionStorage.removeItem(TOKEN_KEY);
-    sessionStorage.removeItem(USER_ID_KEY);
   } catch { /* ignore */ }
   try { window.dispatchEvent(new Event(AUTH_CHANGED_EVENT)); } catch { /* ignore */ }
 }
@@ -139,16 +125,42 @@ export function getTokenInfo(token: string | null): TokenInfo | null {
   }
 }
 
-/** EV-23: olvida el código de confirmación de WhatsApp de esta pestaña. */
-export function clearWhatsAppVerification(): void {
-  try {
-    sessionStorage.removeItem('whatsapp-verification-code');
-    sessionStorage.removeItem('whatsapp-verification-sent');
-    // EV-31: la marca de confirmado también se limpia al cerrar
-    // sesión; otra cuenta en esta pestaña no la hereda.
-    sessionStorage.removeItem('whatsapp-verification-confirmed');
-  } catch { /* ignore */ }
+/**
+ * ¿El estado local guardado es, probado, el de esta cuenta? Exige el
+ * sessionId exacto de la cuenta y, si ya hay datos de alguien (nombre
+ * o contacto), que su contacto coincida con algún canal de la cuenta
+ * sin contradecir ninguno. El
+ * sessionId solo no basta: un estado con el sello de la cuenta y los
+ * datos de otra persona no es suyo. Lo comparten la puerta de las
+ * rutas y la pantalla de resultados.
+ */
+export function isLocalStateOfAccount(
+  personal: {
+    sessionId?: string | null;
+    firstName?: string | null;
+    lastName?: string | null;
+    email?: string | null;
+    whatsapp?: string | null;
+  },
+  account: { id: string; email?: string | null; whatsapp?: string | null } | null | undefined,
+): boolean {
+  if (!account || !personal.sessionId || personal.sessionId !== account.id) return false;
+  const local = { email: personal.email ?? '', whatsapp: personal.whatsapp ?? '' };
+  const hasName = Boolean(personal.firstName?.trim() || personal.lastName?.trim());
+  if (!hasName && !local.email.trim() && !local.whatsapp.trim()) return true;
+  const own = { email: account.email ?? '', whatsapp: account.whatsapp ?? '' };
+  return contactsMatch(local, own) && !contactsContradict(local, own);
 }
+
+// Claves de versiones anteriores que ya no se escriben. Se siguen
+// borrando para no dejar restos en dispositivos que las guardaron.
+const LEGACY_SESSION_KEYS = [
+  'evaluate-session-active',
+  'evaluate-user-id',
+  'whatsapp-verification-code',
+  'whatsapp-verification-sent',
+  'whatsapp-verification-confirmed',
+];
 
 /** Borra los datos de la evaluación guardados en este dispositivo. */
 export function clearDeviceEvaluationData(): void {
@@ -164,11 +176,11 @@ export function clearDeviceEvaluationData(): void {
     keysToRemove.forEach((k) => localStorage.removeItem(k));
   } catch { /* ignore */ }
   try {
-    sessionStorage.removeItem(SESSION_ACTIVE_KEY);
     sessionStorage.removeItem(TOKEN_KEY);
-    sessionStorage.removeItem(USER_ID_KEY);
-    sessionStorage.removeItem('whatsapp-verification-code');
-    sessionStorage.removeItem('whatsapp-verification-sent');
-    sessionStorage.removeItem('whatsapp-verification-confirmed');
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i);
+      if (key && key.startsWith('evaluate-')) sessionStorage.removeItem(key);
+    }
+    LEGACY_SESSION_KEYS.forEach((k) => sessionStorage.removeItem(k));
   } catch { /* ignore */ }
 }

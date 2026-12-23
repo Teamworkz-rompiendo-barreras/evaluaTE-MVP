@@ -1,9 +1,8 @@
 User-agent: *
-Allow: /$
-Allow: /privacidad
-Allow: /accesibilidad
 Disallow: /api/
 Disallow: /register/
 Disallow: /games
 Disallow: /upload-cv
 Disallow: /resultados
+
+Sitemap: https://evaluate.teamworkz.co/sitemap.xml

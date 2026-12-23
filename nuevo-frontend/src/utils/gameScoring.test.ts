@@ -61,7 +61,7 @@ test('solo se envían al servidor las actividades terminadas', () => {
   assert.equal(Object.keys(sent[first.id]!).length, scored.length);
 });
 
-test('la clave de puntuación del servidor coincide con las escenas', () => {
+test('la clave de puntuación del servidor coincide con las situaciones', () => {
   const expected = JSON.stringify(buildScoringKey(games), null, 2) + '\n';
   if (process.env['UPDATE_SCORING_KEY'] === '1') {
     writeFileSync(KEY_PATH, expected);

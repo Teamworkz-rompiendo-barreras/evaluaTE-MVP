@@ -1,16 +1,14 @@
-// src/features/personal/components/PreferencesStep.tsx
+
 import { useEffect, useRef, useState } from 'react';
 import { useForm, SubmitHandler } from 'react-hook-form'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 // Acciones desde Redux
-import { useAppDispatch, useAppSelector } from './../../app/hooks'
-import { savePreferences } from './personalSlice'
+import { useAppDispatch, useAppSelector } from '../../app/hooks'
+import type { RootState } from '../../app/store'
+import { hasJobPreferences, savePreferences } from './personalSlice'
 
-import RecoveryCodePanel from '../../components/RecoveryCodePanel'
-import ProgressBar from '../../components/ProgressBar'
 import { useAuth } from '../../context/AuthContext'
-import logo from '../../assets/Logo_teamworkz.png'
 import { usePageTitle } from '../../hooks/usePageTitle'
 
 // EV-07: las preguntas sensibles se responden con elección explícita
@@ -29,8 +27,36 @@ type PrefData = {
   gdprConsent?: boolean // Campo virtual para control legal
 }
 
+const isAnswer = (value: unknown): value is Exclude<SensitiveAnswer, ''> =>
+  value === 'si' || value === 'no' || value === 'prefiero-no-decirlo'
+
+/**
+ * Lo que la persona ya contestó, para no pedírselo dos veces. El
+ * permiso sobre los datos de salud nunca viene marcado: se da cada vez.
+ */
+function savedAnswers(personal: RootState['personal']): PrefData {
+  const saved = personal.jobPreferences
+  const prefs = (typeof saved === 'object' && saved !== null ? saved : {}) as Record<string, unknown>
+  const areas = Array.isArray(prefs['areas']) ? prefs['areas'] : []
+  const needs = Array.isArray(prefs['needs']) ? prefs['needs'] : []
+  const answered = hasJobPreferences(saved)
+  const answer = (key: string): SensitiveAnswer => (isAnswer(prefs[key]) ? prefs[key] : '')
+  return {
+    jobPreferences: typeof areas[0] === 'string' ? areas[0] : typeof saved === 'string' ? saved : '',
+    // El estado trae valores de fábrica: solo cuentan si ya se guardó el paso.
+    workMode: (answered && personal.workMode) || '',
+    availability: (answered && personal.availability) || '',
+    startDate: (answered && personal.startDate) || '',
+    willingToRelocate: answer('relocationAnswer'),
+    hasDisabilityCert: answer('disabilityCertAnswer'),
+    needsAccommodations: answer('needsAccommodations'),
+    specificNeeds: typeof needs[0] === 'string' ? needs[0] : '',
+    gdprConsent: false,
+  }
+}
+
 export default function PreferencesStep() {
-  usePageTitle('Registro · Paso 2 de 2 · EvaluaTE')
+  usePageTitle('Qué trabajo buscas · Paso 2 de 2 · EvalúaTE')
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
   const current = useAppSelector((state) => state.personal)
@@ -49,47 +75,19 @@ export default function PreferencesStep() {
     reset,
     formState: { errors },
   } = useForm<PrefData>({
-    mode: 'onChange',
-    defaultValues: {
-      jobPreferences: typeof current.jobPreferences === 'object' && current.jobPreferences?.areas?.[0]
-        ? current.jobPreferences?.areas?.[0]
-        : (typeof current.jobPreferences === 'string' ? current.jobPreferences : ''),
-      workMode: current.workMode || '',
-      availability: current.availability || '',
-      startDate: current.startDate || '',
-      // EV-07: nunca premarcado. Las respuestas sensibles y el
-      // consentimiento se piden de nuevo en cada visita al paso 2.
-      willingToRelocate: '',
-      hasDisabilityCert: '',
-      needsAccommodations: '',
-      specificNeeds: '',
-      gdprConsent: false,
-    },
+    mode: 'onSubmit',
+    defaultValues: savedAnswers(current),
   })
 
-  // EV-34: si la identidad del estado cambia (otra cuenta en
-  // otra pestaña), el formulario se reinicia con las
-  // preferencias de la identidad actual: los valores capturados
-  // al montar nunca quedan en pantalla bajo otra sesión.
+  // Si la sesión pasa a ser de otra cuenta (otra pestaña), el
+  // formulario se rehace con las respuestas de esa cuenta.
   const ownerRef = useRef<string | undefined>(current.sessionId);
   useEffect(() => {
     if (current.sessionId !== ownerRef.current) {
       ownerRef.current = current.sessionId;
-      reset({
-        jobPreferences: typeof current.jobPreferences === 'object' && current.jobPreferences?.areas?.[0]
-          ? current.jobPreferences?.areas?.[0]
-          : (typeof current.jobPreferences === 'string' ? current.jobPreferences : ''),
-        workMode: current.workMode || '',
-        availability: current.availability || '',
-        startDate: current.startDate || '',
-        willingToRelocate: '',
-        hasDisabilityCert: '',
-        needsAccommodations: '',
-        specificNeeds: '',
-        gdprConsent: false,
-      });
+      reset(savedAnswers(current));
     }
-  }, [current.sessionId, current.jobPreferences, current.workMode, current.availability, current.startDate, reset]);
+  }, [current, reset]);
 
   // Lógica de Divulgación Progresiva: Observamos si hay datos de salud
   const watchDisability = watch('hasDisabilityCert');
@@ -153,285 +151,190 @@ export default function PreferencesStep() {
     navigate('/games');
   }
 
-  return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4 transition-colors">
-      <form
-        onSubmit={handleSubmit(onSubmit)}
-        className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 space-y-6 relative z-10 transition-colors"
+  const invalid = (field: keyof PrefData) => Boolean(errors[field]);
+  const errorId = (field: keyof PrefData) => (errors[field] ? `${field}-error` : undefined);
+  const fieldError = (field: keyof PrefData) =>
+    errors[field] ? <p id={`${field}-error`} className="field-error">{errors[field]?.message}</p> : null;
+
+  const select = (
+    field: 'workMode' | 'availability' | 'startDate',
+    label: string,
+    options: Array<[string, string]>,
+  ) => (
+    <div>
+      <label htmlFor={field} className="field-label">{label}</label>
+      <select
+        id={field}
+        {...register(field, { required: 'Elige una opción.' })}
+        aria-required="true"
+        aria-invalid={invalid(field)}
+        aria-describedby={errorId(field)}
       >
-        {/* EV-05: misma cabecera que el paso 1 */}
-        <div className="flex justify-center">
-          <img src={logo} alt="Teamworkz" className="h-16 bg-teamworkz-navy rounded px-3 py-2" />
-        </div>
+        <option value="">Elige una opción</option>
+        {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+      </select>
+      {fieldError(field)}
+    </div>
+  );
 
-        <ProgressBar current={2} total={2} />
+  const choice = (
+    field: 'willingToRelocate' | 'hasDisabilityCert' | 'needsAccommodations',
+    legend: string,
+    help: string | null,
+    yesLabel = 'Sí',
+  ) => (
+    <fieldset
+      role="radiogroup"
+      aria-labelledby={`${field}-legend`}
+      aria-required="true"
+      aria-invalid={invalid(field)}
+      aria-describedby={[help ? `${field}-help` : '', errorId(field) ?? ''].join(' ').trim() || undefined}>
+      <legend id={`${field}-legend`} className="field-label">{legend}</legend>
+      {help && <p id={`${field}-help`} className="field-help mb-2 mt-0">{help}</p>}
+      <div className="space-y-2">
+        {([['si', yesLabel], ['no', 'No'], ['prefiero-no-decirlo', 'Prefiero no decirlo']] as const).map(([value, text]) => (
+          <label
+            key={value}
+            className="flex cursor-pointer items-center gap-3 rounded-xl border border-gray-300 bg-white p-3 hover:bg-gray-50 has-[:checked]:border-brand-600 has-[:checked]:bg-brand-50 dark:has-[:checked]:!border-brand-300 dark:has-[:checked]:!bg-brand-900"
+          >
+            <input
+              type="radio"
+              value={value}
+              {...register(field, { required: 'Elige una opción. También puedes elegir «Prefiero no decirlo».' })}
+            />
+            <span>{text}</span>
+          </label>
+        ))}
+      </div>
+      {fieldError(field)}
+    </fieldset>
+  );
 
-        <div className="text-center">
-          <h1 className="text-2xl font-bold dark:text-gray-100">Paso 2 de 2 – Tus preferencias</h1>
-          <p className="text-gray-600 dark:text-gray-400 mb-4">Nos ayudan a adaptar tu informe a lo que buscas.</p>
+  return (
+    <div className="mx-auto w-full max-w-xl px-4 py-8">
+      <form onSubmit={handleSubmit(onSubmit)} className="card space-y-6" noValidate>
+        <div>
+          <p className="kicker">Paso 2 de 2</p>
+          <h1 className="mb-2">Qué trabajo buscas</h1>
+          <p>
+            Con esto adaptamos tu informe. Todas las preguntas son obligatorias, pero en las
+            personales puedes elegir «Prefiero no decirlo».
+          </p>
         </div>
 
         {(saveError || localSaveError) && (
-          <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
-            <p className="text-sm text-amber-900 dark:text-amber-100">
-              <strong>No hemos podido guardar tu progreso todavía.</strong>{' '}
-              Revisa tu conexión: seguiremos intentándolo y tus datos siguen en esta pantalla.
-            </p>
-          </div>
+          <p className="alert alert-warn" role="alert">
+            <strong>Todavía no hemos podido guardar tus respuestas en tu cuenta.</strong> Siguen en
+            esta pantalla. Revisa tu conexión y vuelve a pulsar el botón.
+          </p>
         )}
 
         {account?.needsEmailMigration && (
-          <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
-            <p className="text-sm text-amber-900 dark:text-amber-100">
-              <strong>Añade tu correo para poder volver a tu evaluación.</strong>{' '}
-              Vuelve al paso 1 y escríbelo: entrarás con un código por correo
-              o con tu código de recuperación.
-            </p>
-          </div>
+          <p className="alert alert-warn" role="status">
+            <strong>Añade tu correo para poder volver a tu evaluación.</strong>{' '}
+            <Link to="/register/contact">Vuelve al paso 1</Link> y escríbelo.
+          </p>
         )}
 
-        <RecoveryCodePanel hasRecoveryCode={account?.hasRecoveryCode} />
-
-        {/* Campo: Tipo de trabajo */}
         <div>
-          <label htmlFor="jobPreferences" className="block font-medium mb-1 dark:text-gray-200">
-            ¿Qué tipo de trabajo estás buscando? <span aria-hidden="true">🎯</span>
-          </label>
+          <label htmlFor="jobPreferences" className="field-label">¿Qué tipo de trabajo buscas?</label>
           <input
             id="jobPreferences"
             type="text"
-            placeholder="Ej. Atención al cliente, Logística, Desarrollo web…"
+            maxLength={120}
             {...register('jobPreferences', {
-              required: 'Campo obligatorio',
-              minLength: {
-                value: 3,
-                message: 'Indica al menos 3 caracteres',
-              },
+              validate: (value) => value.trim().length >= 3 || 'Escribe qué trabajo buscas, con una palabra basta.',
             })}
-            className={`w-full border rounded px-3 py-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.jobPreferences ? 'border-red-500 focus:ring-red-500' : 'focus:ring-blue-500'}`}
+            aria-required="true"
+            aria-invalid={invalid('jobPreferences')}
+            aria-describedby={errors.jobPreferences ? 'jobPreferences-error jobPreferences-help' : 'jobPreferences-help'}
           />
-          {errors.jobPreferences && (
-            <p className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium" role="alert">{errors.jobPreferences.message}</p>
-          )}
+          {fieldError('jobPreferences')}
+          <p id="jobPreferences-help" className="field-help">Por ejemplo: atención al cliente, almacén, administración.</p>
         </div>
 
-        {/* Campo: Modalidad */}
-        <div>
-          <label htmlFor="workMode" className="block font-medium mb-1 dark:text-gray-200">
-            ¿En qué modalidad prefieres trabajar? <span aria-hidden="true">📡</span>
-          </label>
-          <select
-            id="workMode"
-            {...register('workMode', { required: 'Elige una opción' })}
-            className={`w-full border rounded px-3 py-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.workMode ? 'border-red-500 focus:ring-red-500' : 'focus:ring-blue-500'}`}
-          >
-            <option value="">Selecciona una opción</option>
-            <option value="remoto">Trabajo remoto</option>
-            <option value="presencial">Presencial</option>
-            <option value="híbrido">Híbrido</option>
-          </select>
-          {errors.workMode && (
-            <p className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium" role="alert">{errors.workMode.message}</p>
-          )}
-        </div>
+        {select('workMode', '¿Dónde prefieres trabajar?', [
+          ['presencial', 'En el lugar de trabajo (presencial)'],
+          ['remoto', 'Desde casa (teletrabajo)'],
+          ['híbrido', 'Parte en casa y parte presencial'],
+        ])}
+        {select('availability', '¿Qué horario te viene bien?', [
+          ['mañana', 'Por la mañana'],
+          ['tarde', 'Por la tarde'],
+          ['completa', 'Jornada completa'],
+        ])}
+        {select('startDate', '¿Cuándo podrías empezar?', [
+          ['inmediata', 'Ya'],
+          ['15_días', 'En 15 días'],
+          ['1_mes', 'En un mes'],
+          ['más_de_1_mes', 'En más de un mes'],
+        ])}
 
-        {/* Campo: Disponibilidad horaria */}
-        <div>
-          <label htmlFor="availability" className="block font-medium mb-1 dark:text-gray-200">
-            ¿Cuál es tu disponibilidad horaria? <span aria-hidden="true">⏰</span>
-          </label>
-          <select
-            id="availability"
-            {...register('availability', { required: 'Elige una opción' })}
-            className={`w-full border rounded px-3 py-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.availability ? 'border-red-500 focus:ring-red-500' : 'focus:ring-blue-500'}`}
-          >
-            <option value="">Selecciona una opción</option>
-            <option value="mañana">Mañana</option>
-            <option value="tarde">Tarde</option>
-            <option value="completa">Completa</option>
-          </select>
-          {errors.availability && (
-            <p className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium" role="alert">{errors.availability.message}</p>
-          )}
-        </div>
-
-        {/* Campo: Incorporación */}
-        <div>
-          <label htmlFor="startDate" className="block font-medium mb-1 dark:text-gray-200">
-            ¿Cuándo puedes incorporarte? <span aria-hidden="true">📅</span>
-          </label>
-          <select
-            id="startDate"
-            {...register('startDate', { required: 'Selecciona una fecha' })}
-            className={`w-full border rounded px-3 py-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.startDate ? 'border-red-500 focus:ring-red-500' : 'focus:ring-blue-500'}`}
-          >
-            <option value="">Selecciona una opción</option>
-            <option value="inmediata">Inmediatamente</option>
-            <option value="15_días">En 15 días</option>
-            <option value="1_mes">En 1 mes</option>
-            <option value="más_de_1_mes">Más de 1 mes</option>
-          </select>
-          {errors.startDate && (
-            <p className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium" role="alert">{errors.startDate.message}</p>
-          )}
-        </div>
-
-        {/* EV-07: movilidad con elección explícita y lenguaje neutro */}
-        <fieldset>
-          <legend className="font-medium mb-2 dark:text-gray-200">
-            ¿Estarías en disposición de cambiar de ciudad si el trabajo lo requiere?
-          </legend>
-          <div className="space-y-2">
-            {[
-              { value: 'si', label: 'Sí' },
-              { value: 'no', label: 'No' },
-              { value: 'prefiero-no-decirlo', label: 'Prefiero no decirlo' },
-            ].map((opt) => (
-              <label key={opt.value} htmlFor={`relocate-${opt.value}`} className="flex items-center gap-3 p-3 border border-gray-300 dark:border-gray-600 rounded cursor-pointer min-h-[44px] hover:bg-gray-50 dark:hover:bg-slate-700">
-                <input
-                  id={`relocate-${opt.value}`}
-                  type="radio"
-                  value={opt.value}
-                  {...register('willingToRelocate', { required: 'Elige una opción. Puedes elegir «Prefiero no decirlo».' })}
-                  className="w-6 h-6 min-w-6 shrink-0 text-blue-700"
-                />
-                <span className="dark:text-gray-100">{opt.label}</span>
-              </label>
-            ))}
-          </div>
-          {errors.willingToRelocate && (
-            <p className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium" role="alert">{errors.willingToRelocate.message}</p>
-          )}
-        </fieldset>
-
-        {/* EV-07: certificado con opción de no decirlo y explicación */}
-        <fieldset>
-          <legend className="font-medium mb-2 dark:text-gray-200">
-            ¿Tienes certificado de discapacidad oficial reconocido?
-          </legend>
-          <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">
-            Algunas ofertas reservan plazas para personas con certificado. Puedes no decirlo:
-            no afecta a tu evaluación ni a tu informe.
-          </p>
-          <div className="space-y-2">
-            {[
-              { value: 'si', label: 'Sí' },
-              { value: 'no', label: 'No' },
-              { value: 'prefiero-no-decirlo', label: 'Prefiero no decirlo' },
-            ].map((opt) => (
-              <label key={opt.value} htmlFor={`cert-${opt.value}`} className="flex items-center gap-3 p-3 border border-gray-300 dark:border-gray-600 rounded cursor-pointer min-h-[44px] hover:bg-gray-50 dark:hover:bg-slate-700">
-                <input
-                  id={`cert-${opt.value}`}
-                  type="radio"
-                  value={opt.value}
-                  {...register('hasDisabilityCert', { required: 'Elige una opción. Puedes elegir «Prefiero no decirlo».' })}
-                  className="w-6 h-6 min-w-6 shrink-0 text-blue-700"
-                />
-                <span className="dark:text-gray-100">{opt.label}</span>
-              </label>
-            ))}
-          </div>
-          {errors.hasDisabilityCert && (
-            <p className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium" role="alert">{errors.hasDisabilityCert.message}</p>
-          )}
-        </fieldset>
-
-        {/* EV-07: adaptaciones con opción de no decirlo */}
-        <fieldset>
-          <legend className="font-medium mb-2 dark:text-gray-200">
-            ¿Necesitas alguna adaptación para trabajar cómodamente?
-          </legend>
-          <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">
-            Por ejemplo, flexibilidad horaria o ajustes en el puesto. Puedes no decirlo:
-            no afecta a tu evaluación.
-          </p>
-          <div className="space-y-2">
-            {[
-              { value: 'si', label: 'Sí, quiero contarlo' },
-              { value: 'no', label: 'No' },
-              { value: 'prefiero-no-decirlo', label: 'Prefiero no decirlo' },
-            ].map((opt) => (
-              <label key={opt.value} htmlFor={`needs-${opt.value}`} className="flex items-center gap-3 p-3 border border-gray-300 dark:border-gray-600 rounded cursor-pointer min-h-[44px] hover:bg-gray-50 dark:hover:bg-slate-700">
-                <input
-                  id={`needs-${opt.value}`}
-                  type="radio"
-                  value={opt.value}
-                  {...register('needsAccommodations', { required: 'Elige una opción. Puedes elegir «Prefiero no decirlo».' })}
-                  className="w-6 h-6 min-w-6 shrink-0 text-blue-700"
-                />
-                <span className="dark:text-gray-100">{opt.label}</span>
-              </label>
-            ))}
-          </div>
-          {errors.needsAccommodations && (
-            <p className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium" role="alert">{errors.needsAccommodations.message}</p>
-          )}
-        </fieldset>
+        {choice('willingToRelocate', '¿Te mudarías a otra ciudad por un trabajo?', null)}
+        {choice(
+          'hasDisabilityCert',
+          '¿Tienes certificado de discapacidad?',
+          'Algunas ofertas reservan plazas para personas con certificado. Tu respuesta no cambia tu evaluación.',
+        )}
+        {choice(
+          'needsAccommodations',
+          '¿Necesitas alguna adaptación para trabajar a gusto?',
+          'Por ejemplo, horario flexible o cambios en el puesto. Tu respuesta no cambia tu evaluación.',
+          'Sí, quiero contarlo',
+        )}
 
         {watchNeedsAnswer === 'si' && (
           <div>
-            <label htmlFor="specificNeeds" className="block font-medium mb-1 dark:text-gray-200">
-              Cuéntanos qué adaptación te ayudaría
-            </label>
+            <label htmlFor="specificNeeds" className="field-label">¿Qué adaptación te ayudaría? (opcional)</label>
             <textarea
               id="specificNeeds"
-              placeholder="Ej. Necesito flexibilidad horaria, adaptaciones en el puesto de trabajo, accesibilidad específica…"
-              {...register('specificNeeds')}
               rows={3}
-              className="w-full border rounded px-3 py-2 resize-none dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:ring-blue-500"
+              maxLength={500}
+              {...register('specificNeeds')}
+              aria-describedby="specificNeeds-help"
             />
-            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-              Esta información nos ayudará a encontrar oportunidades laborales más adecuadas para ti.
+            <p id="specificNeeds-help" className="field-help">
+              Lo usamos para recomendarte entornos de trabajo que te encajen.
             </p>
           </div>
         )}
 
-        {/* CORTAFUEGOS LEGAL: Consentimiento explícito condicional */}
         {requiresConsent && (
-          <div 
-            className="bg-blue-50 dark:bg-slate-800 p-4 rounded-lg border border-blue-100 dark:border-slate-700" 
-            role="region" 
-            aria-live="polite"
-          >
-             <p className="text-xs text-gray-700 dark:text-slate-300 mb-3">
-               <strong>Transparencia:</strong> Usaremos esta información solo para adaptar tu informe y recomendarte entornos laborales que respeten tus necesidades. Tu informe se genera de forma automática a partir de tus respuestas y de tu CV. No se compartirá con empresas sin tu permiso.
-             </p>
-             <div className="flex items-start space-x-2">
-               <input
-                 id="gdprConsent"
-                 type="checkbox"
-                 {...register('gdprConsent', {
-                   required: requiresConsent ? 'Marca esta casilla solo si consientes el tratamiento de estos datos para adaptar tu informe.' : false
-                 })}
-                 className="w-6 h-6 min-w-6 text-blue-600 mt-0.5 rounded border-gray-300 dark:border-gray-600 dark:bg-gray-700"
-               />
-               <label htmlFor="gdprConsent" className="text-sm font-medium text-gray-800 dark:text-slate-200 cursor-pointer">
-                 Consiento explícitamente el tratamiento de mis datos de salud y adaptación para generar mi informe, según la <a href="/privacidad" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 hover:underline">Política de Privacidad</a>.
-               </label>
-             </div>
-             {errors.gdprConsent && (
-               <p className="text-red-600 dark:text-red-400 mt-2 text-sm font-medium" role="alert">{errors.gdprConsent.message}</p>
-             )}
+          <div className="alert alert-info space-y-3">
+            <p>
+              Esto que nos cuentas son datos de salud. Los usamos solo para adaptar tu informe y no
+              los compartimos con empresas sin tu permiso.
+            </p>
+            <label htmlFor="gdprConsent" className="flex cursor-pointer items-start gap-3">
+              <input
+                id="gdprConsent"
+                type="checkbox"
+                className="mt-0.5"
+                {...register('gdprConsent', {
+                  required: requiresConsent ? 'Marca la casilla para que podamos usar estos datos en tu informe.' : false,
+                })}
+                aria-required="true"
+                aria-invalid={invalid('gdprConsent')}
+                aria-describedby={errorId('gdprConsent')}
+              />
+              <span className="font-semibold">Doy mi permiso para usar estos datos de salud en mi informe.</span>
+            </label>
+            {fieldError('gdprConsent')}
+            <p className="text-sm">
+              <a href="/privacidad" target="_blank" rel="noopener noreferrer">
+                Leer la política de privacidad (se abre en otra pestaña)
+              </a>
+            </p>
           </div>
         )}
 
-        {/* Botones de navegación */}
-        <div className="flex justify-between items-center pt-4">
-          <button
-            type="button"
-            onClick={() => navigate('/register/contact')}
-            className="text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 font-medium flex items-center gap-1"
-          >
-            <span aria-hidden="true">←</span> Volver atrás
-          </button>
-          <button
-            type="submit"
-            disabled={saving}
-            className="bg-blue-600 text-white py-2 px-6 rounded hover:bg-blue-700 transition-colors focus:ring-4 focus:ring-blue-300 dark:focus:ring-blue-800 font-medium disabled:opacity-60"
-          >
-            {saving ? 'Guardando…' : 'Continuar'}
+        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <Link to="/register/contact" className="btn-link">Volver al paso 1</Link>
+          <button type="submit" disabled={saving} aria-busy={saving} className="btn btn-primary w-full sm:w-auto">
+            {saving ? 'Guardando…' : 'Guardar y empezar las actividades'}
           </button>
         </div>
+        <p role="status" className="sr-only">{saving ? 'Guardando tus respuestas…' : ''}</p>
       </form>
     </div>
   )

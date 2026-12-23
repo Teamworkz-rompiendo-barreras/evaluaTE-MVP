@@ -1,109 +1,126 @@
-import React from 'react';
 import { Link } from 'react-router-dom';
-import { FileText, ListChecks, ShieldCheck, TimerOff } from 'lucide-react';
-import logo from '../assets/Logo_teamworkz.png';
+import { ArrowRight, Check } from 'lucide-react';
+import { GAME_IDS } from '../config/gameNames';
+import { getStoredToken, getTokenInfo } from '../utils/session';
 import { usePageTitle } from '../hooks/usePageTitle';
-import LoginLink from '../components/LoginLink';
+import { useReveal } from '../hooks/useReveal';
 
-/**
- * EV-08: portada con propuesta de valor y marca Teamworkz.
- * Antes la raíz redirigía directamente al registro sin explicar nada.
- */
-const LandingPage: React.FC = () => {
-  usePageTitle('EvaluaTE · Descubre tus fortalezas para trabajar · Teamworkz');
+const FACTS = ['Gratis para ti', 'Entre 30 y 45 minutos', 'Sin reloj y con pausas', 'Informe en PDF'];
+
+const STEPS = [
+  {
+    title: 'Cuéntanos qué buscas',
+    text: 'Dos pasos cortos: tu correo y el trabajo que te gustaría.',
+  },
+  {
+    title: 'Haz las actividades',
+    text: `Son ${GAME_IDS.length} actividades con situaciones reales de trabajo. Eliges qué harías tú. Puedes parar cuando quieras y seguir otro día.`,
+  },
+  {
+    title: 'Lee tu informe',
+    text: 'Tus fortalezas, lo que puedes reforzar y pasos concretos para tu búsqueda de empleo.',
+  },
+];
+
+const DATA_PROMISES = [
+  'Pedimos solo lo necesario para tu evaluación y tu informe.',
+  'El informe sale de tus respuestas, con reglas fijas que te explicamos en él.',
+  'Puedes borrar todos tus datos cuando quieras.',
+  'No compartimos nada con empresas sin tu permiso.',
+];
+
+/** Portada: qué es EvalúaTE, cuánto se tarda y por dónde se empieza. */
+export default function LandingPage() {
+  usePageTitle('EvalúaTE · Descubre tus fortalezas para trabajar · Teamworkz');
+  const token = getTokenInfo(getStoredToken());
+  const signedIn = Boolean(token && !token.expired);
+  const revealRef = useReveal<HTMLDivElement>();
 
   return (
-    <div className="min-h-screen bg-neutral-light dark:bg-gray-900 transition-colors">
-      <header className="bg-teamworkz-navy text-white">
-        <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between gap-4">
-          <img src={logo} alt="Teamworkz" className="h-12" />
-          <span className="font-bold text-lg">EvaluaTE</span>
-        </div>
-      </header>
-
-      <main className="max-w-5xl mx-auto px-4 py-10 sm:py-14">
-        <div className="max-w-3xl">
-          <h1 className="text-teamworkz-navy dark:text-gray-100">
-            Descubre tus fortalezas para trabajar, a tu ritmo
+    <div ref={revealRef}>
+      <section className="hero px-4 py-12 sm:py-20">
+        <div className="mx-auto w-full max-w-3xl text-center">
+          <p className="kicker">La evaluación de empleo de Teamworkz</p>
+          <h1 className="mb-5">
+            Descubre tus <span className="mark">fortalezas</span> para trabajar, a tu ritmo
           </h1>
-          <p className="text-lg text-gray-700 dark:text-gray-200 mb-4">
-            EvaluaTE es la evaluación de Teamworkz para personas que buscan empleo. Con 10 actividades
-            breves de situaciones reales de trabajo, obtendrás un informe claro con tus fortalezas y
-            recomendaciones prácticas para tu búsqueda.
-          </p>
-          <p className="inline-block bg-teamworkz-yellow text-teamworkz-navy font-bold px-3 py-1 rounded mb-6">
-            Gratis para ti: tu evaluación y tu informe no tienen coste
+          <p className="mx-auto mb-8 max-w-2xl text-lg text-gray-800">
+            Respondes a situaciones reales de trabajo y recibes un informe claro con tus fortalezas
+            y consejos prácticos para buscar empleo.
           </p>
 
-          <div className="flex flex-wrap items-center gap-4 mb-10">
-            <Link
-              to="/register/contact"
-              className="bg-teamworkz-violet hover:bg-teamworkz-violet-dark text-white font-bold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-violet-300 min-h-[44px] inline-flex items-center"
-            >
-              Empezar mi evaluación gratuita
-            </Link>
-            <LoginLink />
+          <div className="mb-8 flex flex-col justify-center gap-3 sm:flex-row">
+            {signedIn ? (
+              <Link to="/games" className="btn btn-primary">
+                Seguir con mi evaluación
+                <ArrowRight aria-hidden="true" size={20} />
+              </Link>
+            ) : (
+              <>
+                <Link to="/register/contact" className="btn btn-primary">
+                  Empezar mi evaluación
+                  <ArrowRight aria-hidden="true" size={20} />
+                </Link>
+                <Link to="/acceso" className="btn btn-secondary">Ya tengo cuenta. Entrar</Link>
+              </>
+            )}
           </div>
-        </div>
 
-        <section aria-labelledby="como-funciona" className="mb-12">
-          <h2 id="como-funciona" className="text-2xl text-teamworkz-navy dark:text-gray-100">Cómo funciona</h2>
-          <ol className="grid sm:grid-cols-3 gap-4 list-none p-0">
-            <li className="bg-white dark:bg-slate-800 rounded-lg shadow p-5">
-              <ListChecks aria-hidden="true" className="text-teamworkz-violet dark:text-violet-300 mb-2" size={28} />
-              <h3 className="text-lg mb-1 dark:text-gray-100">1. Cuéntanos qué buscas</h3>
-              <p className="text-gray-700 dark:text-gray-300">Dos pasos cortos: tu correo y tus preferencias laborales.</p>
-            </li>
-            <li className="bg-white dark:bg-slate-800 rounded-lg shadow p-5">
-              <TimerOff aria-hidden="true" className="text-teamworkz-violet dark:text-violet-300 mb-2" size={28} />
-              <h3 className="text-lg mb-1 dark:text-gray-100">2. Haz las actividades</h3>
-              <p className="text-gray-700 dark:text-gray-300">10 actividades con 6 situaciones cada una. Sin temporizadores, con pausa cuando quieras. En total, entre 30 y 45 minutos.</p>
-            </li>
-            <li className="bg-white dark:bg-slate-800 rounded-lg shadow p-5">
-              <FileText aria-hidden="true" className="text-teamworkz-violet dark:text-violet-300 mb-2" size={28} />
-              <h3 className="text-lg mb-1 dark:text-gray-100">3. Recibe tu informe</h3>
-              <p className="text-gray-700 dark:text-gray-300">Un informe con tus fortalezas, áreas a reforzar y acciones concretas. Puedes descargarlo en PDF.</p>
-            </li>
-          </ol>
-        </section>
-
-        <section aria-labelledby="privacidad" className="bg-white dark:bg-slate-800 rounded-lg shadow p-6 mb-12">
-          <h2 id="privacidad" className="text-2xl text-teamworkz-navy dark:text-gray-100 flex items-center gap-2">
-            <ShieldCheck aria-hidden="true" className="text-teamworkz-violet dark:text-violet-300" size={26} />
-            Tu privacidad, en claro
-          </h2>
-          <ul className="list-disc list-inside space-y-1 text-gray-700 dark:text-gray-300">
-            <li>Solo pedimos los datos necesarios para tu evaluación y tu informe.</li>
-            <li>Tu informe se genera a partir de tus respuestas; te explicamos cómo en el propio informe.</li>
-            <li>Puedes borrar tus datos de este dispositivo cuando quieras.</li>
-            <li>Nada se comparte con empresas sin tu permiso.</li>
+          <ul className="flex list-none flex-wrap justify-center gap-2 p-0">
+            {FACTS.map((fact) => (
+              <li key={fact} className="chip">
+                <Check aria-hidden="true" size={18} className="text-brand-700" />
+                {fact}
+              </li>
+            ))}
           </ul>
-          <p className="mt-3">
-            <Link to="/privacidad" className="text-teamworkz-violet dark:text-violet-300 font-semibold underline focus:outline-none focus:ring-4 focus:ring-violet-300 rounded">
-              Leer la política de privacidad
-            </Link>
-          </p>
-        </section>
-      </main>
+        </div>
+      </section>
 
-      <footer className="bg-teamworkz-navy text-white">
-        <div className="max-w-5xl mx-auto px-4 py-6 flex flex-col sm:flex-row gap-3 items-center justify-between">
-          <p className="text-sm">Teamworkz · Neurodiversidad e inclusión laboral</p>
-          <p className="text-sm">
-            <Link to="/privacidad" className="underline font-semibold text-violet-200 hover:text-white focus:outline-none focus:ring-4 focus:ring-violet-300 rounded">Privacidad</Link>
-            {' · '}
-            <Link to="/accesibilidad" className="underline font-semibold text-violet-200 hover:text-white focus:outline-none focus:ring-4 focus:ring-violet-300 rounded">Accesibilidad</Link>
-          </p>
-          <p className="text-sm">
-            ¿Dudas? Escríbenos a{' '}
-            <a href="mailto:hola@teamworkz.co" className="underline font-semibold text-violet-200 hover:text-white focus:outline-none focus:ring-4 focus:ring-violet-300 rounded">
-              hola@teamworkz.co
-            </a>
+      <section aria-labelledby="como-funciona" className="bg-white px-4 py-12 sm:py-16">
+        <div className="mx-auto w-full max-w-5xl">
+          <h2 id="como-funciona" className="mb-8 text-center">Cómo funciona</h2>
+          <ol className="grid list-none grid-cols-1 gap-5 p-0 md:grid-cols-3">
+            {STEPS.map((step, index) => (
+              <li key={step.title} className="card card-compact reveal" style={{ transitionDelay: `${index * 90}ms` }}>
+                <span
+                  aria-hidden="true"
+                  className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-brand-600 font-heading text-xl font-extrabold text-white"
+                >
+                  {index + 1}
+                </span>
+                <h3 className="mb-2">
+                  <span className="sr-only">Paso {index + 1}. </span>
+                  {step.title}
+                </h3>
+                <p className="text-gray-800">{step.text}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+
+      <section aria-labelledby="tus-datos" className="surface-navy px-4 py-12 sm:py-16">
+        <div className="mx-auto w-full max-w-3xl">
+          <h2 id="tus-datos" className="mb-6">Tus datos son tuyos</h2>
+          <ul className="mb-6 list-none space-y-3 p-0 text-lg">
+            {DATA_PROMISES.map((promise) => (
+              <li key={promise} className="reveal flex items-start gap-3">
+                <span
+                  aria-hidden="true"
+                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-teamworkz-yellow text-brand-950"
+                >
+                  <Check size={18} strokeWidth={3} />
+                </span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{promise}</span>
+              </li>
+            ))}
+          </ul>
+          <p>
+            <Link to="/privacidad" className="font-semibold">Leer la política de privacidad</Link>
           </p>
         </div>
-      </footer>
+      </section>
     </div>
   );
-};
-
-export default LandingPage;
+}

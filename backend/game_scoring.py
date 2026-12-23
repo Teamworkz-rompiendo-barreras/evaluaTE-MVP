@@ -37,9 +37,11 @@ def level_for_score(score: int) -> str:
 def score_answers(answers: Any) -> List[Dict[str, Any]]:
     """Competencias puntuadas a partir de {actividad: {escena: opción}}.
 
-    Solo cuentan las escenas puntuables de la clave. Una opción que no
-    pertenece a la escena vale 0. Una actividad sin ninguna respuesta
-    válida no aparece: no se inventa evidencia.
+    Solo cuentan las situaciones puntuables de la clave y la media se hace
+    sobre todas ellas: una escena sin responder o con una opción que no
+    le pertenece vale 0, así que responder una sola no da la nota
+    máxima. Una actividad sin ninguna respuesta no aparece: no se
+    inventa evidencia.
     """
     if not isinstance(answers, dict):
         return []
@@ -56,10 +58,10 @@ def score_answers(answers: Any) -> List[Dict[str, Any]]:
                 continue
             answered += 1
             total += int(options.get(option_id, 0))
-        if answered == 0:
+        if answered == 0 or not info["scenes"]:
             continue
         # Mismo redondeo que Math.round del navegador (mitades hacia arriba).
-        score = int(math.floor(total / answered + 0.5))
+        score = int(math.floor(total / len(info["scenes"]) + 0.5))
         results.append({
             "skill": info["skill"],
             "score": score,

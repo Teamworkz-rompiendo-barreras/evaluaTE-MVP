@@ -6,10 +6,16 @@
  * con PUT /api/progress (debounce en AuthContext).
  */
 import type { AppDispatch, RootState } from '../app/store';
-import { hydratePersonalState } from '../features/personal/personalSlice';
+import {
+  computeRegistrationCompleted, hasJobPreferences, hydratePersonalState,
+} from '../features/personal/personalSlice';
 import type { PersonalState } from '../features/personal/personalSlice';
 import { hydrateGameState } from '../features/games/gameSlice';
+import type { GameState } from '../features/games/gameSlice';
+import { restoreGameLogs } from '../features/games/gameLogsRecovery';
 import { hydrateProgressState } from '../features/progress/progressSlice';
+import type { SectionDigests } from '../features/progress/syncBaseSlice';
+import type { GameLog, SoftSkill } from '../types/game';
 import { contactKeyFor, contactsContradict, contactsMatch, normalizeContacts } from './session';
 import type { AccountContacts } from './session';
 
@@ -25,6 +31,17 @@ export interface ServerProgress {
   } | null;
   report: unknown;
   updated_at: string | null;
+  /**
+   * Número de versión de lo guardado en la cuenta: sube con cada
+   * guardado. Falta en servidores anteriores al control de versiones.
+   */
+  version?: number | null;
+}
+
+/** Versión del servidor, o null si la respuesta no la trae. */
+export function serverVersionOf(data: { version?: unknown } | null | undefined): number | null {
+  const version = data?.version;
+  return typeof version === 'number' && Number.isInteger(version) ? version : null;
 }
 
 const MAX_PAYLOAD_BYTES = 900_000;
@@ -52,6 +69,59 @@ export function buildSnapshot(state: RootState) {
   return snapshot;
 }
 
+export type ProgressSnapshot = ReturnType<typeof buildSnapshot>;
+
+/**
+ * Cuerpo de PUT /api/progress. El servidor conserva las claves que
+ * faltan: `cv` se omite cuando la cuenta ya guarda ese mismo
+ * currículum (es la parte que más pesa y la que hacía fallar las
+ * subidas lentas). Con `base_version`, el servidor rechaza con 409 el
+ * guardado si la cuenta ya no está en esa versión.
+ */
+export interface ProgressPutBody {
+  progress: ProgressSnapshot['progress'];
+  cv?: ProgressSnapshot['cv'];
+  report: ProgressSnapshot['report'];
+  base_version?: number;
+}
+
+/**
+ * Resultado de una subida:
+ * - `ok`: guardado; `version` es la nueva (null si el servidor no la da).
+ * - `conflict`: 409 con versión, la cuenta cambió desde la versión base.
+ * - `rejected`: el servidor no acepta estos datos (409 sin versión,
+ *   400, 413, 422): repetir la misma subida no sirve.
+ * - `failed`: no se sabe (red, límite de tiempo, 5xx, 401): los datos
+ *   locales siguen siendo válidos y se reintenta.
+ */
+export type PutResult =
+  | { status: 'ok'; version: number | null }
+  | { status: 'conflict'; version: number | null }
+  | { status: 'rejected' }
+  | { status: 'failed' };
+
+/** Clasifica la respuesta HTTP de PUT /api/progress. */
+export function classifyPutResponse(status: number, body: unknown): PutResult {
+  const record = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  const version = serverVersionOf(record);
+  if (status >= 200 && status < 300) return { status: 'ok', version };
+  // El 409 de versión trae la versión actual; el del token que borró
+  // los datos no la trae y no tiene arreglo reintentando.
+  if (status === 409) return version !== null ? { status: 'conflict', version } : { status: 'rejected' };
+  if (status === 400 || status === 413 || status === 422) return { status: 'rejected' };
+  return { status: 'failed' };
+}
+
+/**
+ * Límite de tiempo de una subida según su tamaño: 12 s y un segundo
+ * más por cada 25 KB, hasta un minuto. Con el límite fijo de 12 s, un
+ * currículum de varios cientos de KB no llegaba a subir por una
+ * conexión lenta y el guardado fallaba siempre.
+ */
+export function putTimeoutMs(bodyLength: number): number {
+  return Math.min(60_000, 12_000 + Math.ceil(Math.max(0, bodyLength) / 25_000) * 1000);
+}
+
 export function hasMeaningfulLocalData(state: RootState): boolean {
   return Boolean(
     state.personal.firstName ||
@@ -77,6 +147,14 @@ export interface HydrateOptions {
     PersonalState,
     'sessionId' | 'contactKey' | 'firstName' | 'lastName' | 'email' | 'whatsapp' | 'dataConsent'
   > & Partial<Pick<PersonalState, 'jobPreferences' | 'workMode' | 'availability' | 'startDate'>>;
+  /**
+   * Currículum que hay en este dispositivo, solo si el estado local
+   * es de esta misma cuenta. La cuenta no guarda el contenido de los
+   * documentos que no caben (solo el nombre): al sincronizar, ese
+   * nombre sin contenido sustituía al documento recién elegido y el
+   * informe se generaba sin CV.
+   */
+  localCvFile?: PersonalState['cvFile'];
 }
 
 const CONTACT_FIELDS = ['firstName', 'lastName', 'email', 'whatsapp'] as const;
@@ -188,6 +266,22 @@ export function assessSnapshotIdentity(
   // los canales de la cuenta.
   if (snapSessionId.startsWith('acc_') && snapSessionId !== accountId) return 'foreign';
   return 'unverified';
+}
+
+/**
+ * El currículum que queda tras sincronizar. Manda el de la cuenta,
+ * salvo cuando solo trae el nombre y este dispositivo tiene el
+ * contenido de ese mismo documento: entonces se conserva el local.
+ */
+export function mergeCvFile(
+  serverCv: PersonalState['cvFile'],
+  localCv: PersonalState['cvFile'],
+): PersonalState['cvFile'] {
+  if (!serverCv || typeof serverCv.fileName !== 'string') return null;
+  if (!serverCv.fileContent && localCv?.fileContent && localCv.fileName === serverCv.fileName) {
+    return localCv;
+  }
+  return serverCv;
 }
 
 export interface HydrateResult {
@@ -306,17 +400,8 @@ export function hydrateFromServer(
       // campo estaba vacío. Como con el contacto, las
       // preferencias propias rellenan huecos del snapshot; nunca
       // sustituyen unas preferencias que el servidor ya trae.
-      const serverPrefs = personal['jobPreferences'];
-      const serverPrefsEmpty = typeof serverPrefs === 'string'
-        ? serverPrefs.trim() === ''
-        : !(serverPrefs && typeof serverPrefs === 'object' &&
-            Array.isArray((serverPrefs as { areas?: unknown }).areas) &&
-            ((serverPrefs as { areas: unknown[] }).areas[0] as string | undefined)?.trim());
       const localPrefs = localPersonal.jobPreferences;
-      const localPrefsFilled = typeof localPrefs === 'string'
-        ? localPrefs.trim() !== ''
-        : Boolean(localPrefs?.areas?.[0]?.trim());
-      if (serverPrefsEmpty && localPrefsFilled) {
+      if (!hasJobPreferences(personal['jobPreferences']) && hasJobPreferences(localPrefs)) {
         personal['jobPreferences'] = localPrefs;
         // Modalidad, disponibilidad e incorporación viajan con el
         // tipo de trabajo del mismo envío del paso 2.
@@ -341,7 +426,7 @@ export function hydrateFromServer(
 
   dispatch(hydratePersonalState({
     ...personal,
-    cvFile: data.cv?.cvFile ?? null,
+    cvFile: mergeCvFile(data.cv?.cvFile ?? null, options.localCvFile ?? null),
     cvAnalysis: (data.cv?.cvAnalysis as never) ?? undefined,
     report: (data.report as never) ?? undefined,
   } as never));
@@ -350,4 +435,308 @@ export function hydrateFromServer(
   }
   dispatch(hydrateProgressState({ completedGames: data.progress.completedGames ?? [] }));
   return { status: 'hydrated' };
+}
+
+// ---------------------------------------------------------------------------
+// Concurrencia optimista: qué cambió aquí y cómo se funde con la cuenta
+// ---------------------------------------------------------------------------
+
+/** Partes de la evaluación que cambiaron aquí desde la última sincronización. */
+export interface LocalChanges {
+  profile: boolean;
+  preferences: boolean;
+  cv: boolean;
+  report: boolean;
+  games: boolean;
+}
+
+const PROFILE_FIELDS = ['firstName', 'lastName', 'email', 'whatsapp', 'dataConsent'] as const;
+const PREFERENCE_FIELDS = [
+  'jobPreferences', 'workMode', 'availability', 'startDate',
+  'willingToRelocate', 'hasDisabilityCert', 'gdprConsent',
+] as const;
+
+/** JSON con las claves ordenadas: el mismo dato da siempre el mismo texto. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(item).sort()) sorted[key] = (item as Record<string, unknown>)[key];
+    return sorted;
+  }) ?? 'null';
+}
+
+/** Huella corta de un texto (longitud y dos sumas de 32 bits). */
+function fingerprint(text: string): string {
+  let a = 0x811c9dc5;
+  let b = 5381;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 0x01000193);
+    b = (Math.imul(b, 33) ^ code) | 0;
+  }
+  return `${text.length.toString(36)}.${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
+}
+
+function pick(source: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const field of fields) out[field] = source[field] ?? null;
+  return out;
+}
+
+/**
+ * Huella de cada parte de la evaluación. Se guarda la de lo último
+ * sincronizado y se compara con la del estado actual para saber qué
+ * cambió aquí, sin fiarse de ningún reloj. La actividad abierta
+ * (`currentGameId`) y la identidad (`sessionId`, `contactKey`) no
+ * entran: abrir una actividad no es un cambio que defender.
+ */
+export function sectionDigests(snapshot: ProgressSnapshot): SectionDigests {
+  const personal = snapshot.progress.personal;
+  const game = snapshot.progress.game;
+  return {
+    profile: fingerprint(stableJson(pick(personal, PROFILE_FIELDS))),
+    preferences: fingerprint(stableJson(pick(personal, PREFERENCE_FIELDS))),
+    cv: fingerprint(stableJson({
+      cvFile: snapshot.cv.cvFile ?? null,
+      cvAnalysis: snapshot.cv.cvAnalysis ?? null,
+      cvSkipped: personal['cvSkipped'] === true,
+    })),
+    report: fingerprint(stableJson(snapshot.report ?? null)),
+    games: fingerprint(stableJson({
+      completed: game.completedGames ?? [],
+      logs: game.gameLogs ?? {},
+      skills: game.softSkills ?? [],
+      personalSkills: personal['softSkills'] ?? [],
+      legacy: snapshot.progress.completedGames ?? [],
+    })),
+  };
+}
+
+/**
+ * Qué partes cambiaron aquí respecto a lo último sincronizado. Sin
+ * base conocida no se puede saber: cuenta como cambio lo que aquí
+ * tiene contenido, para no vaciarlo con una cuenta que no lo trae.
+ */
+export function localChangesSince(snapshot: ProgressSnapshot, base: SectionDigests | null): LocalChanges {
+  if (!base) {
+    const personal = snapshot.progress.personal;
+    const game = snapshot.progress.game;
+    return {
+      profile: PROFILE_FIELDS.some((field) => field !== 'dataConsent' && asString(personal[field]).trim() !== ''),
+      preferences: hasJobPreferences(personal['jobPreferences']),
+      cv: Boolean(snapshot.cv.cvFile) || personal['cvSkipped'] === true,
+      report: snapshot.report != null,
+      games: (game.completedGames?.length ?? 0) > 0 || Object.keys(game.gameLogs ?? {}).length > 0,
+    };
+  }
+  const now = sectionDigests(snapshot);
+  return {
+    profile: now.profile !== base.profile,
+    preferences: now.preferences !== base.preferences,
+    cv: now.cv !== base.cv,
+    report: now.report !== base.report,
+    games: now.games !== base.games,
+  };
+}
+
+export function hasLocalChanges(changes: LocalChanges): boolean {
+  return changes.profile || changes.preferences || changes.cv || changes.report || changes.games;
+}
+
+/** El currículum tal como viaja en el PUT, para comparar con el de la cuenta. */
+export function serializeCv(cv: ServerProgress['cv'] | ProgressSnapshot['cv'] | undefined): string {
+  return stableJson({ cvFile: cv?.cvFile ?? null, cvAnalysis: cv?.cvAnalysis ?? null });
+}
+
+interface GameSide {
+  completed: string[];
+  logs: Record<string, GameLog[]>;
+  skills: Map<string, SoftSkill>;
+  personalSkills: Map<string, unknown>;
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+function gameSide(game: unknown, personal: Record<string, unknown>): GameSide {
+  const g = game && typeof game === 'object' ? (game as Record<string, unknown>) : {};
+  const softSkills = (Array.isArray(g['softSkills']) ? g['softSkills'] : [])
+    .filter((skill): skill is SoftSkill => Boolean(skill) && typeof skill === 'object');
+  const rawLogs = g['gameLogs'] && typeof g['gameLogs'] === 'object' && !Array.isArray(g['gameLogs'])
+    ? (g['gameLogs'] as Record<string, GameLog[]>)
+    : {};
+  const skills = new Map<string, SoftSkill>();
+  for (const skill of softSkills) {
+    const id = skill.id || skill.gameId;
+    if (typeof id === 'string' && id) skills.set(id, skill);
+  }
+  const personalSkills = new Map<string, unknown>();
+  for (const entry of Array.isArray(personal['softSkills']) ? personal['softSkills'] : []) {
+    const name = entry && typeof entry === 'object' ? (entry as { skill?: unknown }).skill : undefined;
+    if (typeof name === 'string' && name) personalSkills.set(name, entry);
+  }
+  return {
+    completed: stringList(g['completedGames']),
+    // Con la copia que guarda cada competencia donde falten respuestas.
+    logs: restoreGameLogs({ gameLogs: rawLogs, softSkills }),
+    skills,
+    personalSkills,
+  };
+}
+
+function logsOf(side: GameSide, gameId: string): GameLog[] {
+  const logs = side.logs[gameId];
+  return Array.isArray(logs) ? logs : [];
+}
+
+/** Momento de la última respuesta de una actividad (0 si no se sabe). */
+function lastAnswerTime(logs: GameLog[]): number {
+  let latest = 0;
+  for (const log of logs) {
+    const raw: unknown = log?.timestamp;
+    const time = raw instanceof Date ? raw.getTime() : Date.parse(typeof raw === 'string' ? raw : '');
+    if (!Number.isNaN(time) && time > latest) latest = time;
+  }
+  return latest;
+}
+
+/**
+ * Funde lo que hay en este dispositivo con lo que guarda la cuenta
+ * cuando ambos han avanzado por separado (otra pestaña u otro
+ * dispositivo guardó entretanto). Función pura.
+ *
+ * - Actividades, una a una: gana la que está terminada; si ninguna o
+ *   las dos lo están, la que tiene más respuestas; a igualdad, la de
+ *   respuesta más reciente y, si tampoco decide, la de la cuenta.
+ * - Datos personales, preferencias, currículum e informe: gana lo de
+ *   aquí solo si cambió aquí desde la última sincronización; si no,
+ *   lo de la cuenta. Un informe de la cuenta deja de valer si aquí
+ *   cambiaron el currículum o las respuestas con las que se hizo.
+ * - La actividad abierta es de cada dispositivo: se conserva la de aquí.
+ */
+export function mergeProgress(
+  local: ProgressSnapshot,
+  server: ServerProgress,
+  changed: LocalChanges,
+): ProgressSnapshot {
+  if (!server.progress) return local;
+  const localPersonal = local.progress.personal;
+  const serverPersonal = (server.progress.personal ?? {}) as Record<string, unknown>;
+  const mine = gameSide(local.progress.game, localPersonal);
+  const theirs = gameSide(server.progress.game, serverPersonal);
+
+  const ids: string[] = [];
+  const addIds = (list: Iterable<string>) => {
+    for (const id of list) if (!ids.includes(id)) ids.push(id);
+  };
+  addIds(theirs.completed);
+  addIds(mine.completed);
+  addIds(Object.keys(theirs.logs));
+  addIds(Object.keys(mine.logs));
+  addIds(theirs.skills.keys());
+  addIds(mine.skills.keys());
+
+  const completedGames: string[] = [];
+  const gameLogs: Record<string, GameLog[]> = {};
+  const softSkills: SoftSkill[] = [];
+  // Las competencias sin actividad que decida: las de la cuenta y,
+  // encima, las de aquí.
+  const personalSkills = new Map<string, unknown>([...theirs.personalSkills, ...mine.personalSkills]);
+  let localAnswersWon = false;
+
+  for (const id of ids) {
+    const mineDone = mine.completed.includes(id);
+    const theirsDone = theirs.completed.includes(id);
+    const mineLogs = logsOf(mine, id);
+    const theirsLogs = logsOf(theirs, id);
+    let localWins: boolean;
+    if (mineDone !== theirsDone) localWins = mineDone;
+    else if (mineLogs.length !== theirsLogs.length) localWins = mineLogs.length > theirsLogs.length;
+    else localWins = lastAnswerTime(mineLogs) > lastAnswerTime(theirsLogs);
+    const winner = localWins ? mine : theirs;
+    const loser = localWins ? theirs : mine;
+    if (localWins && (mineDone !== theirsDone || stableJson(mineLogs) !== stableJson(theirsLogs))) {
+      localAnswersWon = true;
+    }
+    const done = winner.completed.includes(id);
+    if (done) completedGames.push(id);
+    const logs = logsOf(winner, id);
+    if (logs.length > 0) gameLogs[id] = logs;
+    const skill = winner.skills.get(id);
+    if (skill) softSkills.push(skill);
+    // El resultado de la competencia acompaña a la actividad que gana.
+    const skillName = skill?.name ?? loser.skills.get(id)?.name;
+    if (typeof skillName === 'string' && skillName) {
+      const result = winner.personalSkills.get(skillName);
+      if (result) personalSkills.set(skillName, result);
+      else if (!done) personalSkills.delete(skillName);
+    }
+  }
+
+  const personal: Record<string, unknown> = { ...localPersonal };
+  const takeFromServer = (fields: readonly string[]) => {
+    for (const field of fields) {
+      if (field in serverPersonal) personal[field] = serverPersonal[field];
+    }
+  };
+  // Una cuenta sin nombre ni contacto no puede vaciar los de aquí.
+  if (!changed.profile && snapshotHasIdentity(serverPersonal)) takeFromServer(PROFILE_FIELDS);
+  // Como al hidratar: unas preferencias de aquí rellenan el hueco de
+  // la cuenta, nunca al revés.
+  if (!changed.preferences && (hasJobPreferences(serverPersonal['jobPreferences']) ||
+      !hasJobPreferences(localPersonal['jobPreferences']))) {
+    takeFromServer(PREFERENCE_FIELDS);
+  }
+  if (!changed.cv) personal['cvSkipped'] = serverPersonal['cvSkipped'] === true;
+  personal['softSkills'] = [...personalSkills.values()];
+  const email = asString(personal['email']);
+  const whatsapp = asString(personal['whatsapp']);
+  if (email.trim() || whatsapp.trim()) personal['contactKey'] = contactKeyFor(email, whatsapp);
+  personal['completed'] = computeRegistrationCompleted({
+    firstName: asString(personal['firstName']),
+    lastName: asString(personal['lastName']),
+    jobPreferences: personal['jobPreferences'] as PersonalState['jobPreferences'],
+  });
+
+  const cv: ProgressSnapshot['cv'] = changed.cv
+    ? local.cv
+    : {
+      cvFile: mergeCvFile(server.cv?.cvFile ?? null, local.cv.cvFile),
+      cvAnalysis: server.cv?.cvAnalysis ?? null,
+    };
+
+  let report: unknown;
+  if (changed.report) report = local.report ?? null;
+  else if (changed.cv || localAnswersWon) report = null;
+  else report = server.report ?? null;
+
+  const game: GameState = {
+    currentGameId: local.progress.game.currentGameId ?? null,
+    completedGames,
+    gameLogs,
+    softSkills,
+  };
+  const legacyCompleted = stringList(server.progress.completedGames);
+  for (const id of stringList(local.progress.completedGames)) {
+    if (!legacyCompleted.includes(id)) legacyCompleted.push(id);
+  }
+  return {
+    progress: { personal, game, completedGames: legacyCompleted },
+    cv,
+    report: report as ProgressSnapshot['report'],
+  };
+}
+
+/** Aplica al estado local un snapshot ya fundido (identidad ya probada). */
+export function applySnapshot(dispatch: AppDispatch, snapshot: ProgressSnapshot): void {
+  dispatch(hydratePersonalState({
+    ...snapshot.progress.personal,
+    cvFile: snapshot.cv.cvFile ?? null,
+    cvAnalysis: (snapshot.cv.cvAnalysis as never) ?? undefined,
+    report: (snapshot.report as never) ?? undefined,
+  } as never));
+  dispatch(hydrateGameState(snapshot.progress.game));
+  dispatch(hydrateProgressState({ completedGames: snapshot.progress.completedGames }));
 }

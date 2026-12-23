@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const KEY = JSON.parse(readFileSync(fileURLToPath(new URL('../../backend/scoring_key.json', import.meta.url)), 'utf8'));
 const CV = fileURLToPath(new URL('../cv-prueba.pdf', import.meta.url));
-// Todas las escenas puntuables: { idOpcion: puntuación }.
+// Todas las situaciones puntuables: { idOpcion: puntuación }.
 const SCENES = Object.values(KEY).flatMap((game) => Object.values(game.scenes));
 const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
@@ -108,11 +108,11 @@ test('páginas públicas: cargan, sin errores ni orígenes externos, accesibles'
   await page.getByRole('button', { name: 'Rechazar', exact: true }).click();
 
   const pages = [
-    ['/', /fortalezas/i, /EvaluaTE/],
+    ['/', /fortalezas/i, /EvalúaTE/],
     ['/privacidad', /Privacidad/i, /privacidad/i],
     ['/accesibilidad', /Accesibilidad/i, /Accesibilidad/],
-    ['/acceso', /Accede/i, /Accede/],
-    ['/register/contact', /Paso 1 de 2/i, /Paso 1 de 2/],
+    ['/acceso', /Entra en tu evaluación/i, /Entrar/],
+    ['/register/contact', /Tus datos de contacto/i, /Paso 1 de 2/],
     ['/una-direccion-que-no-existe', /No encontramos esta página/i, /no encontrada/i],
   ];
   for (const [path, heading, title] of pages) {
@@ -136,7 +136,7 @@ test('recorrido completo: registro, 10 actividades, CV, informe y PDF', async ({
   const problems = watch(page, baseURL);
   const a11y = [];
   await rejectCookies(page);
-  await register(page, `e2e${Date.now()}@correo.com`);
+  await register(page, `e2e${Date.now()}@example.com`);
   a11y.push(...await audit(page, 'código de recuperación'));
   await confirmRecoveryCode(page);
   a11y.push(...await audit(page, 'preferencias'));
@@ -180,7 +180,7 @@ test('recorrido completo: registro, 10 actividades, CV, informe y PDF', async ({
     }
     await page.waitForTimeout(500);
     if (g === 0) a11y.push(...await audit(page, 'fin de actividad'));
-    const next = page.getByRole('button', { name: /Siguiente actividad/ });
+    const next = page.getByRole('button', { name: /^Seguir con «/ });
     if (await next.count()) await next.click();
     else break;
     await page.waitForTimeout(300);
@@ -195,10 +195,10 @@ test('recorrido completo: registro, 10 actividades, CV, informe y PDF', async ({
   await page.goto('/upload-cv', { waitUntil: 'networkidle' });
   await expect(page).toHaveURL(/upload-cv/);
   a11y.push(...await audit(page, 'subida del CV'));
-  await page.setInputFiles('#cv-upload', CV);
-  await page.getByRole('button', { name: 'Subir y continuar' }).click();
+  await page.setInputFiles('#cv-archivo', CV);
+  await page.getByRole('button', { name: 'Subir mi CV y ver mi informe' }).click();
   await page.waitForURL('**/resultados');
-  await expect(page.locator('#resumen-ejecutivo')).toBeVisible({ timeout: 90_000 }).catch(async (error) => {
+  await expect(page.locator('#resumen')).toBeVisible({ timeout: 90_000 }).catch(async (error) => {
     // Diagnóstico: qué se ve y qué ha contestado la API.
     console.log('PANTALLA:', (await page.locator('body').innerText()).slice(0, 1500));
     console.log('API:', problems.api.slice(-25).join('\n'));
@@ -220,7 +220,7 @@ test('recorrido completo: registro, 10 actividades, CV, informe y PDF', async ({
 
   const [download] = await Promise.all([
     page.waitForEvent('download', { timeout: 60_000 }),
-    page.getByRole('button', { name: /Descargar Informe/ }).click(),
+    page.getByRole('button', { name: /Descargar mi informe/ }).click(),
   ]);
   expect(download.suggestedFilename()).toMatch(/\.pdf$/);
   const pdf = readFileSync(await download.path());
@@ -233,7 +233,7 @@ test('recorrido completo: registro, 10 actividades, CV, informe y PDF', async ({
 
 test('acceso con código: cierra la sesión anterior y da un código de recuperación nuevo', async ({ page, request }) => {
   await rejectCookies(page);
-  const email = `acceso${Date.now()}@correo.com`;
+  const email = `acceso${Date.now()}@example.com`;
   await register(page, email);
   const firstCode = (await page.getByText(/EVR-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}/).innerText()).match(/EVR-[A-Z0-9-]+/)[0];
   const oldToken = await page.evaluate(() => Object.values(localStorage).find((v) => /^eyJ/.test(v)) || Object.values(sessionStorage).find((v) => /^eyJ/.test(v)));
@@ -249,10 +249,188 @@ test('acceso con código: cierra la sesión anterior y da un código de recupera
   expect(body.recovery_code).not.toBe(firstCode);
 
   // La sesión del registro deja de valer; la nueva sí vale.
-  if (oldToken) {
-    const stale = await request.get('/api/auth/me', { headers: { Authorization: `Bearer ${oldToken}` } });
-    expect(stale.status()).toBe(401);
-  }
+  expect(oldToken, "la sesión del registro debe estar guardada en el navegador").toBeTruthy();
+  const stale = await request.get('/api/auth/me', { headers: { Authorization: `Bearer ${oldToken}` } });
+  expect(stale.status()).toBe(401);
   const fresh = await request.get('/api/auth/me', { headers: { Authorization: `Bearer ${body.access_token}` } });
   expect(fresh.status()).toBe(200);
+});
+
+/** Ninguna pantalla se desborda a lo ancho, tampoco a 320 px. */
+async function noOverflow(page, label) {
+  const extra = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(extra, `desborde horizontal en ${label}`).toBeLessThanOrEqual(0);
+}
+
+test('estructura común: saltar al contenido, una región principal, un h1 y foco al cambiar de pantalla', async ({ page }) => {
+  await rejectCookies(page);
+  for (const path of ['/', '/acceso', '/register/contact', '/privacidad', '/accesibilidad', '/no-existe']) {
+    await page.goto(path, { waitUntil: 'networkidle' });
+    await expect(page.locator('main')).toHaveCount(1);
+    await expect(page.locator('h1')).toHaveCount(1);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+    await noOverflow(page, path);
+  }
+  // El primer tabulador lleva al enlace de salto, y el salto al contenido.
+  await page.goto('/', { waitUntil: 'networkidle' });
+  await page.keyboard.press('Tab');
+  await expect(page.locator(':focus')).toHaveText(/Saltar al contenido/i);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#contenido')).toBeFocused();
+  // Al cambiar de pantalla el foco va al título nuevo.
+  await page.getByRole('link', { name: /Ya tengo cuenta/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: /Entra en tu evaluación/ })).toBeFocused();
+  // A 320 px de ancho (WCAG 1.4.10) tampoco hay desborde.
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const path of ['/', '/acceso', '/register/contact', '/privacidad']) {
+    await page.goto(path, { waitUntil: 'networkidle' });
+    await noOverflow(page, `${path} a 320 px`);
+  }
+  // A 320 px y con la letra al doble, el panel de tamaño cabe entero
+  // en pantalla y Escape devuelve el foco a su botón.
+  await page.goto('/', { waitUntil: 'networkidle' });
+  const zoomButton = page.getByRole('button', { name: /tamaño del texto/i });
+  await zoomButton.click();
+  const bigger = page.getByRole('button', { name: 'Texto más grande' });
+  for (let i = 0; i < 10; i += 1) await bigger.click();
+  await expect(page.locator('#panel-tamano-texto')).toContainText('200');
+  for (const name of ['Texto más pequeño', 'Texto más grande']) {
+    const box = await page.getByRole('button', { name }).boundingBox();
+    expect(box.x, ` dentro por la izquierda`).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, ` dentro por la derecha`).toBeLessThanOrEqual(320);
+  }
+  await noOverflow(page, 'portada a 320 px y 200 %');
+  await page.keyboard.press('Escape');
+  await expect(zoomButton).toBeFocused();
+  // El enlace del aviso de cookies lleva a su apartado de la política.
+  await page.goto('/privacidad#cookies', { waitUntil: 'networkidle' });
+  await expect(page.locator('#cookies')).toBeFocused();
+});
+
+test('formularios: los errores se anuncian, se enlazan al campo y no borran lo escrito', async ({ page }) => {
+  await rejectCookies(page);
+  const a11y = [];
+  await page.goto('/register/contact', { waitUntil: 'networkidle' });
+  await page.fill('#firstName', 'Ana');
+  await page.fill('#email', 'no-es-un-correo');
+  await page.locator('button[type=submit]').click();
+  const summary = page.getByRole('alert').filter({ hasText: 'Revisa esto' });
+  await expect(summary).toBeFocused();
+  await expect(page.locator('#lastName')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('#email')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('#dataConsent')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('#firstName')).toHaveValue('Ana');
+  a11y.push(...await audit(page, 'registro con errores'));
+  await summary.getByRole('link', { name: /Apellidos/ }).click();
+  await expect(page.locator('#lastName')).toBeFocused();
+
+  await page.goto('/acceso', { waitUntil: 'networkidle' });
+  await page.locator('button[type=submit]').click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Revisa esto' })).toBeFocused();
+  await expect(page.locator('#email')).toHaveAttribute('aria-invalid', 'true');
+  a11y.push(...await audit(page, 'acceso con errores'));
+  expect(a11y, a11y.join('\n')).toEqual([]);
+});
+
+test('entrar con el código del correo, seguir sin CV, ver respuestas, cerrar sesión y borrar datos', async ({ page, request, baseURL }) => {
+  const problems = watch(page, baseURL);
+  const a11y = [];
+  await rejectCookies(page);
+  const email = `sincv${Date.now()}@example.com`;
+  await register(page, email);
+  await confirmRecoveryCode(page);
+  a11y.push(...await audit(page, 'preferencias'));
+  // Enviar vacío marca los campos y conserva la pantalla.
+  await page.locator('button[type=submit]').click();
+  await expect(page.locator('#jobPreferences')).toHaveAttribute('aria-invalid', 'true');
+  a11y.push(...await audit(page, 'preferencias con errores'));
+  await fillPreferences(page);
+
+  // Cerrar sesión desde la cabecera y volver a entrar con el código.
+  await page.waitForTimeout(1500);
+  await page.getByRole('button', { name: 'Cerrar sesión' }).click();
+  // Cerrar sesión espera al guardado y avisa al servidor: o lleva al acceso,
+  // o pregunta antes si queda algo sin subir (y entonces el aviso tiene el foco).
+  const anyway = page.getByRole('button', { name: /Cerrar sesión de todos modos/ });
+  await Promise.race([page.waitForURL('**/acceso'), anyway.waitFor()]);
+  if (await anyway.count()) {
+    await expect(page.getByRole('alertdialog')).toBeFocused();
+    await anyway.click();
+  }
+  await page.waitForURL('**/acceso');
+  await page.waitForLoadState('networkidle');
+  await page.fill('#email', email);
+  const [sent] = await Promise.all([
+    page.waitForResponse((r) => r.url().includes('/api/auth/request-code')),
+    page.locator('button[type=submit]').click(),
+  ]);
+  const { dev_code: code } = await sent.json();
+  await expect(page.locator('#code')).toBeFocused();
+  a11y.push(...await audit(page, 'acceso, paso del código'));
+  // Pegar el código con espacios no lo corta.
+  await page.locator('#code').fill(` ${code.slice(0, 3)} ${code.slice(3)} `);
+  await expect(page.locator('#code')).toHaveValue(code);
+  await page.locator('button[type=submit]').click();
+  await expect(page.getByRole('heading', { level: 1, name: /Guarda tu código nuevo/ })).toBeVisible();
+  a11y.push(...await audit(page, 'acceso, código de recuperación nuevo'));
+  await confirmRecoveryCodeTo(page, '**/games');
+  await noOverflow(page, 'mis actividades');
+
+  // Una actividad entera y sus respuestas.
+  const games = Object.keys(KEY);
+  await page.goto(`/games/${games[0]}`, { waitUntil: 'networkidle' });
+  const save = page.getByRole('button', { name: 'Guardar y seguir' });
+  await page.getByRole('button', { name: /Empezar la actividad/ }).click();
+  // Guardar sin elegir avisa y no avanza.
+  await save.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  for (let i = 0; i < 8 && await save.count(); i++) {
+    await page.locator(`input[type=radio][value="${await bestOption(page)}"]`).check();
+    await save.click();
+    await page.waitForTimeout(350);
+  }
+  await page.getByRole('link', { name: 'Ver mis respuestas' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await noOverflow(page, 'mis respuestas');
+  a11y.push(...await audit(page, 'mis respuestas'));
+  // Una actividad bloqueada devuelve al panel.
+  await page.goto(`/games/${games[5]}`, { waitUntil: 'networkidle' });
+  await expect(page).toHaveURL(/\/games$/);
+
+  // Borrar datos: pide confirmación, se puede cancelar y el foco vuelve.
+  const erase = page.getByRole('button', { name: 'Borrar todos mis datos' });
+  await erase.click();
+  a11y.push(...await audit(page, 'confirmación de borrado'));
+  await page.getByRole('button', { name: 'No, conservarlos' }).click();
+  await expect(erase).toBeFocused();
+  await erase.click();
+  await page.getByRole('button', { name: 'Sí, borrar mis datos' }).click();
+  // La página se recarga en el registro y confirma lo que ha pasado.
+  await expect(page.getByText('Hemos borrado tus datos.')).toBeVisible();
+  await expect(page).toHaveURL(/\/register\/contact$/);
+  await page.waitForLoadState('networkidle');
+  expect(await completedGames(page)).toBe(0);
+  // Tras borrar, lo que se escriba vuelve a guardarse en el dispositivo.
+  const me = await request.get('/api/auth/me');
+  expect(me.status()).toBe(401);
+
+  expect(a11y, a11y.join('\n')).toEqual([]);
+  expect([...problems], problems.join('\n')).toEqual([]);
+});
+
+async function confirmRecoveryCodeTo(page, url) {
+  await page.getByLabel(/He guardado mi c/).check();
+  await page.getByRole('button', { name: /guardado/i }).click();
+  await page.waitForURL(url);
+}
+
+test('servidor: un archivo que no existe da 404 y la API contesta con texto', async ({ request }) => {
+  const missing = await request.get('/assets/no-existe.js');
+  expect(missing.status()).toBe(404);
+  const bad = await request.post('/api/auth/verify-code', { data: { email: 'nadie@example.com', code: '000000' } });
+  expect(bad.status()).toBeGreaterThanOrEqual(400);
+  expect(typeof (await bad.json()).detail).toBe('string');
+  // Pedir código para un correo sin cuenta contesta igual que con cuenta.
+  const unknown = await request.post('/api/auth/request-code', { data: { email: `nadie${Date.now()}@example.com` } });
+  expect(unknown.ok()).toBeTruthy();
 });

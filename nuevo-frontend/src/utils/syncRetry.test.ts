@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SYNC_DEADLINE_MS, SYNC_MAX_PASSES, checkStreakDeadline, emptyStreak,
-  isGateBlocked, isSessionUnresolved, markUnresolved, parsePersistedStreak,
+  isGateBlocked, markUnresolved, uploadRetryDelay, parsePersistedStreak,
   recordUnresolvedPass, recordVerified, resetStreakForRetry, restoreStreak,
   serializeStreak, shouldScheduleSyncRetry, streakForSub,
 } from './syncRetry.ts';
@@ -24,14 +24,15 @@ import progressReducer, { resetProgressState } from '../features/progress/progre
 // verificación, el reintento manual o el cambio de cuenta.
 
 test('EV-36 sesión sin resolver: la puerta bloqueada entra en reintentos aunque syncPending sea false', () => {
+  const open = { loading: false, syncPending: false };
   // Identidad sin verificar con sesión de cuenta: sin resolver.
-  assert.equal(isSessionUnresolved({ isAccountSession: true, identityVerified: false, accountMatches: true }), true);
+  assert.equal(isGateBlocked({ ...open, isAccountSession: true, identityVerified: false, accountMatches: true }), true);
   // Cuenta aún sin cargar o de otra cuenta: sin resolver.
-  assert.equal(isSessionUnresolved({ isAccountSession: true, identityVerified: true, accountMatches: false }), true);
+  assert.equal(isGateBlocked({ ...open, isAccountSession: true, identityVerified: true, accountMatches: false }), true);
   // Verificada con su cuenta: resuelta.
-  assert.equal(isSessionUnresolved({ isAccountSession: true, identityVerified: true, accountMatches: true }), false);
+  assert.equal(isGateBlocked({ ...open, isAccountSession: true, identityVerified: true, accountMatches: true }), false);
   // Sin sesión de cuenta no hay racha.
-  assert.equal(isSessionUnresolved({ isAccountSession: false, identityVerified: false, accountMatches: false }), false);
+  assert.equal(isGateBlocked({ ...open, isAccountSession: false, identityVerified: false, accountMatches: false }), false);
 });
 
 test('EV-36 pases completados sin verificar agotan la racha', () => {
@@ -178,7 +179,7 @@ test('EV-37 secuencia dos cuentas: la segunda resuelve o llega al terminal, tamb
       if (fetchFails) return null;
       return server.get(token.replace('tok-', '')) ?? null;
     },
-    putProgress: async () => true,
+    putProgress: async () => ({ status: 'ok', version: null }),
     dispatch: dispatch as never,
     getState: () => state as never,
     resetLocalEvaluation: () => {
@@ -230,4 +231,11 @@ test('EV-37 secuencia dos cuentas: la segunda resuelve o llega al terminal, tamb
     isAccountSession: true, loading: false, syncPending: false,
     identityVerified: true, accountMatches: true,
   }), false);
+});
+
+test('reintentos de guardado: la espera crece y tiene tope', () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 50].map(uploadRetryDelay), [5000, 10000, 20000, 40000, 60000, 60000, 60000]);
+  // Un contador raro no da una espera nula ni negativa.
+  assert.equal(uploadRetryDelay(0), 5000);
+  assert.equal(uploadRetryDelay(-3), 5000);
 });

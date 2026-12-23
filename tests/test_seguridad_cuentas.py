@@ -108,13 +108,11 @@ def test_borrar_los_datos_borra_tambien_nombre_e_informes(fresh_db):
     ana = register().json()
     engine = acc.get_engine()
     with engine.begin() as conn:
-        conn.execute(text("CREATE TABLE employability_reports (id VARCHAR(64), user_id VARCHAR(64), report_json TEXT)"))
-        conn.execute(text("CREATE TABLE user_consents (id VARCHAR(64), user_id VARCHAR(64))"))
-        conn.execute(text("CREATE TABLE users (id VARCHAR(64), email VARCHAR(320))"))
-        conn.execute(text("INSERT INTO employability_reports VALUES ('r1', :u, '{}')"), {"u": ana["user_id"]})
-        conn.execute(text("INSERT INTO employability_reports VALUES ('r2', 'acc_otra', '{}')"))
-        conn.execute(text("INSERT INTO user_consents VALUES ('c1', :u)"), {"u": ana["user_id"]})
-        conn.execute(text("INSERT INTO users VALUES (:u, 'x@guest.evalua.te')"), {"u": ana["user_id"]})
+        conn.execute(text("INSERT INTO employability_reports (id, user_id, report_json) VALUES ('r1', :u, '{}')"), {"u": ana["user_id"]})
+        conn.execute(text("INSERT INTO employability_reports (id, user_id, report_json) VALUES ('r2', 'acc_otra', '{}')"))
+        conn.execute(text("INSERT INTO user_consents (id, user_id) VALUES ('c1', :u)"), {"u": ana["user_id"]})
+        conn.execute(text("INSERT INTO feedback_ia (id, user_id, rating) VALUES ('f1', :u, 'util')"), {"u": ana["user_id"]})
+        conn.execute(text("INSERT INTO users (id, email) VALUES (:u, 'x@guest.evalua.te')"), {"u": ana["user_id"]})
 
     assert client.delete("/api/account/data", headers=headers(ana["access_token"])).status_code == 200
 
@@ -122,9 +120,10 @@ def test_borrar_los_datos_borra_tambien_nombre_e_informes(fresh_db):
         reports = [r[0] for r in conn.execute(text("SELECT id FROM employability_reports")).fetchall()]
         consents = conn.execute(text("SELECT COUNT(*) FROM user_consents")).scalar()
         users = conn.execute(text("SELECT COUNT(*) FROM users")).scalar()
+        feedback = conn.execute(text("SELECT COUNT(*) FROM feedback_ia")).scalar()
         row = dict(conn.execute(text("SELECT * FROM accounts WHERE id = :u"), {"u": ana["user_id"]}).fetchone()._mapping)
     assert reports == ["r2"], "solo se borran los informes de esta cuenta"
-    assert consents == 0 and users == 0
+    assert consents == 0 and users == 0 and feedback == 0
     assert row["first_name"] is None and row["last_name"] is None and row["phone"] is None
     assert row["email"] == EMAIL, "queda el correo para poder volver a entrar"
 
@@ -154,8 +153,9 @@ def test_la_subida_rechaza_lo_que_no_es_un_pdf(fresh_db):
 
 def test_la_subida_rechaza_un_pdf_demasiado_grande(fresh_db):
     ana = register().json()
-    resp = _analyze(ana["access_token"], b"%PDF-1.4\n" + b"0" * (10 * 1024 * 1024 + 1))
+    resp = _analyze(ana["access_token"], b"%PDF-1.4\n" + b"0" * (4 * 1024 * 1024 + 1))
     assert resp.status_code == 413
+    assert "4 MB" in resp.json()["detail"]
 
 
 def test_sin_actividades_el_informe_no_inventa_competencias(fresh_db):
@@ -192,16 +192,17 @@ def test_el_servidor_recalcula_la_puntuacion_desde_las_respuestas():
 
 
 def test_el_informe_usa_la_puntuacion_recalculada_y_no_la_enviada(fresh_db, monkeypatch):
-    from backend import main as main_module
     from backend.game_scoring import load_scoring_key
+
+    from backend import report_engine
 
     captured = {}
 
-    async def fake_analysis(**kwargs):
-        captured.update(kwargs)
-        return {"status": "completado", "report": {}}
+    def fake_build(pdf_bytes, soft_skills, prefs_data, score, name):
+        captured["soft_skills"] = soft_skills
+        return {}
 
-    monkeypatch.setattr(main_module, "run_employability_analysis", fake_analysis)
+    monkeypatch.setattr(report_engine, "build_report", fake_build)
     ana = register().json()
     game_id, info = next(iter(load_scoring_key().items()))
     worst = {scene: min(options, key=options.get) for scene, options in info["scenes"].items()}
@@ -218,6 +219,6 @@ def test_el_informe_usa_la_puntuacion_recalculada_y_no_la_enviada(fresh_db, monk
         },
     )
     assert resp.status_code == 200, resp.text
-    sent = captured["games_data"]["softSkills"]
+    sent = captured["soft_skills"]
     assert len(sent) == 1 and sent[0]["skill"] == info["skill"]
     assert sent[0]["score"] < 50, "manda la puntuación de las respuestas, no la que dice el navegador"
