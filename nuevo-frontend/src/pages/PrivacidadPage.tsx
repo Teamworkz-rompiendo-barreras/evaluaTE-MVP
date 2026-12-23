@@ -26,7 +26,12 @@ export default function PrivacidadPage() {
         <Section id="responsable" title="1. Quién es el responsable">
           <p>
             <strong>Teamworkz - Rompiendo Barreras</strong><br />
-            Aplicación web para conocer tus fortalezas para el empleo<br />
+            Aplicación web para conocer tus fortalezas para el empleo
+          </p>
+          <p>
+            Responsable: Esther Pérez Ribada<br />
+            NIF: 10087658L<br />
+            Domicilio: 24516, León (España)<br />
             Contacto: {MAIL}
           </p>
         </Section>
@@ -71,9 +76,9 @@ export default function PrivacidadPage() {
 
         <Section id="conservacion" title="5. Cuánto tiempo los guardamos">
           <p>
-            Tus datos personales se conservan únicamente durante el tiempo necesario para cumplir
-            las finalidades descritas, o hasta que retires tu consentimiento. En ningún caso se
-            conservan más de 2 años desde tu última interacción.
+            Guardamos tus datos mientras usas EvalúaTE o hasta que los borres. Si pasan 2 años sin
+            que entres ni guardes nada, borramos tu cuenta y todo lo que contiene. El borrado es
+            automático.
           </p>
         </Section>
 

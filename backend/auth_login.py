@@ -227,6 +227,7 @@ def request_code(request: Request, body: Dict[str, Any] = Depends(json_object)):
         acc.maybe_purge_old_codes(engine)
     except Exception as exc:
         logger.warning("No se pudieron purgar los códigos antiguos: %s", type(exc).__name__)
+    acc.maybe_purge_inactive_accounts(engine)
     account = acc.find_account_by_email(engine, email)
     try:
         # La espera y los límites son los mismos con cuenta o sin ella.
@@ -248,6 +249,14 @@ def request_code(request: Request, body: Dict[str, Any] = Depends(json_object)):
         if acc.is_development():
             response["dev_code"] = code
     return response
+
+
+def _seen(engine, account_id: str) -> None:
+    """Anota la entrada para la conservación de datos; un fallo no impide entrar."""
+    try:
+        acc.touch_account(engine, account_id)
+    except Exception as exc:
+        logger.warning("No se pudo anotar la entrada: %s", type(exc).__name__)
 
 
 @router.post("/api/auth/verify-code")
@@ -273,6 +282,7 @@ def verify_code(body: Dict[str, Any] = Depends(json_object)):
     # registro entrega sesión y código sin probar el correo, así que
     # hasta aquí podían estar en manos de quien registró un correo ajeno.
     new_recovery_code = None
+    _seen(engine, account["id"])
     if acc.mark_email_verified(engine, account["id"]):
         new_recovery_code = acc.issue_recovery_code(engine, account["id"])
         account = acc.find_account_by_id(engine, account["id"]) or account
@@ -323,6 +333,7 @@ def recovery_login(request: Request, body: Dict[str, Any] = Depends(json_object)
         raise field_errors(429, {"recovery_code": too_many_attempts_message(rl.retry_after)})
     if not account:
         raise field_errors(401, {"recovery_code": RECOVERY_CODE_ERROR})
+    _seen(engine, account["id"])
     acc.close_sessions(engine, account["id"])
     new_code = acc.issue_recovery_code(engine, account["id"])
     # La cuenta se relee para que el token nuevo lleve la versión nueva.
