@@ -7,7 +7,10 @@ de la API no lo necesita.
 
 Colores de marca: violeta #5137e4, marino #1c2340 y amarillo #f2d680.
 Todo el texto supera un contraste de 4,5:1 sobre su fondo.
+
+El PDF sale etiquetado (ver pdf_tags.py) y con las fuentes incrustadas.
 """
+import logging
 import os
 import re
 import unicodedata
@@ -22,13 +25,19 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.platypus import (
-    CondPageBreak, Flowable, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
+    CondPageBreak, Flowable, KeepTogether, SimpleDocTemplate, Spacer, Table, TableStyle,
 )
 
 try:
     from backend.deterministic_report import apply_evidence_bands, ats_band
+    from backend.pdf_tags import (
+        TaggedCanvas, TaggedParagraph, build_tree, open_artifact, pagination_artifact, write_structure,
+    )
 except ImportError:  # pragma: no cover
     from deterministic_report import apply_evidence_bands, ats_band
+    from pdf_tags import (
+        TaggedCanvas, TaggedParagraph, build_tree, open_artifact, pagination_artifact, write_structure,
+    )
 
 VIOLETA_HEX = "#5137e4"
 MARINO_HEX = "#1c2340"
@@ -50,35 +59,49 @@ CARD_PADDING = 10
 PAGE_WIDTH = A4[0] - 4 * cm
 
 _FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
-_UNICODE_FONT = "DejaVuSans"
-_unicode_font_ready: Optional[bool] = None
+logger = logging.getLogger(__name__)
+
+# Por orden de preferencia. Liberation Sans tiene las mismas medidas que
+# Helvetica; DejaVu Sans cubre más alfabetos y es la reserva.
+_FAMILIES = ("LiberationSans", "DejaVuSans")
+_FILES = {
+    "LiberationSans": ("LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"),
+    "DejaVuSans": ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf"),
+}
+_loaded_fonts: Optional[List[str]] = None
 
 
-def _fits_standard_font(text: str) -> bool:
-    try:
-        text.encode("cp1252")
-        return True
-    except UnicodeEncodeError:
-        return False
+def _load_fonts() -> List[str]:
+    """Registra una vez las familias disponibles en backend/fonts."""
+    global _loaded_fonts
+    if _loaded_fonts is None:
+        from reportlab.pdfbase.ttfonts import TTFont
+
+        loaded = []
+        for family in _FAMILIES:
+            regular, bold = (os.path.join(_FONT_DIR, name) for name in _FILES[family])
+            if not (os.path.isfile(regular) and os.path.isfile(bold)):
+                continue
+            try:
+                pdfmetrics.registerFont(TTFont(family, regular))
+                pdfmetrics.registerFont(TTFont(family + "-Bold", bold))
+                pdfmetrics.registerFontFamily(
+                    family, normal=family, bold=family + "-Bold", italic=family, boldItalic=family + "-Bold")
+                loaded.append(family)
+            except Exception as exc:
+                logger.warning("No se pudo cargar la fuente %s: %s", family, type(exc).__name__)
+        _loaded_fonts = loaded
+    return _loaded_fonts
 
 
-def _load_unicode_font() -> bool:
-    """Registra DejaVu Sans una vez. False si los archivos no están."""
-    global _unicode_font_ready
-    if _unicode_font_ready is None:
-        try:
-            from reportlab.pdfbase.ttfonts import TTFont
-
-            pdfmetrics.registerFont(TTFont(_UNICODE_FONT, os.path.join(_FONT_DIR, "DejaVuSans.ttf")))
-            pdfmetrics.registerFont(TTFont(_UNICODE_FONT + "-Bold", os.path.join(_FONT_DIR, "DejaVuSans-Bold.ttf")))
-            pdfmetrics.registerFontFamily(
-                _UNICODE_FONT, normal=_UNICODE_FONT, bold=_UNICODE_FONT + "-Bold",
-                italic=_UNICODE_FONT, boldItalic=_UNICODE_FONT + "-Bold",
-            )
-            _unicode_font_ready = True
-        except Exception:
-            _unicode_font_ready = False
-    return _unicode_font_ready
+def _pick_font(sample: str) -> Optional[str]:
+    """La primera familia que tenga todos los caracteres; si ninguna, la
+    que menos deje fuera."""
+    families = _load_fonts()
+    chars = {ord(ch) for ch in sample if not ch.isspace() and unicodedata.category(ch)[0] != "C"}
+    if not families:
+        return None
+    return min(families, key=lambda f: len(chars.difference(pdfmetrics.getFont(f).face.charToGlyph)))
 
 
 def _all_strings(value: Any):
@@ -92,23 +115,26 @@ def _all_strings(value: Any):
             yield from _all_strings(item)
 
 
+# Etiqueta de cada estilo; el resto son párrafos (P).
+_ROLES = {"CoverTitle": "H1", "Section": "H2", "FinalTitle": "H2", "SubSection": "H3"}
+
+
 class _Builder:
     """Estado de una exportación: fuentes, estilos y limpieza de texto."""
 
     def __init__(self, report: Dict[str, Any], candidate_name: str):
         sample = "".join(_all_strings(report)) + candidate_name
-        # Helvetica (integrada en el PDF, sin peso) cubre el castellano.
-        # Solo si hay caracteres fuera de su repertorio (nombres en
-        # polaco, griego, cirílico…) se incrusta DejaVu Sans.
-        self.unicode = not _fits_standard_font(unicodedata.normalize("NFKC", sample)) and _load_unicode_font()
-        self.font = _UNICODE_FONT if self.unicode else "Helvetica"
-        self.bold = _UNICODE_FONT + "-Bold" if self.unicode else "Helvetica-Bold"
-        self.glyphs = pdfmetrics.getFont(self.font).face.charToGlyph if self.unicode else None
+        family = _pick_font(unicodedata.normalize("NFKC", sample))
+        # Sin archivos de fuente el informe sale igualmente, con Helvetica
+        # sin incrustar (no válido para PDF/UA).
+        self.font = family or "Helvetica"
+        self.bold = family + "-Bold" if family else "Helvetica-Bold"
+        self.glyphs = pdfmetrics.getFont(self.font).face.charToGlyph if family else None
         base = dict(fontName=self.font, textColor=MARINO, fontSize=10, leading=14)
         self.styles = {
             "Body": ParagraphStyle("Body", spaceAfter=6, **base),
             "Cell": ParagraphStyle("Cell", **{**base, "leading": 13.5}),
-            "Bullet": ParagraphStyle("Bullet", leftIndent=14, bulletIndent=3, **{**base, "leading": 13.5}),
+            "Bullet": ParagraphStyle("Bullet", leftIndent=14, bulletIndent=3, bulletFontName=self.font, **{**base, "leading": 13.5}),
             "Meta": ParagraphStyle("Meta", **{**base, "fontSize": 9, "leading": 12, "textColor": GRIS}),
             "Center": ParagraphStyle("Center", alignment=1, **{**base, "fontSize": 9, "leading": 12}),
             "SubSection": ParagraphStyle("SubSection", spaceBefore=8, spaceAfter=4,
@@ -141,19 +167,25 @@ class _Builder:
     def bold_text(self, value: Any) -> str:
         return f'<font name="{self.bold}">{self.text(value)}</font>'
 
-    def markup(self, markup: str, style: str = "Cell") -> Paragraph:
-        """Párrafo a partir de marcado propio (ya escapado con `text`)."""
-        return Paragraph(markup, self.styles[style])
+    def markup(self, markup: str, style: str = "Cell", role: Optional[str] = None) -> TaggedParagraph:
+        """Párrafo a partir de marcado propio (ya escapado con `text`).
+        `role` es su etiqueta en el PDF; por defecto, la del estilo."""
+        paragraph = TaggedParagraph(markup, self.styles[style])
+        paragraph.role = role or _ROLES.get(style, "P")
+        return paragraph
 
-    def p(self, value: Any, style: str = "Body") -> Paragraph:
+    def p(self, value: Any, style: str = "Body", role: Optional[str] = None) -> TaggedParagraph:
         """Párrafo de texto de terceros: nunca se interpreta como marcado."""
-        return Paragraph(self.text(value), self.styles[style])
+        return self.markup(self.text(value), style, role)
 
-    def bullets(self, items: Any) -> List[Paragraph]:
-        return [
-            Paragraph(self.text(item), self.styles["Bullet"], bulletText="•")
-            for item in (items if isinstance(items, list) else []) if item
-        ]
+    def bullets(self, items: Any) -> List[TaggedParagraph]:
+        paragraphs = []
+        for item in (items if isinstance(items, list) else []):
+            if item:
+                paragraph = self.p(item, "Bullet", "LI")
+                paragraph.bullet = "•"
+                paragraphs.append(paragraph)
+        return paragraphs
 
 
 class _Bookmark(Flowable):
@@ -174,6 +206,7 @@ def _section(b: _Builder, story: list, title: str) -> None:
         [["", b.p(title, "Section")]],
         colWidths=[0.14 * cm, None],
         style=TableStyle([
+            ("FONTNAME", (0, 0), (-1, -1), b.font),
             ("BACKGROUND", (0, 0), (0, 0), AMARILLO),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("LEFTPADDING", (0, 0), (0, 0), 0),
@@ -201,6 +234,7 @@ def _card(story: list, rows: list, bg=FONDO, border=BORDE, lead: Optional[Flowab
         colWidths=[PAGE_WIDTH],
         splitInRow=1,
         style=TableStyle([
+            ("FONTNAME", (0, 0), (-1, -1), rows[0].style.fontName),
             ("BACKGROUND", (0, 0), (-1, -1), bg),
             ("BOX", (0, 0), (-1, -1), 0.75, border),
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -247,6 +281,9 @@ def _cover(b: _Builder, candidate_name: str) -> Table:
         [[left, right]],
         colWidths=[12.5 * cm, 4.5 * cm],
         style=TableStyle([
+            # ReportLab fija la fuente de cada celda aunque no la use: sin
+            # esto quedaría una Helvetica sin incrustar en el PDF.
+            ("FONTNAME", (0, 0), (-1, -1), b.font),
             ("BACKGROUND", (0, 0), (-1, -1), VIOLETA),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("LEFTPADDING", (0, 0), (0, 0), 16),
@@ -280,10 +317,11 @@ def _personal_table(b: _Builder, datos: Any) -> Optional[Table]:
             for k, v in pairs[i:i + 2]
         ]
         rows.append(row + [""] * (2 - len(row)))
-    return Table(
+    table = Table(
         rows,
         colWidths=[PAGE_WIDTH / 2] * 2,
         style=TableStyle([
+            ("FONTNAME", (0, 0), (-1, -1), b.font),
             ("BACKGROUND", (0, 0), (-1, -1), FONDO),
             ("BOX", (0, 0), (-1, -1), 0.5, BORDE),
             ("INNERGRID", (0, 0), (-1, -1), 0.5, BORDE),
@@ -294,6 +332,8 @@ def _personal_table(b: _Builder, datos: Any) -> Optional[Table]:
             ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
         ]),
     )
+    table.tag_kind = "list"
+    return table
 
 
 def _stars(value: Any) -> int:
@@ -315,10 +355,11 @@ def _cv_scores_table(b: _Builder, valoraciones: Dict[str, Any]) -> Table:
         b.markup(f'<font size="11">{b.bold_text(f"{_stars(valoraciones.get(key))} de 5")}</font>', "Center")
         for key, _ in _CV_ASPECTS
     ]
-    return Table(
+    table = Table(
         [header, values],
         colWidths=[PAGE_WIDTH / 5] * 5,
         style=TableStyle([
+            ("FONTNAME", (0, 0), (-1, -1), b.font),
             ("BACKGROUND", (0, 0), (-1, 0), VIOLETA),
             ("BACKGROUND", (0, 1), (-1, 1), FONDO),
             ("BOX", (0, 0), (-1, -1), 0.5, BORDE),
@@ -329,18 +370,23 @@ def _cv_scores_table(b: _Builder, valoraciones: Dict[str, Any]) -> Table:
             ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
         ]),
     )
+    table.tag_kind = "data"
+    return table
 
 
-def _footer(canvas, doc):
-    canvas.saveState()
-    canvas.setStrokeColor(BORDE)
-    canvas.setLineWidth(0.5)
-    canvas.line(2 * cm, 1.5 * cm, A4[0] - 2 * cm, 1.5 * cm)
-    canvas.setFont("Helvetica", 8)
-    canvas.setFillColor(GRIS)
-    canvas.drawString(2 * cm, 1.1 * cm, "EvalúaTE · Teamworkz")
-    canvas.drawRightString(A4[0] - 2 * cm, 1.1 * cm, f"Página {doc.page}")
-    canvas.restoreState()
+def _footer(canvas, doc, font: str):
+    with pagination_artifact(canvas):
+        canvas.saveState()
+        canvas.setStrokeColor(BORDE)
+        canvas.setLineWidth(0.5)
+        canvas.line(2 * cm, 1.5 * cm, A4[0] - 2 * cm, 1.5 * cm)
+        canvas.setFont(font, 8)
+        canvas.setFillColor(GRIS)
+        canvas.drawString(2 * cm, 1.1 * cm, "EvalúaTE · Teamworkz")
+        canvas.drawRightString(A4[0] - 2 * cm, 1.1 * cm, f"Página {doc.page}")
+        canvas.restoreState()
+    # Fondos y bordes del cuerpo: decoración. El texto se marca aparte.
+    open_artifact(canvas)
 
 
 def _dicts(value: Any) -> List[Dict[str, Any]]:
@@ -356,11 +402,13 @@ def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona cand
     report = apply_evidence_bands(dict(report or {}))
     candidate_name = " ".join(str(candidate_name or "").split())[:120] or "Persona candidata"
     b = _Builder(report, candidate_name)
+    title = f"Informe de empleabilidad de {''.join(c for c in candidate_name if unicodedata.category(c)[0] != 'C')}"
+    author, subject = "Teamworkz", "Informe de empleabilidad de EvalúaTE"
     buffer = BytesIO()
     doc = SimpleDocTemplate(
         buffer, pagesize=A4, topMargin=1.5 * cm, bottomMargin=2.2 * cm, leftMargin=2 * cm, rightMargin=2 * cm,
-        title=f"Informe de empleabilidad de {candidate_name}",
-        author="Teamworkz", subject="Informe de empleabilidad de EvalúaTE", creator="EvalúaTE", lang="es",
+        title=title, author=author, subject=subject, creator="EvalúaTE", lang="es-ES",
+        initialFontName=b.font,
     )
     story: list = [_cover(b, candidate_name), Spacer(1, 16)]
 
@@ -398,7 +446,7 @@ def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona cand
         if not without_text and cv.get("ats_compatibilidad") is not None:
             band = cv.get("ats_banda") or ats_band(cv.get("ats_compatibilidad"))
             story.append(b.markup(
-                f"{b.bold_text('Lectura por filtros automáticos (ATS):')} {b.text(band)}", "SubSection"))
+                f"{b.bold_text('Lectura por filtros automáticos (ATS):')} {b.text(band)}", "SubSection", "P"))
         if _text_of(cv.get("ats_explicacion")):
             story.append(b.p(cv["ats_explicacion"]))
 
@@ -407,9 +455,10 @@ def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona cand
         _section(b, story, "Perfil de competencias")
         for group in groups:
             heading = b.p(group.get("categoria", ""), "SubSection")
+            level = "H4" if _text_of(group.get("categoria")) else "H3"
             for comp in _dicts(group.get("competencias")):
                 _card(story, [
-                    b.markup(f"{b.bold_text(comp.get('nombre', ''))} · {b.text(comp.get('nivel', ''))}"),
+                    b.markup(f"{b.bold_text(comp.get('nombre', ''))} · {b.text(comp.get('nivel', ''))}", role=level),
                     b.p(comp["explicacion"], "Cell") if _text_of(comp.get("explicacion")) else None,
                 ], lead=heading)
                 heading = None
@@ -419,7 +468,7 @@ def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona cand
         _section(b, story, "Fortalezas principales")
         for item in strengths:
             _card(story, [
-                b.markup(b.bold_text(item.get("nombre", ""))),
+                b.markup(b.bold_text(item.get("nombre", "")), role="H3"),
                 b.p(item["explicacion_practica"], "Cell") if _text_of(item.get("explicacion_practica")) else None,
             ], bg=FONDO_VIOLETA, border=BORDE_VIOLETA)
 
@@ -428,7 +477,7 @@ def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona cand
         _section(b, story, "Áreas de mejora")
         for item in improvements:
             _card(story, [
-                b.markup(b.bold_text(item.get("nombre", ""))),
+                b.markup(b.bold_text(item.get("nombre", "")), role="H3"),
                 b.p(item["porque_afecta"], "Cell") if _text_of(item.get("porque_afecta")) else None,
                 b.markup(b.bold_text(item["como_mejorar"])) if _text_of(item.get("como_mejorar")) else None,
                 *b.bullets(item.get("acciones_concretas")),
@@ -438,7 +487,7 @@ def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona cand
     if results:
         _section(b, story, "Resultados de las actividades")
         for item in results:
-            _card(story, [b.markup(b.bold_text(item.get("juego", "")))] + [
+            _card(story, [b.markup(b.bold_text(item.get("juego", "")), role="H3")] + [
                 b.markup(f"{b.bold_text(label)} {b.text(item[field])}")
                 for label, field in (("Qué se observa.", "que_mide"), ("Qué significa.", "interpretacion"),
                                      ("Cómo contarlo en una entrevista.", "aplicacion_entrevista"))
@@ -459,7 +508,7 @@ def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona cand
         for role in roles:
             details = " · ".join(_text_of(role.get(k)) for k in ("nivel", "modalidad") if _text_of(role.get(k)))
             _card(story, [
-                b.markup(b.bold_text(role.get("titulo", ""))),
+                b.markup(b.bold_text(role.get("titulo", "")), role="H3"),
                 b.p(details, "Meta") if details else None,
                 b.p(role["por_que_encaja"], "Cell") if _text_of(role.get("por_que_encaja")) else None,
                 b.markup(f"Demanda laboral: {b.bold_text(str(role['demanda_laboral']).lower())}")
@@ -473,7 +522,7 @@ def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona cand
                            ("Próximos 90 días", "dias_90")):
             items = b.bullets(plan.get(key))
             if items:
-                _card(story, [b.markup(f'<font color="{VIOLETA_HEX}">{b.bold_text(label)}</font>')] + items,
+                _card(story, [b.markup(f'<font color="{VIOLETA_HEX}">{b.bold_text(label)}</font>', role="H3")] + items,
                       bg=FONDO_VIOLETA, border=BORDE_VIOLETA)
 
     _list_section("Estrategia de búsqueda", "estrategia_busqueda")
@@ -491,7 +540,7 @@ def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona cand
     if resources:
         _section(b, story, "Recursos")
         for resource in resources:
-            story.append(b.markup(b.bold_text(resource.get("nombre", "")), "Cell"))
+            story.append(b.markup(b.bold_text(resource.get("nombre", "")), "Cell", "H3"))
             if _text_of(resource.get("descripcion")):
                 story.append(b.p(resource["descripcion"]))
 
@@ -500,8 +549,13 @@ def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona cand
         _card(story, [b.p("Mensaje final", "FinalTitle"), b.p(report["mensaje_final"], "Final")],
               bg=VIOLETA, border=VIOLETA)
 
-    doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
-    return buffer.getvalue()
+    tree = build_tree(story)
+
+    def on_page(canvas, template):
+        _footer(canvas, template, b.font)
+
+    doc.build(story, onFirstPage=on_page, onLaterPages=on_page, canvasmaker=TaggedCanvas)
+    return write_structure(buffer.getvalue(), tree, title, author, subject)
 
 
 def safe_filename_part(name: Any) -> str:

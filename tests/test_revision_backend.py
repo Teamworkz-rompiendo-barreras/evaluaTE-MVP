@@ -626,7 +626,7 @@ def test_el_informe_habla_siempre_de_tu():
 def test_el_pdf_lleva_idioma_titulo_autor_e_indice():
     report = _report([{"skill": "Empatía", "score": 90}], {"areas": ["Administración"]}, make_cv(CV_COMPLETO))
     reader = PdfReader(BytesIO(build_report_pdf(report, "Ana Prueba")))
-    assert reader.trailer["/Root"]["/Lang"] == "es"
+    assert reader.trailer["/Root"]["/Lang"] == "es-ES"
     assert reader.metadata.title == "Informe de empleabilidad de Ana Prueba"
     assert reader.metadata.author == "Teamworkz"
     titles = [entry.title for entry in reader.outline]
@@ -645,8 +645,8 @@ def test_el_pdf_escribe_nombres_con_caracteres_de_otros_alfabetos():
         assert word in content, word
     # Lo que ninguna fuente tiene se sustituye sin romper el PDF.
     assert build_report_pdf(report, "李雷 😀 \x00\x07 <b>Ana</b> & co")[:4] == b"%PDF"
-    # El castellano normal no incrusta la fuente grande.
-    assert len(build_report_pdf(_report([{"skill": "Empatía", "score": 90}]), "Íñigo Núñez")) < 40_000
+    # Las fuentes van siempre incrustadas (PDF/UA), pero solo el subconjunto usado.
+    assert len(build_report_pdf(_report([{"skill": "Empatía", "score": 90}]), "Íñigo Núñez")) < 150_000
 
 
 def test_un_texto_mas_alto_que_una_pagina_pasa_de_pagina_sin_romper_el_pdf():
