@@ -4,7 +4,7 @@ import logging
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import jwt
 from fastapi import Depends
@@ -13,11 +13,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 try:
     from backend.env_loader import load_backend_env
     from backend import accounts as acc
-    from backend.errors import ApiError, INVALID_SESSION, UNAVAILABLE
+    from backend.errors import ApiError, DATA_DELETED_SESSION, INVALID_SESSION, UNAVAILABLE, field_errors
 except ImportError:
     from env_loader import load_backend_env
     import accounts as acc
-    from errors import ApiError, INVALID_SESSION, UNAVAILABLE
+    from errors import ApiError, DATA_DELETED_SESSION, INVALID_SESSION, UNAVAILABLE, field_errors
 
 load_backend_env()
 logger = logging.getLogger(__name__)
@@ -55,8 +55,8 @@ def account_token(account: Dict[str, Any]) -> str:
     )
 
 
-def _account_for_token(token: str) -> Optional[Dict[str, Any]]:
-    """Cuenta de un token válido y vigente; None si no vale.
+def _read_token(token: str) -> Tuple[Optional[Dict[str, Any]], bool, Dict[str, Any]]:
+    """(cuenta, sesión vigente, contenido) de un token bien firmado y sin caducar.
 
     El JWT no guarda estado: la cuenta lleva una versión de sesión y el
     token la suya («sv»). Si no coinciden, la sesión se cerró después
@@ -65,14 +65,13 @@ def _account_for_token(token: str) -> Optional[Dict[str, Any]]:
     payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     sub = str(payload.get("sub") or "")
     if not sub.startswith("acc_"):
-        return None
+        return None, False, payload
     engine = acc.get_engine()
     if engine is None:
         raise ApiError(503, UNAVAILABLE)
     account = acc.find_account_by_id(engine, sub)
-    if not account or not acc.token_version_is_current(account, payload.get("sv")):
-        return None
-    return account
+    current = bool(account) and acc.token_version_is_current(account, payload.get("sv"))
+    return account, current, payload
 
 
 def decode_token_sub(token: str) -> Optional[str]:
@@ -80,24 +79,44 @@ def decode_token_sub(token: str) -> Optional[str]:
     if not token:
         return None
     try:
-        account = _account_for_token(token)
+        account, current, _ = _read_token(token)
     except jwt.InvalidTokenError:
         return None
-    return account["id"] if account else None
+    return account["id"] if account and current else None
 
 
-async def get_current_account(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-) -> Dict[str, Any]:
-    """Cuenta de la sesión. Se lee una vez y la reutiliza toda la petición."""
+def _session_account(credentials: Optional[HTTPAuthorizationCredentials], for_writing: bool) -> Dict[str, Any]:
     if credentials is None or not credentials.credentials:
         raise ApiError(401, INVALID_SESSION, headers=_BEARER)
     try:
-        account = _account_for_token(credentials.credentials)
+        account, current, payload = _read_token(credentials.credentials)
     except jwt.ExpiredSignatureError:
         raise ApiError(401, "Tu sesión ha caducado. Accede de nuevo con tu código.", headers=_BEARER)
     except jwt.InvalidTokenError:
         raise ApiError(401, INVALID_SESSION, headers=_BEARER)
-    if not account:
-        raise ApiError(401, INVALID_SESSION, headers=_BEARER)
-    return account
+    if account and current:
+        return account
+    if for_writing and account and acc.predates_data_deletion(account, payload.get("iat")):
+        raise field_errors(409, {"progress": DATA_DELETED_SESSION})
+    raise ApiError(401, INVALID_SESSION, headers=_BEARER)
+
+
+# Dependencias sin `async`: consultan la base de datos, así que FastAPI
+# las ejecuta en su grupo de hilos y no bloquean el bucle de eventos.
+def get_current_account(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+) -> Dict[str, Any]:
+    """Cuenta de la sesión. Se lee una vez y la reutiliza toda la petición."""
+    return _session_account(credentials, for_writing=False)
+
+
+def get_account_for_writing(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+) -> Dict[str, Any]:
+    """Cuenta de la sesión en las rutas que guardan datos de la evaluación.
+
+    Una sesión anterior al borrado de los datos recibe 409 en vez de
+    401: la web distingue así un guardado tardío (otra pestaña, envío
+    retrasado), que no debe recrear lo borrado, de una sesión caducada.
+    """
+    return _session_account(credentials, for_writing=True)

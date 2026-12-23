@@ -85,27 +85,6 @@ export function contactFormResetAction(input: {
   return nextOwner !== null ? 'reset-prefill' : 'reset-empty';
 }
 
-export interface IdentityResetInput {
-  currentSessionId?: string;
-  currentContactKey?: string;
-  newUserId: string;
-  contactKey: string;
-  ownSession: boolean;
-  hasLegacyDataWithoutSession: boolean;
-}
-
-/**
- * ¿Debe el estado local empezar de cero para la cuenta devuelta?
- * Nunca en un reenvío con sesión propia; sí cuando es otra persona,
- * otra identidad o datos legacy sin sesión que los respalde.
- */
-export function shouldResetForNewIdentity(input: IdentityResetInput): boolean {
-  if (input.ownSession) return false;
-  const isDifferentPerson = Boolean(input.currentContactKey) && input.currentContactKey !== input.contactKey;
-  const identityChanged = Boolean(input.currentSessionId) && input.currentSessionId !== input.newUserId;
-  return isDifferentPerson || identityChanged || input.hasLegacyDataWithoutSession;
-}
-
 /**
  * EV-29: ¿debe mostrarse el aviso de «sesión anterior» con sus
  * botones «Empezar de nuevo» / «Continuar mi evaluación»?

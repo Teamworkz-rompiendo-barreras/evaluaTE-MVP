@@ -46,6 +46,8 @@ export default function LoginPage() {
   const codeRef = useRef<HTMLInputElement>(null);
   const firstRender = useRef(true);
 
+  // Se llega así tras borrar los datos con la sesión ya caducada.
+  const deletedLocalOnly = (location.state as { notice?: unknown } | null)?.notice === 'borrado-local';
   const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
   const destination = from && from !== '/acceso' ? from : '/games';
 
@@ -222,6 +224,13 @@ export default function LoginPage() {
           {step === 'recovery-saved' && <p>{recoveryNotice}</p>}
         </div>
 
+        {deletedLocalOnly && step === 'contact' && (
+          <p className="alert alert-warn" role="status">
+            Hemos borrado tus datos de este dispositivo. Los de tu cuenta siguen guardados, porque tu sesión
+            había caducado. Para borrarlos también, entra con tu correo y pulsa otra vez «Borrar todos mis datos».
+          </p>
+        )}
+
         {expired && step === 'contact' && (
           <p className="alert alert-warn" role="status">Tu sesión ha caducado. Pide un código para volver a tu evaluación.</p>
         )}
@@ -243,11 +252,13 @@ export default function LoginPage() {
           </div>
         )}
 
-        {notice && <p className="alert alert-ok" role="status">{notice}</p>}
+        {/* Siempre montado: así el lector de pantalla anuncia el aviso al llegar. */}
+        <div role="status">{notice && <p className="alert alert-ok">{notice}</p>}</div>
 
         {step === 'recovery-saved' && (
           <RecoveryCodeSave
             code={newRecoveryCode}
+            bare
             onConfirmed={() => navigate(destination, { replace: true })}
             confirmLabel="Ya lo he guardado, seguir"
           />

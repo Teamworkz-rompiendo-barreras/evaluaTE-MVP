@@ -1,5 +1,3 @@
-import { isCvStepResolved } from '../features/personal/personalSlice';
-// src/pages/GameDashboardPage.tsx
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
@@ -11,6 +9,7 @@ import { useAppDispatch, useAppSelector } from '../app/hooks';
 import { clearCurrentGame } from '../features/games/gameSlice';
 import { useAuth } from '../context/AuthContext';
 import { usePageTitle } from '../hooks/usePageTitle';
+import { isCvStepResolved } from '../features/personal/personalSlice';
 
 /**
  * Panel de actividades: cuánto llevas, qué toca ahora (un único botón
@@ -54,27 +53,28 @@ const GameDashboardPage: React.FC = () => {
     <div className="mx-auto w-full max-w-5xl px-4 py-8">
       <h1 className="mb-2 text-gray-900">Tus actividades</h1>
       <p className="mb-6 max-w-3xl text-gray-700">
-        Son 10 actividades cortas. Cada una tiene un ejemplo de práctica y 5 situaciones de
+        Son {total} actividades cortas. Cada una tiene un ejemplo de práctica y 5 situaciones de
         trabajo. No hay tiempo límite ni respuestas incorrectas, y puedes hacerlas hoy o en
         varios días.
       </p>
 
-      <section aria-labelledby="progreso-titulo" className="card mb-8">
+      <section aria-labelledby="progreso-titulo" className="surface-navy mb-8 rounded-[22px] p-5 sm:p-8">
         <h2 id="progreso-titulo" className="sr-only">Tu progreso</h2>
         <ProgressBar
           current={doneCount}
           total={total}
-          text={`${doneCount} de ${total} actividades hechas`}
+          text={`${doneCount} de ${total} actividades terminadas`}
+          onNavy
         />
 
         {allDone ? (
           <>
-            <p className="mb-4 text-gray-700">
+            <p className="mb-4">
               {hasCvStep
-                ? 'Has terminado las 10 actividades. Tu informe está listo.'
-                : 'Has terminado las 10 actividades. Solo queda un paso para ver tu informe.'}
+                ? `Has terminado las ${total} actividades. Tu informe está listo.`
+                : `Has terminado las ${total} actividades. Solo queda un paso para ver tu informe.`}
             </p>
-            <Link to={hasCvStep ? '/resultados' : '/upload-cv'} className="btn btn-primary w-full sm:w-auto">
+            <Link to={hasCvStep ? '/resultados' : '/upload-cv'} className="btn btn-accent w-full sm:w-auto">
               {hasCvStep ? 'Ver mi informe' : 'Último paso: tu currículum (CV)'}
               <ArrowRight aria-hidden="true" size={20} />
             </Link>
@@ -83,7 +83,7 @@ const GameDashboardPage: React.FC = () => {
           <button
             type="button"
             onClick={() => openGame(nextGame.id)}
-            className="btn btn-primary w-full sm:w-auto"
+            className="btn btn-accent w-full sm:w-auto"
           >
             {hasStarted ? `Continuar con «${nextGame.title}»` : 'Empezar la primera actividad'}
             <ArrowRight aria-hidden="true" size={20} />
@@ -92,12 +92,12 @@ const GameDashboardPage: React.FC = () => {
 
         {saveStatus === 'error' && (
           <p role="status" className="alert alert-warn mt-4">
-            Guardado en este dispositivo; todavía no en tu cuenta. Lo reintentamos solos.
+            Tus respuestas están guardadas en este dispositivo. Todavía no hemos podido guardarlas en tu cuenta. Lo volveremos a intentar.
           </p>
         )}
       </section>
 
-      <h2 className="mb-4 text-gray-900">Las 10 actividades</h2>
+      <h2 className="mb-4 text-gray-900">Las {total} actividades</h2>
       <ul className="grid list-none grid-cols-1 gap-4 p-0 md:grid-cols-2">
         {games.map((g, index) => (
           <li key={g.id}>

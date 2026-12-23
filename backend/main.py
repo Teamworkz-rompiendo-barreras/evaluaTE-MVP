@@ -1,7 +1,6 @@
 # backend/main.py
 """API de EvalúaTE: registro, informe y valoración. El acceso, la cuenta
 y el progreso están en auth_login.py; el PDF, en pdf_service.py."""
-import json
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -20,16 +19,22 @@ load_backend_env()
 
 try:
     from backend import accounts as acc
-    from backend.auth import account_token, decode_token_sub, get_current_account
-    from backend.auth_login import NOT_YOUR_DATA, json_object, router as auth_router
-    from backend.errors import ApiError, UNAVAILABLE, field_errors, install_error_handlers
+    from backend.auth import account_token, decode_token_sub, get_account_for_writing, get_current_account
+    from backend.auth_login import (
+        NOT_YOUR_DATA, client_ip, json_object, parse_json, router as auth_router,
+        too_many_attempts_message,
+    )
+    from backend.errors import ApiError, INVALID_BODY, UNAVAILABLE, field_errors, install_error_handlers
     from backend.game_scoring import score_answers
     from backend.pdf_service import router as pdf_router
 except ImportError:
     import accounts as acc
-    from auth import account_token, decode_token_sub, get_current_account
-    from auth_login import NOT_YOUR_DATA, json_object, router as auth_router
-    from errors import ApiError, UNAVAILABLE, field_errors, install_error_handlers
+    from auth import account_token, decode_token_sub, get_account_for_writing, get_current_account
+    from auth_login import (
+        NOT_YOUR_DATA, client_ip, json_object, parse_json, router as auth_router,
+        too_many_attempts_message,
+    )
+    from errors import ApiError, INVALID_BODY, UNAVAILABLE, field_errors, install_error_handlers
     from game_scoring import score_answers
     from pdf_service import router as pdf_router
 
@@ -105,13 +110,15 @@ def _clean_name(value: Any) -> str:
     return " ".join(str(value or "").split())
 
 
+# Las rutas no son `async`: su trabajo (base de datos, lectura del PDF)
+# bloquea, y así FastAPI las ejecuta en su grupo de hilos.
+
 @app.post("/api/register/contact")
-async def register_contact(request: Request):
+def register_contact(request: Request, body: Dict[str, Any] = Depends(json_object)):
     """Registro: valida los datos y crea la cuenta o continúa con la de la sesión.
 
     Los errores llegan por campo para mostrarlos junto a cada uno.
     """
-    body = await json_object(request)
     first_name = _clean_name(body.get("firstName"))
     last_name = _clean_name(body.get("lastName"))
     email = str(body.get("email") or "").strip()
@@ -135,9 +142,16 @@ async def register_contact(request: Request):
     bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
     authenticated_id = decode_token_sub(bearer)
     try:
+        # Límite por conexión: sin él, el registro sirve para crear
+        # cuentas en masa y para probar qué correos ya tienen cuenta.
+        acc.note_attempt(engine, acc.CHANNEL_REGISTER, acc.CHANNEL_REGISTER,
+                         client_ip(request), acc.MAX_REGISTRATIONS_PER_IP_HOUR)
         account, existing = acc.create_or_link_account(
             engine, first_name, last_name, email, authenticated_account_id=authenticated_id,
+            data_consent=bool(body.get("dataConsent")), gdpr_consent=bool(body.get("gdprConsent")),
         )
+    except acc.RateLimitError as rl:
+        raise field_errors(429, {"contact": too_many_attempts_message(rl.retry_after)})
     except Exception as exc:
         # Sin cuenta no hay sesión: nunca se entrega un acceso de invitado.
         logger.error("No se pudo crear la cuenta en el registro: %s", type(exc).__name__)
@@ -156,11 +170,16 @@ async def register_contact(request: Request):
             "token_type": "bearer",
             "channel": "email",
         }
-    # El código de recuperación se entrega solo al crear la cuenta.
+    # El código de recuperación se entrega solo al crear la cuenta. Si
+    # falla, la cuenta ya existe: se entra igual y la web puede pedir
+    # otro después con POST /api/auth/recovery-code.
     recovery_code = None
     if not existing:
-        recovery_code = acc.issue_recovery_code(engine, account["id"])
-        account = acc.find_account_by_id(engine, account["id"]) or account
+        try:
+            recovery_code = acc.issue_recovery_code(engine, account["id"])
+            account = acc.find_account_by_id(engine, account["id"]) or account
+        except Exception as exc:
+            logger.error("No se pudo emitir el código de recuperación: %s", type(exc).__name__)
     return {
         "status": "registrado",
         "existing": existing,
@@ -174,9 +193,9 @@ async def register_contact(request: Request):
 
 
 @app.post("/api/informe-ia/feedback")
-async def submit_feedback(request: Request, account: Dict[str, Any] = Depends(get_current_account)):
+def submit_feedback(account: Dict[str, Any] = Depends(get_current_account),
+                    body: Dict[str, Any] = Depends(json_object)):
     """Valoración del informe por la persona."""
-    body = await json_object(request)
     rating = body.get("rating")
     rating = str(rating)[:64] if isinstance(rating, (str, int, float)) and not isinstance(rating, bool) else "No especificado"
     comment = body.get("comment")
@@ -199,20 +218,21 @@ async def submit_feedback(request: Request, account: Dict[str, Any] = Depends(ge
 
 
 def _json_form_object(raw: str) -> Dict[str, Any]:
-    """Campo de formulario con JSON: siempre un objeto, aunque llegue otra cosa."""
+    """Campo de formulario con JSON. Un valor que no es un objeto cuenta
+    como vacío; uno que no se puede leer ni guardar es un 422."""
     try:
-        value = json.loads(raw or "{}")
+        value = parse_json(raw or "{}")
     except ValueError:
-        return {}
+        raise ApiError(422, INVALID_BODY)
     return value if isinstance(value, dict) else {}
 
 
 @app.post("/api/analyze")
-async def analyze_cv(
+def analyze_cv(
     cv_file: Optional[UploadFile] = File(None),
     game_results: str = Form("{}"),
     preferences: str = Form("{}"),
-    account: Dict[str, Any] = Depends(get_current_account),
+    account: Dict[str, Any] = Depends(get_account_for_writing),
 ):
     """Genera el informe con las respuestas de las actividades, las
     preferencias y, si se ha subido, el CV (opcional)."""
@@ -222,13 +242,14 @@ async def analyze_cv(
     # El informe solo acepta los datos de la cuenta de la sesión: así
     # los de otra persona en el mismo dispositivo no generan ni dejan
     # guardado un informe bajo esta cuenta.
-    if not acc.contact_belongs(account, prefs_data.get("email"), prefs_data.get("whatsapp")) or \
+    if not acc.contact_accepted(account, prefs_data.get("email"), prefs_data.get("whatsapp")) or \
             acc.name_contradicts(account, prefs_data.get("fullName")):
         raise field_errors(422, {"contact": NOT_YOUR_DATA})
 
     pdf_bytes: Optional[bytes] = None
     if cv_file is not None:
-        pdf_bytes = await cv_file.read(MAX_CV_BYTES + 1)
+        # Lectura directa del archivo: la ruta ya corre en un hilo.
+        pdf_bytes = cv_file.file.read(MAX_CV_BYTES + 1)
         if len(pdf_bytes) > MAX_CV_BYTES:
             raise ApiError(413, CV_TOO_LARGE)
         if not pdf_bytes:
@@ -253,23 +274,25 @@ async def analyze_cv(
         import report_engine
     try:
         report = report_engine.build_report(
-            pdf_bytes, soft_skills, games_data.get("completedGames"),
-            prefs_data, employability_score, candidate_name,
+            pdf_bytes, soft_skills, prefs_data, employability_score, candidate_name,
         )
     except Exception as exc:
         logger.error("Fallo al generar el informe: %s", type(exc).__name__)
         raise ApiError(500, REPORT_FAILED)
 
     result = {"status": "completado", "report": report}
+    response = dict(result)
     engine = acc.get_engine()
     if engine is not None:
         report_engine.store_report(engine, account["id"], report, prefs_data, employability_score)
-        # El informe queda en la cuenta para recuperarlo al volver a acceder.
+        # El informe queda en la cuenta para recuperarlo al volver a
+        # acceder. Guardarlo sube la versión del progreso: va en la
+        # respuesta para que el siguiente guardado de la web no choque.
         try:
-            acc.save_progress(engine, account["id"], report=result)
+            response.update(acc.save_progress(engine, account["id"], report=result))
         except Exception as exc:
             logger.warning("No se pudo guardar el informe en la cuenta: %s", type(exc).__name__)
-    return result
+    return response
 
 
 if __name__ == "__main__":

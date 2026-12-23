@@ -1,15 +1,15 @@
-// src/pages/ResultadosPage.tsx
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Download, Printer, RefreshCw } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '../app/hooks';
 import { useAuth } from '../context/AuthContext';
 import { games } from '../data/games';
-import { clearCV, saveReport } from '../features/personal/personalSlice';
+import { saveReport } from '../features/personal/personalSlice';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { apiErrorMessage, apiFetch } from '../utils/api';
 import { filterValidSoftSkills } from '../utils/data-validation';
 import { dataUrlToBlob } from '../utils/dataUrl';
+import { focusOnMount } from '../utils/focus';
 import { answersForCompletedGames, levelForScore, scoreGame } from '../utils/gameScoring';
 import { getStoredToken, getTokenInfo, isLocalStateOfAccount } from '../utils/session';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
@@ -54,7 +54,7 @@ export default function ResultadosPage() {
   usePageTitle('Tu informe · EvalúaTE');
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
-  const { loading: authLoading, account, identityVerified, saveStatus } = useAuth();
+  const { loading: authLoading, account, identityVerified, saveStatus , noteServerVersion } = useAuth();
   const personal = useAppSelector((state) => state.personal);
   const game = useAppSelector((state) => state.game);
 
@@ -192,6 +192,7 @@ export default function ResultadosPage() {
         }
       }
 
+      setAnnouncement('');
       const response = await apiFetch('/api/analyze', {
         method: 'POST',
         body: formData,
@@ -209,6 +210,9 @@ export default function ResultadosPage() {
       if (!received) throw new ReportFailure(GENERIC_ERROR);
 
       dispatch(saveReport(received));
+      // Guardar el informe sube la versión de la cuenta: se anota para
+      // que el siguiente guardado no parezca un conflicto.
+      if (isRecord(result) && typeof result['version'] === 'number') noteServerVersion(result['version']);
       setAnnouncement('Tu informe está listo.');
     } catch (error) {
       setReportError(toReportError(error));
@@ -216,7 +220,7 @@ export default function ResultadosPage() {
       inFlightRef.current = false;
       setGenerating(false);
     }
-  }, [dispatch, freshSessionToken, game.completedGames, game.gameLogs, personal, softSkillsData]);
+  }, [dispatch, noteServerVersion, freshSessionToken, game.completedGames, game.gameLogs, personal, softSkillsData]);
 
   // Primera vez: se genera solo. Después solo con «Actualizar mi informe»
   // o «Intentarlo de nuevo».
@@ -238,9 +242,9 @@ export default function ResultadosPage() {
     containerRef.current?.querySelector<HTMLElement>('h1')?.focus();
   }, [view]);
 
+  // El informe actual se conserva hasta que haya un documento nuevo.
   const handleAddCv = () => {
-    dispatch(clearCV());
-    navigate('/upload-cv');
+    navigate('/upload-cv', { state: { addCv: true } });
   };
 
   // ---- PDF ----
@@ -387,7 +391,7 @@ export default function ResultadosPage() {
         <>
           {saveStatus === 'error' && (
             <p role="status" className="alert alert-warn mb-6 print:hidden">
-              Guardado en este dispositivo; todavía no en tu cuenta.
+              Tu informe está guardado en este dispositivo. Todavía no hemos podido guardarlo en tu cuenta. Lo volveremos a intentar.
             </p>
           )}
 
@@ -468,7 +472,7 @@ export default function ResultadosPage() {
               Tu opinión
             </h2>
             {feedbackSent ? (
-              <p role="status" className="alert alert-ok">
+              <p ref={focusOnMount} tabIndex={-1} role="status" className="alert alert-ok">
                 Gracias. Hemos recibido tu opinión.
               </p>
             ) : (
@@ -479,7 +483,7 @@ export default function ResultadosPage() {
                 >
                   <legend className="field-label mb-3">¿Te ha servido este informe?</legend>
                   <div className="flex flex-col gap-3 sm:flex-row">
-                    <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-gray-300 bg-white px-4 py-3 text-base font-semibold text-gray-900 sm:flex-1">
+                    <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-gray-300 bg-white px-4 py-3 text-base font-semibold text-gray-900 sm:flex-1">
                       <input
                         type="radio"
                         name="rating"
@@ -492,7 +496,7 @@ export default function ResultadosPage() {
                       />
                       Sí, me ha servido
                     </label>
-                    <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-gray-300 bg-white px-4 py-3 text-base font-semibold text-gray-900 sm:flex-1">
+                    <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-gray-300 bg-white px-4 py-3 text-base font-semibold text-gray-900 sm:flex-1">
                       <input
                         type="radio"
                         name="rating"

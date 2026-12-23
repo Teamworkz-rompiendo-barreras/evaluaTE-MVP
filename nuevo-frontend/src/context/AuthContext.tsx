@@ -12,7 +12,9 @@ import { apiFetch } from '../utils/api';
 import { resetEvaluationState, wipeLocalEvaluation } from '../utils/evaluationReset';
 import { createAccountSync } from '../utils/accountSync';
 import type { AccountSync, UploadOutcome } from '../utils/accountSync';
-import type { ServerProgress } from '../utils/progressSync';
+import { classifyPutResponse, putTimeoutMs } from '../utils/progressSync';
+import type { PutResult, ServerProgress } from '../utils/progressSync';
+import { setSyncBase } from '../features/progress/syncBaseSlice';
 import {
   SYNC_RETRY_DELAY_MS, checkStreakDeadline, emptyStreak, isGateBlocked,
   parsePersistedStreak, recordUnresolvedPass, recordVerified,
@@ -116,6 +118,12 @@ interface AuthState {
    * snapshot borrado y la cuenta renace limpia al volver.
    */
   invalidateSyncToken: (token: string) => void;
+  /**
+   * El servidor guardó algo de esta sesión por su cuenta y devolvió su
+   * versión nueva (POST /api/analyze guarda el informe). Se llama con
+   * ese `version` para que el guardado siguiente no choque con un 409.
+   */
+  noteServerVersion: (version: number) => void;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -123,11 +131,11 @@ const AuthContext = createContext<AuthState | null>(null);
 // Marca de «hay cambios locales sin guardar en la cuenta». Se escribe
 // en cuanto cambia el estado y se borra cuando el servidor confirma el
 // guardado. Si la página se cierra o recarga entre medias, la marca
-// sobrevive y la siguiente sincronización sube el estado local en vez
-// de sustituirlo por el del servidor (ver accountSync). Caduca a las
-// 24 horas: un resto antiguo no debe pisar lo hecho en otro dispositivo.
+// sobrevive y al volver se sube lo pendiente. Qué manda al sincronizar
+// lo decide la versión del servidor (ver accountSync); la fecha de la
+// marca solo cuenta, con caducidad de un día, frente a un servidor que
+// aún no devuelve versiones.
 const UNSAVED_KEY = 'evaluate-unsaved';
-const UNSAVED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 function markUnsaved(accountId: string): void {
   try { localStorage.setItem(UNSAVED_KEY, JSON.stringify({ accountId, at: Date.now() })); } catch { /* sin almacenamiento */ }
@@ -141,7 +149,6 @@ function readUnsavedMark(accountId: string): number | null {
   try {
     const mark = JSON.parse(localStorage.getItem(UNSAVED_KEY) ?? 'null') as { accountId?: string; at?: number } | null;
     if (!mark || mark.accountId !== accountId || typeof mark.at !== 'number') return null;
-    if (Date.now() - mark.at > UNSAVED_MAX_AGE_MS) return null;
     return mark.at;
   } catch {
     return null;
@@ -157,6 +164,19 @@ const SESSION_TIMEOUT_MS = 12000;
 
 function sessionFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
   return apiFetch(path, { ...init, token, timeoutMs: SESSION_TIMEOUT_MS });
+}
+
+// Al cerrar sesión: espera máxima a la subida en vuelo y al aviso al
+// servidor. Pasado ese tiempo la salida sigue.
+const LOGOUT_WAIT_MS = 4000;
+
+/** Espera a la promesa como mucho `ms`; nunca rechaza. */
+function withTimeLimit(promise: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = window.setTimeout(resolve, ms);
+    const done = () => { window.clearTimeout(timer); resolve(); };
+    promise.then(done, done);
+  });
 }
 
 // Con la pestaña a la vista, no se vuelve a pedir el progreso a la
@@ -318,25 +338,48 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           return null;
         }
       },
-      putProgress: async (tok, snapshot) => {
+      putProgress: async (tok, payload): Promise<PutResult> => {
         try {
-          const body = JSON.stringify(snapshot);
-          const resp = await sessionFetch('/api/progress', tok, {
-            method: 'PUT', body,
+          const body = JSON.stringify(payload);
+          const resp = await apiFetch('/api/progress', {
+            method: 'PUT', body, token: tok,
+            // Un cuerpo grande (currículum) necesita más de los 12 s
+            // de las peticiones de sesión para subir por una conexión
+            // lenta.
+            timeoutMs: putTimeoutMs(body.length),
             // keepalive deja terminar el guardado aunque la página se
             // cierre o recargue. El navegador lo limita a 64 KB.
             keepalive: body.length < 60_000,
           });
           if (resp.status === 401) expireSession(tok);
-          // El cuerpo se lee aunque no se use: una respuesta sin leer
-          // retiene su conexión y, tras varias subidas, el navegador
-          // deja las siguientes en cola sin llegar al servidor.
-          await resp.text().catch(() => '');
-          return resp.ok;
+          // El cuerpo se lee siempre: una respuesta sin leer retiene
+          // su conexión y, tras varias subidas, el navegador deja las
+          // siguientes en cola sin llegar al servidor. Además trae la
+          // versión nueva (o la actual, en un 409).
+          const text = await resp.text().catch(() => '');
+          let parsed: unknown = null;
+          try { parsed = text ? JSON.parse(text) : null; } catch { /* cuerpo que no es JSON */ }
+          const result = classifyPutResponse(resp.status, parsed);
+          // 409 sin versión: la sesión es anterior a un borrado de
+          // datos y ya no puede guardar. No se funde ni se reintenta:
+          // el token queda sin uso (como en el propio borrado, EV-32)
+          // y lo siguiente que pida esta sesión recibirá 401.
+          if (resp.status === 409 && result.status === 'rejected') {
+            accountSyncRef.current?.invalidateToken(tok);
+          }
+          return result;
         } catch {
-          return false;
+          // Sin red o fuera de tiempo: no se sabe si llegó.
+          return { status: 'failed' };
         }
       },
+      // La base de sincronización vive en el estado persistido, junto
+      // a la evaluación que describe (ver syncBaseSlice).
+      loadSyncBase: (accountId) => {
+        const base = store.getState().syncBase;
+        return base && base.accountId === accountId ? base : null;
+      },
+      saveSyncBase: (base) => { dispatch(setSyncBase(base)); },
       dispatch: ((action: UnknownAction) => asSync(() => dispatch(action))) as AppDispatch,
       getState: () => store.getState(),
       resetLocalEvaluation: () => asSync(() => resetEvaluationState(dispatch)),
@@ -820,6 +863,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // alta o una acción que no altera nada no son cambios que subir.
       const changed = state.personal !== seen.personal || state.game !== seen.game ||
         state.progress !== seen.progress;
+      const onlyOpenGameChanged = state.personal === seen.personal && state.progress === seen.progress &&
+        state.game.completedGames === seen.game.completedGames &&
+        state.game.gameLogs === seen.game.gameLogs &&
+        state.game.softSkills === seen.game.softSkills;
       seen = state;
       if (!changed) return;
       // Lo que mueve la propia sincronización (cargar lo de la cuenta,
@@ -835,7 +882,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // Solo cuenta lo que cambia después de sincronizar: lo que el
       // propio arranque mueve no es trabajo nuevo de la persona.
       if (accountSync.isHydratedFor(accountId)) {
-        markUnsaved(accountId);
+        // Abrir una actividad no es un cambio que defender frente a lo
+        // que guarde la cuenta: se sube, pero no deja marca.
+        if (!onlyOpenGameChanged) markUnsaved(accountId);
         setSaveStatus('saving');
       }
       if (!pendingSince) pendingSince = now;
@@ -880,12 +929,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
   }, [accountSync, token, accountId, store]);
 
-  // Dos pestañas o dos dispositivos con la misma cuenta: cada guardado
-  // sustituye entero lo que hay en la cuenta, así que una pestaña que
-  // se quedó atrás podía borrar lo hecho en la otra. Al volver a esta
-  // pestaña (o cuando otra guarda en este mismo navegador) se vuelve a
-  // pedir el progreso a la cuenta antes de seguir. Si aquí hay cambios
-  // sin subir, mandan ellos (ver accountSync) y se suben.
+  // Dos pestañas o dos dispositivos con la misma cuenta: al volver a
+  // esta pestaña (o cuando otra guarda en este mismo navegador) se
+  // vuelve a pedir el progreso a la cuenta para ver lo hecho en la
+  // otra. Que una pestaña atrasada no pise a la otra no depende de
+  // esto: cada guardado lleva la versión base y, si la cuenta avanzó,
+  // se funde antes de subir (ver accountSync).
   const resync = useCallback(() => {
     const tok = getStoredToken();
     const info = getTokenInfo(tok);
@@ -1061,8 +1110,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // aviso. En ese caso no se borra y quien llama decide (`force`).
     const tok = getStoredToken();
     const info = getTokenInfo(tok);
-    if (!opts?.force && tok && info?.isAccount && !info.expired) {
-      const outcome = await accountSync.uploadIfAllowed(tok, info.sub).catch((): UploadOutcome => 'failed');
+    const liveAccountToken = tok && info?.isAccount && !info.expired ? tok : null;
+    if (!opts?.force && liveAccountToken && info) {
+      // La subida va por la cola del coordinador: espera a la que
+      // estuviera en vuelo y sale después, nunca en paralelo.
+      const outcome = await accountSync.uploadIfAllowed(liveAccountToken, info.sub).catch((): UploadOutcome => 'failed');
       const unsynced = outcome === 'failed' ||
         (outcome === 'blocked-barrier' && accountSync.hasUnsyncedChanges(info.sub));
       if (unsynced) {
@@ -1070,6 +1122,21 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setSaveStatus('error');
         return false;
       }
+    }
+    // El servidor invalida los tokens de la cuenta: uno copiado de
+    // este dispositivo deja de valer. Antes se espera a la subida en
+    // vuelo (con `force` no se ha esperado arriba), para que el token
+    // no caduque a media subida. Ni la espera ni la petición retienen
+    // la salida más de 4 s cada una, y un fallo no la impide.
+    let serverLogout: Promise<unknown> = Promise.resolve();
+    if (liveAccountToken) {
+      await withTimeLimit(accountSync.settled(), LOGOUT_WAIT_MS);
+      serverLogout = withTimeLimit(
+        apiFetch('/api/auth/logout', {
+          method: 'POST', token: liveAccountToken, timeoutMs: LOGOUT_WAIT_MS, keepalive: true,
+        }).then((resp) => resp.text()).catch(() => ''),
+        LOGOUT_WAIT_MS,
+      );
     }
     // Cerrar sesión en un dispositivo compartido no debe dejar datos
     // de la evaluación: se borra todo lo local (EV-01). EV-27: se
@@ -1091,6 +1158,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setSaveStatus('idle');
     bumpStreak(emptyStreak());
     await wipeLocalEvaluation();
+    await serverLogout;
     window.location.assign('/acceso');
     return true;
   }, [accountSync, bumpStreak, dispatch]);
@@ -1105,6 +1173,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, [accountSync, bumpStreak]);
 
   const saveNow = useCallback(() => { flushNowRef.current?.(); }, []);
+
+  const noteServerVersion = useCallback((version: number) => {
+    const info = getTokenInfo(getStoredToken());
+    if (!info?.isAccount || info.expired) return;
+    accountSync.noteServerVersion(info.sub, version);
+  }, [accountSync]);
 
   const value: AuthState = {
     saveNow,
@@ -1125,6 +1199,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     signIn,
     signOut,
     invalidateSyncToken,
+    noteServerVersion,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

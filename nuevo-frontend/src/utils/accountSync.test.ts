@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAccountSync } from './accountSync.ts';
 import type { ServerProgress } from './progressSync.ts';
+import type { SyncBase } from '../features/progress/syncBaseSlice.ts';
 import {
   personalSlice, saveContact, saveCV, savePreferences, startSession, hydratePersonalState, resetPersonalState,
 } from '../features/personal/personalSlice.ts';
-import gameReducer, { resetGameState } from '../features/games/gameSlice.ts';
+import gameReducer, { addGameLog, completeGame, resetGameState, updateGameProgress } from '../features/games/gameSlice.ts';
 import progressReducer, { hydrateProgressState, resetProgressState } from '../features/progress/progressSlice.ts';
 
 // EV-27: secuencias de aislamiento entre cuentas con los reducers
@@ -22,7 +23,12 @@ interface Harness {
   };
   dispatch: (action: { type: string; payload?: unknown }) => unknown;
   server: Map<string, ServerProgress>;
-  puts: Array<{ accountId: string; personal: Record<string, unknown> }>;
+  puts: Array<{
+    accountId: string;
+    personal: Record<string, unknown>;
+    baseVersion: number | undefined;
+    hasCv: boolean;
+  }>;
   incidents: string[];
   fetchCalls: number;
   sync: ReturnType<typeof createAccountSync>;
@@ -33,6 +39,20 @@ interface Harness {
   failNextPuts: (n: number) => void;
   /** Momento del último cambio local sin guardar (null: ninguno). */
   unsavedAt: number | null;
+  /** El GET devuelve lo que había al pedirlo, aunque tarde en llegar. */
+  answerWithStateAtRequest: boolean;
+  /** El servidor falso lleva versiones y comprueba `base_version`. */
+  versioned: boolean;
+  /** Base de sincronización guardada junto al estado local. */
+  syncBase: SyncBase | null;
+  /** Hace que los próximos N PUT se rechacen (422). */
+  rejectNextPuts: (n: number) => void;
+  /** Se ejecuta justo antes de cada PUT (p. ej. otro dispositivo guarda). */
+  beforePut: (() => void) | null;
+  /** Retiene los PUT hasta resolver la promesa. */
+  setPutDelay: (promise: Promise<void> | null) => void;
+  /** PUT que han llegado al servidor falso, incluidos los fallidos. */
+  putAttempts: number;
 }
 
 function tokenFor(accountId: string): string {
@@ -49,7 +69,7 @@ function emptyServer(): ServerProgress {
   return { progress: null, cv: null, report: null, updated_at: null };
 }
 
-function makeHarness(syncTimeoutMs?: number): Harness {
+function makeHarness(syncTimeoutMs?: number, sharedServer?: Map<string, ServerProgress>): Harness {
   const state = {
     personal: personalSlice.getInitialState(),
     game: gameReducer(undefined, { type: '@@init' }),
@@ -62,13 +82,22 @@ function makeHarness(syncTimeoutMs?: number): Harness {
     if (slice === 'progress') state.progress = progressReducer(state.progress, action as never);
     return action;
   };
-  const server = new Map<string, ServerProgress>();
+  const server = sharedServer ?? new Map<string, ServerProgress>();
   const puts: Harness['puts'] = [];
   const incidents: string[] = [];
   let fetchDelay: Promise<void> | null = null;
   let fetchFails = false;
   let putsToFail = 0;
+  let putsToReject = 0;
+  let putDelay: Promise<void> | null = null;
   const harness: Harness = {
+    versioned: false,
+    answerWithStateAtRequest: false,
+    syncBase: null,
+    beforePut: null,
+    putAttempts: 0,
+    rejectNextPuts: (n) => { putsToReject = n; },
+    setPutDelay: (p) => { putDelay = p; },
     state,
     dispatch: dispatch as never,
     server,
@@ -82,26 +111,49 @@ function makeHarness(syncTimeoutMs?: number): Harness {
     sync: createAccountSync({
       fetchProgress: async (token) => {
         harness.fetchCalls += 1;
+        // Respuesta atrasada: lo que el servidor tenía al pedirla.
+        const early = harness.answerWithStateAtRequest
+          ? structuredClone(server.get(accountIdOf(token)) ?? null)
+          : null;
         if (fetchDelay) await fetchDelay;
         if (fetchFails) return null;
+        if (early) return early;
         const data = server.get(accountIdOf(token));
-        return data ? structuredClone(data) : emptyServer();
+        if (data) return structuredClone(data);
+        return harness.versioned ? { ...emptyServer(), version: 0 } : emptyServer();
       },
-      putProgress: async (token, snapshot) => {
-        if (putsToFail > 0) { putsToFail -= 1; return false; }
+      putProgress: async (token, body) => {
+        harness.putAttempts += 1;
+        if (putDelay) await putDelay;
+        harness.beforePut?.();
+        if (putsToFail > 0) { putsToFail -= 1; return { status: 'failed' }; }
+        if (putsToReject > 0) { putsToReject -= 1; return { status: 'rejected' }; }
         const accountId = accountIdOf(token);
+        const current = server.get(accountId);
+        const currentVersion = current?.version ?? 0;
+        if (harness.versioned && typeof body.base_version === 'number' && body.base_version !== currentVersion) {
+          return { status: 'conflict', version: currentVersion };
+        }
         puts.push({
           accountId,
-          personal: structuredClone(snapshot.progress.personal) as Record<string, unknown>,
+          personal: structuredClone(body.progress.personal) as Record<string, unknown>,
+          baseVersion: body.base_version,
+          hasCv: 'cv' in body,
         });
+        const version = harness.versioned ? currentVersion + 1 : null;
         server.set(accountId, {
-          progress: structuredClone(snapshot.progress) as unknown as ServerProgress['progress'],
-          cv: structuredClone(snapshot.cv),
-          report: structuredClone(snapshot.report),
+          progress: structuredClone(body.progress) as unknown as ServerProgress['progress'],
+          // Como el servidor real: una clave ausente no se toca.
+          cv: 'cv' in body ? structuredClone(body.cv ?? null) : current?.cv ?? null,
+          report: structuredClone(body.report),
           updated_at: 'test',
+          ...(version !== null ? { version } : {}),
         });
-        return true;
+        return { status: 'ok', version };
       },
+      loadSyncBase: (accountId) => (harness.syncBase?.accountId === accountId ? harness.syncBase : null),
+      saveSyncBase: (base) => { harness.syncBase = base; },
+      now: () => Date.parse('2026-12-22T11:00:00Z'),
       dispatch: dispatch as never,
       getState: () => state as never,
       resetLocalEvaluation: () => {
@@ -1264,4 +1316,553 @@ test('el currículum de otra sesión en el dispositivo nunca rellena el de esta 
   await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, A_CONTACTS);
   assert.equal(h.state.personal.firstName, A.firstName);
   assert.equal(h.state.personal.cvFile?.fileContent, '');
+});
+
+// ---------------------------------------------------------------------------
+// Revisión 2026-12-23: fallos de subida, versión base, fusión y cola
+// ---------------------------------------------------------------------------
+
+function tick(): Promise<void> {
+  return new Promise((resolve) => { setImmediate(resolve); });
+}
+
+/** Responde una escena de una actividad. */
+function answerScene(h: Harness, gameId: string, at = '2026-12-23T10:00:00.000Z'): void {
+  const scene = h.state.game.gameLogs[gameId]?.length ?? 0;
+  h.dispatch(addGameLog({
+    gameId,
+    log: {
+      sceneId: `${gameId}-${scene}`, selectedOptionId: 'a', timeSpent: 1000,
+      helpUsed: false, adaptations: [], timestamp: at as unknown as Date,
+    },
+  }));
+}
+
+/** Abre una actividad, la responde y la da por terminada. */
+function finishGame(h: Harness, gameId: string, answers = 2): void {
+  h.dispatch(updateGameProgress({ currentGameId: gameId }));
+  while ((h.state.game.gameLogs[gameId]?.length ?? 0) < answers) answerScene(h, gameId);
+  h.dispatch(completeGame({
+    gameId,
+    softSkill: {
+      id: gameId, name: `skill-${gameId}`, description: '', icon: '', color: '', gameId,
+      level: 'alto', score: 80, confidence: 0.8, logs: h.state.game.gameLogs[gameId] ?? [],
+    },
+  }));
+}
+
+function syncA(h: Harness): Promise<void> {
+  return h.sync.sync(tokenFor(A.id), A.id, A.contactKey, A_CONTACTS);
+}
+
+function uploadA(h: Harness) {
+  return h.sync.uploadIfAllowed(tokenFor(A.id), A.id);
+}
+
+function serverGame(h: Harness): { completedGames?: string[]; gameLogs?: Record<string, unknown[]>; currentGameId?: string | null } {
+  return (h.server.get(A.id)?.progress?.game ?? {}) as never;
+}
+
+/** Dos pestañas o dispositivos de la cuenta A contra un servidor con versiones. */
+function twoDevices(): { x: Harness; y: Harness } {
+  const server = new Map<string, ServerProgress>();
+  const x = makeHarness(undefined, server);
+  const y = makeHarness(undefined, server);
+  x.versioned = true;
+  y.versioned = true;
+  serverSnapshotOfA(x, [], '2026-12-22 10:00:00');
+  const row = server.get(A.id) as ServerProgress;
+  row.version = 1;
+  if (row.progress) row.progress.game = { currentGameId: null, completedGames: [], gameLogs: {}, softSkills: [] };
+  return { x, y };
+}
+
+/** Recarga de la página: coordinador nuevo con lo guardado en el dispositivo. */
+function reload(h: Harness): Harness {
+  const next = makeHarness(undefined, h.server);
+  const saved = JSON.parse(JSON.stringify({ state: h.state, syncBase: h.syncBase })) as Pick<Harness, 'state' | 'syncBase'>;
+  next.state.personal = saved.state.personal;
+  next.state.game = saved.state.game;
+  next.state.progress = saved.state.progress;
+  next.syncBase = saved.syncBase;
+  next.versioned = h.versioned;
+  next.unsavedAt = h.unsavedAt;
+  return next;
+}
+
+// ALTA 1: una subida que falla no deja que el servidor pise lo local.
+
+test('cambios sin guardar y la subida falla (red, 503, tiempo): no se hidrata el snapshot viejo', async () => {
+  const h = makeHarness();
+  serverSnapshotOfA(h, ['toma-decisiones'], '2026-12-22 10:00:00');
+  registerLocal(h, A.id, A.firstName, A.whatsapp, ['toma-decisiones', 'creatividad']);
+  h.unsavedAt = Date.parse('2026-12-22T10:05:00Z');
+  h.failNextPuts(1);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones', 'creatividad'], 'lo local sigue intacto');
+  assert.deepEqual(h.server.get(A.id)?.progress?.completedGames, ['toma-decisiones']);
+  assert.equal(h.sync.isHydratedFor(A.id), true, 'la sesión abre con lo local');
+  assert.equal(h.sync.isIdentityVerifiedFor(A.id), true);
+  assert.equal(h.sync.hasUnsyncedChanges(A.id), true, 'queda pendiente de subir');
+  // Otra sincronización con el servidor aún caído tampoco lo pisa.
+  h.failNextPuts(1);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones', 'creatividad']);
+  assert.equal(h.sync.hasUnsyncedChanges(A.id), true);
+  // El reintento normal lo sube.
+  assert.equal(await uploadA(h), 'uploaded');
+  assert.deepEqual(h.server.get(A.id)?.progress?.completedGames, ['toma-decisiones', 'creatividad']);
+  assert.equal(h.sync.hasUnsyncedChanges(A.id), false);
+});
+
+test('cambios sin guardar y el servidor los rechaza (422): manda el servidor', async () => {
+  const h = makeHarness();
+  serverSnapshotOfA(h, ['toma-decisiones'], '2026-12-22 10:00:00');
+  registerLocal(h, A.id, A.firstName, A.whatsapp, ['toma-decisiones', 'creatividad']);
+  h.unsavedAt = Date.parse('2026-12-22T10:05:00Z');
+  h.rejectNextPuts(1);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones']);
+  assert.equal(h.sync.isHydratedFor(A.id), true);
+  assert.equal(h.sync.hasUnsyncedChanges(A.id), false);
+});
+
+test('sin versión del servidor, una marca de cambios de hace más de un día no se defiende', async () => {
+  const h = makeHarness();
+  serverSnapshotOfA(h, ['toma-decisiones'], '2026-12-20 10:00:00');
+  registerLocal(h, A.id, A.firstName, A.whatsapp, ['toma-decisiones', 'creatividad']);
+  h.unsavedAt = Date.parse('2026-12-21T10:00:00Z');
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones']);
+  assert.equal(h.puts.length, 0);
+});
+
+// ALTA 2 y MEDIA 3: versión base.
+
+test('servidor sin versiones: el PUT va sin base_version y con el currículum, como antes', async () => {
+  const h = makeHarness();
+  serverSnapshotOfA(h, [], '2026-12-22 10:00:00');
+  await syncA(h);
+  finishGame(h, 'empatia');
+  assert.equal(await uploadA(h), 'uploaded');
+  answerScene(h, 'creatividad');
+  assert.equal(await uploadA(h), 'uploaded');
+  assert.deepEqual(h.puts.map((p) => [p.baseVersion, p.hasCv]), [[undefined, true], [undefined, true]]);
+  assert.equal(h.syncBase, null, 'sin versión no se guarda base');
+});
+
+test('cada PUT lleva la versión vista en el último GET o PUT correcto', async () => {
+  const { x } = twoDevices();
+  (x.server.get(A.id) as ServerProgress).version = 5;
+  await syncA(x);
+  assert.equal(x.syncBase?.version, 5);
+  assert.equal(x.syncBase?.accountId, A.id);
+  finishGame(x, 'empatia');
+  assert.equal(await uploadA(x), 'uploaded');
+  answerScene(x, 'creatividad');
+  assert.equal(await uploadA(x), 'uploaded');
+  assert.deepEqual(x.puts.map((p) => p.baseVersion), [5, 6]);
+  assert.equal(x.server.get(A.id)?.version, 7);
+  assert.equal(x.syncBase?.version, 7);
+});
+
+test('el currículum no se repite en el PUT si la cuenta ya guarda ese mismo', async () => {
+  const { x } = twoDevices();
+  await syncA(x);
+  x.dispatch(saveCV({ fileName: 'cv.pdf', fileContent: 'data:application/pdf;base64,AAAA' }));
+  assert.equal(await uploadA(x), 'uploaded');
+  answerScene(x, 'empatia');
+  assert.equal(await uploadA(x), 'uploaded');
+  answerScene(x, 'empatia');
+  assert.equal(await uploadA(x), 'uploaded');
+  assert.deepEqual(x.puts.map((p) => p.hasCv), [true, false, false]);
+  assert.equal(x.server.get(A.id)?.cv?.cvFile?.fileContent, 'data:application/pdf;base64,AAAA', 'la cuenta lo conserva');
+  // Otro documento sí viaja.
+  x.dispatch(saveCV({ fileName: 'cv2.pdf', fileContent: 'data:application/pdf;base64,BBBB' }));
+  assert.equal(await uploadA(x), 'uploaded');
+  assert.equal(x.puts[x.puts.length - 1]?.hasCv, true);
+  assert.equal(x.server.get(A.id)?.cv?.cvFile?.fileName, 'cv2.pdf');
+});
+
+test('tras cargar de la cuenta un currículum, tampoco se repite; si falta en la cuenta, sí se sube', async () => {
+  const { x, y } = twoDevices();
+  await syncA(x);
+  x.dispatch(saveCV({ fileName: 'cv.pdf', fileContent: 'data:application/pdf;base64,AAAA' }));
+  assert.equal(await uploadA(x), 'uploaded');
+  await syncA(y);
+  assert.equal(y.state.personal.cvFile?.fileName, 'cv.pdf');
+  answerScene(y, 'empatia');
+  assert.equal(await uploadA(y), 'uploaded');
+  assert.equal(y.puts[y.puts.length - 1]?.hasCv, false);
+  assert.equal(y.server.get(A.id)?.cv?.cvFile?.fileContent, 'data:application/pdf;base64,AAAA');
+});
+
+test('pestaña atrasada que solo abre una actividad no pisa lo hecho en la otra', async () => {
+  const { x, y } = twoDevices();
+  await syncA(x);
+  await syncA(y);
+  finishGame(y, 'empatia');
+  assert.equal(await uploadA(y), 'uploaded');
+  // X sigue con el estado viejo y solo cambia la actividad abierta.
+  x.dispatch(updateGameProgress({ currentGameId: 'creatividad' }));
+  assert.equal(await uploadA(x), 'uploaded');
+  assert.deepEqual(serverGame(x).completedGames, ['empatia'], 'la cuenta conserva lo de la otra pestaña');
+  assert.equal(serverGame(x).gameLogs?.['empatia']?.length, 2);
+  assert.deepEqual(x.state.game.completedGames, ['empatia'], 'y esta pestaña lo recibe');
+  assert.equal(x.state.game.currentGameId, 'creatividad');
+  assert.equal(x.sync.hasUnsyncedChanges(A.id), false);
+});
+
+test('dos dispositivos avanzan por separado: el 409 funde actividad a actividad, en ambos órdenes', async () => {
+  for (const order of ['x-primero', 'y-primero'] as const) {
+    const { x, y } = twoDevices();
+    await syncA(x);
+    await syncA(y);
+    finishGame(x, 'creatividad', 3);
+    finishGame(y, 'empatia', 2);
+    answerScene(y, 'liderazgo');
+    const [first, second] = order === 'x-primero' ? [x, y] : [y, x];
+    assert.equal(await uploadA(first), 'uploaded');
+    assert.equal(await uploadA(second), 'uploaded', 'el atrasado funde y sube');
+    assert.deepEqual([...(serverGame(x).completedGames ?? [])].sort(), ['creatividad', 'empatia'], order);
+    assert.equal(serverGame(x).gameLogs?.['creatividad']?.length, 3);
+    assert.equal(serverGame(x).gameLogs?.['empatia']?.length, 2);
+    assert.equal(serverGame(x).gameLogs?.['liderazgo']?.length, 1);
+    assert.deepEqual([...second.state.game.completedGames].sort(), ['creatividad', 'empatia']);
+    // El primero lo recibe al resincronizar, sin subir nada.
+    const putsBefore = first.puts.length;
+    await syncA(first);
+    assert.deepEqual([...first.state.game.completedGames].sort(), ['creatividad', 'empatia']);
+    assert.equal(first.state.game.gameLogs['liderazgo']?.length, 1);
+    assert.equal(first.puts.length, putsBefore);
+    assert.equal(first.sync.hasUnsyncedChanges(A.id), false);
+    assert.equal(second.sync.hasUnsyncedChanges(A.id), false);
+  }
+});
+
+test('la misma actividad a medias en dos dispositivos: queda la más avanzada', async () => {
+  const { x, y } = twoDevices();
+  await syncA(x);
+  await syncA(y);
+  answerScene(x, 'empatia');
+  answerScene(y, 'empatia');
+  answerScene(y, 'empatia');
+  answerScene(y, 'empatia');
+  assert.equal(await uploadA(y), 'uploaded');
+  assert.equal(await uploadA(x), 'uploaded');
+  assert.equal(serverGame(x).gameLogs?.['empatia']?.length, 3);
+  assert.equal(x.state.game.gameLogs['empatia']?.length, 3);
+});
+
+test('al fundir, los datos personales de la cuenta llegan si aquí no se tocaron', async () => {
+  const { x, y } = twoDevices();
+  await syncA(x);
+  await syncA(y);
+  y.dispatch(savePreferences({
+    jobPreferences: 'Cocina', workMode: 'presencial', availability: 'tarde',
+    startDate: 'inmediata', willingToRelocate: true, hasDisabilityCert: false,
+  }));
+  assert.equal(await uploadA(y), 'uploaded');
+  finishGame(x, 'empatia');
+  assert.equal(await uploadA(x), 'uploaded');
+  assert.equal(x.state.personal.jobPreferences, 'Cocina');
+  assert.equal(x.server.get(A.id)?.progress?.personal?.['jobPreferences'], 'Cocina');
+  assert.deepEqual(serverGame(x).completedGames, ['empatia']);
+});
+
+test('resincronizar con cambios locales y la cuenta ya avanzada: se funde antes de subir', async () => {
+  const { x, y } = twoDevices();
+  await syncA(x);
+  await syncA(y);
+  finishGame(y, 'empatia');
+  assert.equal(await uploadA(y), 'uploaded');
+  finishGame(x, 'creatividad');
+  // Volver a la pestaña X: GET, ve la cuenta avanzada y funde.
+  await syncA(x);
+  assert.deepEqual([...x.state.game.completedGames].sort(), ['creatividad', 'empatia']);
+  assert.deepEqual([...(serverGame(x).completedGames ?? [])].sort(), ['creatividad', 'empatia']);
+  assert.equal(x.puts.length, 1, 'un solo PUT, sin 409 previo');
+  assert.equal(x.sync.hasUnsyncedChanges(A.id), false);
+});
+
+test('409 repetido: dos fusiones como máximo y fallo con reintento normal, sin bucle', async () => {
+  const { x } = twoDevices();
+  await syncA(x);
+  finishGame(x, 'empatia');
+  // Otro dispositivo guarda justo antes de cada intento.
+  x.beforePut = () => {
+    const row = x.server.get(A.id) as ServerProgress;
+    row.version = (row.version ?? 0) + 1;
+  };
+  const fetchesBefore = x.fetchCalls;
+  assert.equal(await uploadA(x), 'failed');
+  assert.equal(x.putAttempts, 3, 'el PUT inicial y uno por fusión');
+  assert.equal(x.fetchCalls - fetchesBefore, 2, 'un GET por fusión');
+  assert.equal(x.puts.length, 0);
+  assert.deepEqual(x.state.game.completedGames, ['empatia'], 'lo local no se pierde');
+  assert.equal(x.sync.hasUnsyncedChanges(A.id), true);
+  // Cuando el otro deja de guardar, el reintento sube.
+  x.beforePut = null;
+  assert.equal(await uploadA(x), 'uploaded');
+  assert.deepEqual(serverGame(x).completedGames, ['empatia']);
+});
+
+test('409 y el GET de la fusión falla: fallo sin tocar lo local', async () => {
+  const { x, y } = twoDevices();
+  await syncA(x);
+  await syncA(y);
+  finishGame(y, 'empatia');
+  assert.equal(await uploadA(y), 'uploaded');
+  finishGame(x, 'creatividad');
+  x.setFetchFails(true);
+  assert.equal(await uploadA(x), 'failed');
+  assert.deepEqual(x.state.game.completedGames, ['creatividad']);
+  x.setFetchFails(false);
+  assert.equal(await uploadA(x), 'uploaded');
+  assert.deepEqual([...(serverGame(x).completedGames ?? [])].sort(), ['creatividad', 'empatia']);
+});
+
+// Primera sincronización tras recargar (o tras caducar la sesión): la
+// base guardada con el estado decide, no el reloj.
+
+test('recarga con respuestas sin subir y la cuenta en la misma versión: se suben', async () => {
+  const { x } = twoDevices();
+  await syncA(x);
+  finishGame(x, 'empatia');
+  // Se cierra antes de guardar. Reloj y marca no intervienen.
+  const again = reload(x);
+  again.unsavedAt = null;
+  await syncA(again);
+  assert.deepEqual(again.state.game.completedGames, ['empatia']);
+  assert.deepEqual(serverGame(again).completedGames, ['empatia']);
+  assert.deepEqual(again.puts.map((p) => p.baseVersion), [1]);
+  assert.equal(again.sync.hasUnsyncedChanges(A.id), false);
+});
+
+test('recarga con respuestas sin subir y la cuenta avanzada por otro dispositivo: se funden', async () => {
+  const { x, y } = twoDevices();
+  await syncA(x);
+  await syncA(y);
+  finishGame(x, 'empatia');
+  finishGame(y, 'creatividad');
+  assert.equal(await uploadA(y), 'uploaded');
+  const again = reload(x);
+  await syncA(again);
+  assert.deepEqual([...again.state.game.completedGames].sort(), ['creatividad', 'empatia']);
+  assert.deepEqual([...(serverGame(again).completedGames ?? [])].sort(), ['creatividad', 'empatia']);
+  assert.equal(again.sync.isHydratedFor(A.id), true);
+  assert.equal(again.sync.hasUnsyncedChanges(A.id), false);
+});
+
+test('recarga habiendo cambiado solo la actividad abierta: manda la cuenta, sin subir nada', async () => {
+  const { x, y } = twoDevices();
+  await syncA(x);
+  await syncA(y);
+  x.dispatch(updateGameProgress({ currentGameId: 'liderazgo' }));
+  finishGame(y, 'creatividad');
+  assert.equal(await uploadA(y), 'uploaded');
+  const again = reload(x);
+  // Ni siquiera con una marca de cambios reciente.
+  again.unsavedAt = Date.parse('2026-12-22T10:59:00Z');
+  await syncA(again);
+  assert.deepEqual(again.state.game.completedGames, ['creatividad']);
+  assert.equal(again.puts.length, 0);
+});
+
+test('recarga sin cambios locales: carga lo de la cuenta y no sube', async () => {
+  const { x, y } = twoDevices();
+  await syncA(x);
+  await syncA(y);
+  finishGame(y, 'creatividad');
+  assert.equal(await uploadA(y), 'uploaded');
+  const again = reload(x);
+  await syncA(again);
+  assert.deepEqual(again.state.game.completedGames, ['creatividad']);
+  assert.equal(again.puts.length, 0);
+  assert.equal(again.syncBase?.version, 2);
+});
+
+test('recarga con respuestas sin subir y la subida falla: se conservan, la sesión abre y se reintenta', async () => {
+  const { x, y } = twoDevices();
+  await syncA(x);
+  await syncA(y);
+  finishGame(x, 'empatia');
+  finishGame(y, 'creatividad');
+  assert.equal(await uploadA(y), 'uploaded');
+  const again = reload(x);
+  again.failNextPuts(2);
+  await syncA(again);
+  assert.equal(again.state.game.completedGames.includes('empatia'), true, 'la respuesta local no se pierde');
+  assert.equal(again.sync.isHydratedFor(A.id), true);
+  assert.equal(again.sync.hasUnsyncedChanges(A.id), true);
+  // Recarga otra vez con la subida aún pendiente: sigue ahí.
+  const third = reload(again);
+  third.failNextPuts(1);
+  await syncA(third);
+  assert.equal(third.state.game.completedGames.includes('empatia'), true);
+  assert.equal(await uploadA(third), 'uploaded');
+  assert.deepEqual([...(serverGame(third).completedGames ?? [])].sort(), ['creatividad', 'empatia']);
+});
+
+test('lo guardado con la sesión caducada no acaba en la cuenta de otra persona', async () => {
+  const { x } = twoDevices();
+  await syncA(x);
+  finishGame(x, 'empatia');
+  // La sesión de A caduca; en el mismo dispositivo entra C.
+  const next = reload(x);
+  seedServerAccount(next, C.id, {
+    sessionId: C.id, contactKey: C.contactKey, firstName: C.firstName, lastName: 'E2E',
+    email: '', whatsapp: C.whatsapp, jobPreferences: 'Cocina', completed: true,
+  });
+  (next.server.get(C.id) as ServerProgress).version = 1;
+  const contactsC = { email: '', whatsapp: C.whatsapp };
+  assert.equal(next.sync.dropForeignLocalState(C.id, C.contactKey, contactsC), true);
+  await next.sync.sync(tokenFor(C.id), C.id, C.contactKey, contactsC);
+  assert.equal(next.puts.length, 0, 'nada de A sube a la cuenta de C');
+  assert.equal(next.state.personal.firstName, C.firstName);
+  assert.deepEqual(next.state.game.completedGames, []);
+  assert.equal(next.syncBase?.accountId, C.id);
+  // Y la cuenta de A sigue como estaba.
+  assert.deepEqual(serverGame(next).completedGames ?? [], []);
+});
+
+test('la base guardada de otra cuenta nunca se usa', async () => {
+  const { x } = twoDevices();
+  registerLocal(x, A.id, A.firstName, A.whatsapp);
+  finishGame(x, 'empatia');
+  x.syncBase = { accountId: C.id, version: 1, digests: { profile: '', preferences: '', cv: '', report: '', games: '' } };
+  await syncA(x);
+  // Sin base propia ni marca, manda la cuenta.
+  assert.deepEqual(x.state.game.completedGames, []);
+  assert.equal(x.puts.length, 0);
+});
+
+// BAJA 6: una sola cola de subidas.
+
+test('las subidas van en serie: la segunda espera a la primera y sale con su versión', async () => {
+  const { x } = twoDevices();
+  await syncA(x);
+  let release: () => void = () => {};
+  x.setPutDelay(new Promise<void>((resolve) => { release = resolve; }));
+  finishGame(x, 'empatia');
+  const first = uploadA(x);
+  await tick();
+  finishGame(x, 'creatividad');
+  const second = uploadA(x);
+  // Y una resincronización con cambios locales también hace cola.
+  answerScene(x, 'liderazgo');
+  const third = syncA(x);
+  let settled = false;
+  void x.sync.settled().then(() => { settled = true; });
+  await tick();
+  assert.equal(x.putAttempts, 1, 'solo una subida en vuelo');
+  assert.equal(settled, false);
+  release();
+  x.setPutDelay(null);
+  assert.deepEqual([await first, await second], ['uploaded', 'uploaded']);
+  await third;
+  await x.sync.settled();
+  assert.equal(settled, true);
+  assert.deepEqual(x.puts.map((p) => p.baseVersion), [1, 2], 'en orden, sin 409, y sin subida repetida');
+  assert.deepEqual(serverGame(x).completedGames, ['empatia', 'creatividad']);
+  assert.equal(serverGame(x).gameLogs?.['liderazgo']?.length, 1);
+  assert.equal(x.sync.hasUnsyncedChanges(A.id), false);
+});
+
+test('un GET que llega después de un guardado posterior no devuelve la evaluación al estado viejo', async () => {
+  const { x } = twoDevices();
+  await syncA(x);
+  x.answerWithStateAtRequest = true;
+  let release: () => void = () => {};
+  x.setFetchDelay(new Promise<void>((resolve) => { release = resolve; }));
+  const pending = syncA(x);
+  await tick();
+  // Mientras el GET está en vuelo, la persona responde y se guarda.
+  finishGame(x, 'empatia');
+  assert.equal(await uploadA(x), 'uploaded');
+  x.setFetchDelay(null);
+  release();
+  await pending;
+  assert.deepEqual(x.state.game.completedGames, ['empatia'], 'la respuesta sigue aquí');
+  assert.deepEqual(serverGame(x).completedGames, ['empatia']);
+  assert.equal(x.sync.hasUnsyncedChanges(A.id), false);
+});
+
+test('resincronizar sin novedades en ningún lado no toca el estado', async () => {
+  const { x } = twoDevices();
+  await syncA(x);
+  finishGame(x, 'empatia');
+  assert.equal(await uploadA(x), 'uploaded');
+  const before = { personal: x.state.personal, game: x.state.game };
+  await syncA(x);
+  await syncA(x);
+  assert.equal(x.state.personal, before.personal);
+  assert.equal(x.state.game, before.game);
+  assert.equal(x.puts.length, 1);
+});
+
+test('resincronizar trae lo de la otra pestaña sin cambiar la actividad abierta aquí', async () => {
+  const { x, y } = twoDevices();
+  await syncA(x);
+  await syncA(y);
+  x.dispatch(updateGameProgress({ currentGameId: 'empatia' }));
+  assert.equal(await uploadA(x), 'uploaded');
+  await syncA(y);
+  finishGame(y, 'creatividad');
+  assert.equal(await uploadA(y), 'uploaded');
+  await syncA(x);
+  assert.deepEqual(x.state.game.completedGames, ['creatividad']);
+  assert.equal(x.state.game.currentGameId, 'empatia');
+  assert.equal(x.sync.hasUnsyncedChanges(A.id), false);
+});
+
+test('cerrar sesión a media subida: la subida en vuelo no deja estado en el coordinador nuevo', async () => {
+  const { x } = twoDevices();
+  await syncA(x);
+  let release: () => void = () => {};
+  x.setPutDelay(new Promise<void>((resolve) => { release = resolve; }));
+  finishGame(x, 'empatia');
+  const upload = uploadA(x);
+  await tick();
+  x.sync.reset();
+  release();
+  x.setPutDelay(null);
+  assert.equal(await upload, 'failed');
+  assert.equal(x.sync.isHydratedFor(A.id), false);
+  assert.equal(x.sync.isIdentityVerifiedFor(A.id), false);
+});
+
+test('noteServerVersion: adopta la versión que deja el análisis y el guardado siguiente no choca', async () => {
+  const { x } = twoDevices();
+  await syncA(x);
+  finishGame(x, 'empatia');
+  assert.equal(await uploadA(x), 'uploaded');
+  // El servidor guarda el informe (POST /api/analyze) y sube la versión.
+  const row = x.server.get(A.id) as ServerProgress;
+  row.version = 3;
+  row.report = { status: 'completado', report: { resumen: 'ok' }, generatedAt: '' };
+  x.sync.noteServerVersion(A.id, 3);
+  answerScene(x, 'creatividad');
+  const fetchesBefore = x.fetchCalls;
+  assert.equal(await uploadA(x), 'uploaded');
+  assert.equal(x.fetchCalls, fetchesBefore, 'sin 409 ni GET de fusión');
+  assert.equal(x.puts[x.puts.length - 1]?.baseVersion, 3);
+  assert.equal(x.syncBase?.version, 4);
+});
+
+test('noteServerVersion: si no es la versión siguiente, otro guardó entre medias y se funde', async () => {
+  const { x, y } = twoDevices();
+  await syncA(x);
+  await syncA(y);
+  finishGame(y, 'empatia');
+  assert.equal(await uploadA(y), 'uploaded');
+  // X no ha visto la versión 2 de Y; el análisis deja la 3.
+  (x.server.get(A.id) as ServerProgress).version = 3;
+  x.sync.noteServerVersion(A.id, 3);
+  // Valores que no son una versión, o de otra cuenta, se ignoran.
+  x.sync.noteServerVersion(A.id, 2.5);
+  x.sync.noteServerVersion(C.id, 2);
+  finishGame(x, 'creatividad');
+  assert.equal(await uploadA(x), 'uploaded');
+  assert.deepEqual([...(serverGame(x).completedGames ?? [])].sort(), ['creatividad', 'empatia'], 'lo de Y no se pisa');
 });

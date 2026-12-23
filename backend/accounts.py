@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import tempfile
+import threading
 import unicodedata
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -40,22 +41,33 @@ CODE_TTL_MINUTES = 10
 CODE_MAX_ATTEMPTS = 5
 RESEND_WAIT_SECONDS = 60
 MAX_CODES_PER_HOUR = 5
-MAX_CODES_PER_IP_HOUR = 10
+# Un aula o una biblioteca salen a internet con la misma IP.
+MAX_CODES_PER_IP_HOUR = 30
+MAX_REGISTRATIONS_PER_IP_HOUR = 30
+# Tope de códigos fallados por contacto en 24 h, entre todos sus códigos.
+MAX_FAILED_CODES_PER_DAY = 30
 ACCOUNT_TOKEN_DAYS = 7
 # Los códigos guardan la IP: pasados 30 días se borran.
 CODE_RETENTION_DAYS = 30
+# La limpieza recorre filas antiguas: basta con una de cada 50 peticiones.
+PURGE_ONE_IN = 50
 
 MAX_NAME_LENGTH = 120
 MAX_EMAIL_LENGTH = 254
 
 # Súbelo al cambiar tablas, columnas o índices: así el arranque en
 # frío solo hace una consulta cuando la base ya está al día.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
-_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
+# El correo acaba en la cabecera «To» del mensaje. Se prohíbe lo que
+# puede alterarla (comas, punto y coma, ángulos, comillas…), no las
+# letras con tilde: hay direcciones reales que las llevan.
+_EMAIL_CHAR = r"[^\s@,;:<>()\[\]\\\"]"
+_EMAIL_RE = re.compile(rf"{_EMAIL_CHAR}+@{_EMAIL_CHAR}+\.[^\s@,;:<>()\[\]\\\".]{{2,}}")
 
 _engine = None
 _engine_ready = False
+_engine_lock = threading.Lock()
 
 
 def app_env() -> str:
@@ -70,24 +82,34 @@ def get_engine():
     """Motor SQLAlchemy perezoso y único. None si no hay base de datos usable.
 
     Un fallo al inicializar no se guarda: la siguiente petición lo
-    reintenta. El pool no retiene conexiones entre invocaciones
-    (NullPool), porque en serverless las instancias congeladas agotan
-    el límite de conexiones de TiDB.
+    reintenta. Con MySQL/TiDB cada instancia guarda una sola conexión
+    (abrir una con TLS por consulta cuesta más que la consulta) y la
+    comprueba antes de usarla, porque una instancia congelada puede
+    despertar con la conexión ya cerrada por el servidor.
     """
+    if _engine_ready:
+        return _engine
+    # Las rutas corren en hilos: solo uno crea el motor y revisa el esquema.
+    with _engine_lock:
+        return _init_engine()
+
+
+def _init_engine():
     global _engine, _engine_ready
     if _engine_ready:
         return _engine
     url = os.getenv("BACKEND_DATABASE_URL", "") or os.getenv("DATABASE_URL", "")
     if url:
         try:
-            from sqlalchemy.pool import NullPool
-
-            connect_args = {}
-            if url.startswith(("mysql", "mariadb")):
-                # Sin límites de tiempo, una base saturada cuelga la función.
-                connect_args = {"connect_timeout": 10, "read_timeout": 20, "write_timeout": 20}
             # hide_parameters: los errores de SQL no llevan datos personales a los registros.
-            engine = create_engine(url, poolclass=NullPool, connect_args=connect_args, hide_parameters=True)
+            options: Dict[str, Any] = {"hide_parameters": True}
+            if url.startswith(("mysql", "mariadb")):
+                options.update(
+                    # Sin límites de tiempo, una base saturada cuelga la función.
+                    connect_args={"connect_timeout": 10, "read_timeout": 20, "write_timeout": 20},
+                    pool_size=1, max_overflow=2, pool_pre_ping=True, pool_recycle=300,
+                )
+            engine = create_engine(url, **options)
             _ensure_tables(engine)
             _engine = engine
             _engine_ready = True
@@ -133,10 +155,17 @@ _ACCOUNT_COLUMNS = {
     "session_version": "INTEGER",
 }
 
+# Columnas añadidas después de crear cada tabla.
+_ADDED_COLUMNS = {
+    "accounts": _ACCOUNT_COLUMNS,
+    "account_progress": {"version": "INTEGER"},
+}
+
 _INDEXES = {
     "idx_login_codes_contact": ("login_codes", "contact_key, created_at"),
     "idx_login_codes_ip": ("login_codes", "ip, created_at"),
     "idx_login_codes_account": ("login_codes", "account_id"),
+    "idx_login_codes_created": ("login_codes", "created_at"),
     "idx_reports_user": ("employability_reports", "user_id"),
     "idx_consents_user": ("user_consents", "user_id"),
     "idx_feedback_user": ("feedback_ia", "user_id"),
@@ -164,7 +193,8 @@ def table_statements(dialect_name: str) -> list:
         "verified_at VARCHAR(40), created_at VARCHAR(40), ip VARCHAR(64))",
         "CREATE TABLE IF NOT EXISTS account_progress ("
         f"account_id VARCHAR(64) PRIMARY KEY, progress_json {long_text}, "
-        f"cv_json {long_text}, report_json {long_text}, updated_at VARCHAR(40))",
+        f"cv_json {long_text}, report_json {long_text}, updated_at VARCHAR(40), "
+        "version INTEGER)",
         # Informes, consentimientos y valoraciones (antes creadas a mano).
         "CREATE TABLE IF NOT EXISTS users ("
         "id VARCHAR(64) PRIMARY KEY, email VARCHAR(320), "
@@ -199,55 +229,86 @@ def _schema_is_current(engine) -> bool:
 def _ensure_tables(engine) -> None:
     """Crea o actualiza el esquema. Con la base al día cuesta una consulta.
 
-    Cada paso va en su transacción: en MySQL el DDL confirma por su
-    cuenta, y un paso que otra instancia ya aplicó no debe parar el resto.
+    Cada paso va en su transacción, porque en MySQL el DDL confirma por
+    su cuenta. Un paso que otra instancia ya aplicó no para el resto;
+    cualquier otro fallo en tablas o columnas sí, y la API responde 503
+    hasta que se resuelva. La versión solo se anota cuando todos los
+    pasos han acabado bien.
     """
     if _schema_is_current(engine):
         return
     from sqlalchemy import inspect as sa_inspect
 
-    statements = table_statements(engine.dialect.name)
-    # Las tres primeras tablas son imprescindibles: si fallan, no hay servicio.
-    for statement in statements[:3]:
-        with engine.begin() as conn:
-            conn.execute(text(statement))
-    for statement in statements[3:]:
-        _tolerant(engine, statement)
-    try:
-        inspector = sa_inspect(engine)
-        existing = {c["name"] for c in inspector.get_columns("accounts")}
-        present = set()
-        for table in {table for table, _ in _INDEXES.values()}:
-            try:
-                present |= {ix["name"] for ix in inspector.get_indexes(table)}
-            except Exception:
-                pass
-    except Exception:
-        existing, present = set(), set()
+    for statement in table_statements(engine.dialect.name):
+        _apply(engine, statement)
+    inspector = sa_inspect(engine)
     # Bases creadas con versiones anteriores: columnas e índices que faltan.
-    for name, kind in _ACCOUNT_COLUMNS.items():
-        if name not in existing:
-            _tolerant(engine, f"ALTER TABLE accounts ADD COLUMN {name} {kind}")
+    for table, columns in _ADDED_COLUMNS.items():
+        try:
+            existing = {column["name"] for column in inspector.get_columns(table)}
+        except Exception:
+            existing = set()
+        for name, kind in columns.items():
+            if name not in existing:
+                _apply(engine, f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+    complete = True
     for name, (table, columns) in _INDEXES.items():
-        if name not in present:
-            _tolerant(engine, f"CREATE INDEX {name} ON {table} ({columns})")
-    # La versión solo se anota si las columnas nuevas están de verdad:
-    # si no, el siguiente arranque lo vuelve a intentar.
-    with engine.connect() as conn:
-        conn.execute(text(f"SELECT {', '.join(_ACCOUNT_COLUMNS)} FROM accounts WHERE 1 = 0"))
-    _tolerant(engine, f"INSERT INTO evaluate_schema (version) VALUES ({int(SCHEMA_VERSION)})")
-    logger.info("Esquema de base de datos revisado (versión %s).", SCHEMA_VERSION)
+        # Un índice que falla no deja la API sin servicio (las tablas de
+        # informes se crearon a mano en su día), pero sin él la versión
+        # no se anota y el siguiente arranque lo reintenta.
+        try:
+            if not _index_exists(inspector, table, name, columns):
+                _apply(engine, f"CREATE INDEX {name} ON {table} ({columns})")
+        except Exception as exc:
+            complete = False
+            logger.error("No se pudo crear el índice %s: %s", name, type(exc).__name__)
+    if complete:
+        _apply(engine, f"INSERT INTO evaluate_schema (version) VALUES ({int(SCHEMA_VERSION)})")
+        logger.info("Esquema de base de datos revisado (versión %s).", SCHEMA_VERSION)
 
 
-def _tolerant(engine, statement: str) -> bool:
-    """Ejecuta un paso que puede estar ya aplicado. Devuelve si se aplicó."""
+def _index_exists(inspector, table: str, name: str, columns: str) -> bool:
+    """¿Existe ya ese índice u otro que empiece por las mismas columnas?
+
+    En producción `user_consents` nació con `idx_user_id (user_id)`:
+    otro igual con distinto nombre solo duplicaría trabajo.
+    """
+    wanted = [column.strip() for column in columns.split(",")]
+    try:
+        indexes = inspector.get_indexes(table)
+    except Exception:
+        return False
+    return any(
+        index.get("name") == name or list(index.get("column_names") or [])[:len(wanted)] == wanted
+        for index in indexes
+    )
+
+
+# Códigos de MySQL/TiDB para tabla, columna, índice y fila que ya existen.
+_ALREADY_APPLIED_CODES = {1050, 1060, 1061, 1062}
+
+
+def _already_applied(exc: Exception) -> bool:
+    """¿El fallo solo dice que el paso ya estaba hecho?"""
+    if isinstance(exc, IntegrityError):
+        return True
+    original = getattr(exc, "orig", None)
+    code = (getattr(original, "args", None) or [None])[0]
+    if code in _ALREADY_APPLIED_CODES:
+        return True
+    message = str(original or "").lower()
+    return "already exists" in message or "duplicate column" in message
+
+
+def _apply(engine, statement: str) -> None:
+    """Ejecuta un paso del esquema. Solo tolera que ya estuviera aplicado."""
     try:
         with engine.begin() as conn:
             conn.execute(text(statement))
-        return True
     except Exception as exc:
-        logger.info("Paso omitido (%s): %s", type(exc).__name__, statement.split("(")[0].strip())
-        return False
+        if not _already_applied(exc):
+            raise
+        logger.info("Paso ya aplicado: %s", statement.split("(")[0].strip())
 
 
 def _now() -> datetime:
@@ -277,7 +338,7 @@ def normalize_email(email: str) -> str:
 
 def is_valid_email(email: str) -> bool:
     email = normalize_email(email)
-    return bool(email) and len(email) <= MAX_EMAIL_LENGTH and bool(_EMAIL_RE.match(email))
+    return bool(email) and len(email) <= MAX_EMAIL_LENGTH and bool(_EMAIL_RE.fullmatch(email))
 
 
 def contact_key_for(email: str) -> Optional[str]:
@@ -356,6 +417,20 @@ def contact_belongs(account: Dict[str, Any], email: Any = "", phone: Any = "") -
     return matches and not contradicts
 
 
+def contact_accepted(account: Dict[str, Any], email: Any = "", phone: Any = "") -> bool:
+    """¿El contacto que acompaña a unos datos vale para la cuenta de la sesión?
+
+    Manda la cuenta: nada puede contradecirla y algún canal debe
+    coincidir. Una cuenta antigua sin correo no tiene con qué comparar
+    el que envía la web (el único canal que la web conoce), así que se
+    acepta mientras no contradiga su teléfono.
+    """
+    matches, contradicts = _contact_relation(account, email, phone)
+    if contradicts:
+        return False
+    return matches or bool(normalize_email(str(email or "")) and not account.get("email"))
+
+
 def name_contradicts(account: Dict[str, Any], name: Any) -> bool:
     """¿El nombre dado es distinto del de la cuenta? Sin alguno de los dos, no."""
     account_name = normalize_name(account_full_name(account))
@@ -382,10 +457,31 @@ def find_account_by_id(engine, account_id: str) -> Optional[Dict[str, Any]]:
     return dict(row._mapping) if row else None
 
 
+def insert_consent(conn, account_id: str, data_consent: Any, gdpr_consent: Any) -> None:
+    """Anota un consentimiento con su fecha y la versión del texto aceptado."""
+    conn.execute(
+        text("INSERT INTO user_consents (id, user_id, data_consent, gdpr_consent, consent_version, consent_ts) "
+             "VALUES (:id, :u, :d, :g, :v, :t)"),
+        {
+            "id": str(uuid.uuid4()),
+            "u": account_id,
+            "d": int(bool(data_consent)),
+            "g": int(bool(gdpr_consent)),
+            "v": os.getenv("PRIVACY_VERSION") or "v1",
+            # En producción la columna es DATETIME: sin zona ni «T».
+            "t": _now().strftime("%Y-%m-%d %H:%M:%S"),
+        },
+    )
+
+
 def create_or_link_account(engine, first_name: str, last_name: str, email: str,
-                           authenticated_account_id: Optional[str] = None
+                           authenticated_account_id: Optional[str] = None,
+                           data_consent: bool = False, gdpr_consent: bool = False,
                            ) -> Tuple[Dict[str, Any], bool]:
     """Crea la cuenta por correo o continúa con la de la sesión.
+
+    Al crearla anota, en la misma transacción, el consentimiento que
+    exige el registro: no queda cuenta sin su constancia.
 
     Devuelve (cuenta, ya_existía). La sesión solo cuenta si es de la
     misma persona: mismo correo, o una cuenta antigua sin correo que lo
@@ -432,6 +528,8 @@ def create_or_link_account(engine, first_name: str, last_name: str, email: str,
                 {"id": account_id, "email": email_n,
                  "fn": first_name or None, "ln": last_name or None, "created": now},
             )
+            if data_consent:
+                insert_consent(conn, account_id, data_consent, gdpr_consent)
     except IntegrityError:
         # Dos registros a la vez con el mismo correo: gana el primero.
         account = find_account_by_email(engine, email_n or "")
@@ -458,6 +556,15 @@ def mark_email_verified(engine, account_id: str) -> bool:
             {"now": _iso(_now()), "id": account_id},
         )
     return bool(result.rowcount)
+
+
+def close_sessions(engine, account_id: str) -> None:
+    """Sube la versión de sesión: todos los tokens emitidos hasta ahora dejan de valer."""
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE accounts SET session_version = COALESCE(session_version, 0) + 1 WHERE id = :id"),
+            {"id": account_id},
+        )
 
 
 def session_version(account) -> int:
@@ -522,6 +629,75 @@ def purge_old_codes(engine) -> None:
         conn.execute(text("DELETE FROM login_codes WHERE created_at < :cutoff"), {"cutoff": cutoff})
 
 
+def maybe_purge_old_codes(engine) -> None:
+    """Limpieza ocasional: una de cada PURGE_ONE_IN llamadas."""
+    if secrets.randbelow(max(1, PURGE_ONE_IN)) == 0:
+        purge_old_codes(engine)
+
+
+# Los límites se llevan en `login_codes`: cada petición es una fila y
+# `channel` dice de qué tipo (código por correo, registro, recuperación).
+# La fila se confirma ANTES de contar. Con la comprobación primero, dos
+# peticiones simultáneas se colaban porque ninguna veía a la otra; así
+# se ven entre sí. La que supera el límite borra su propia fila.
+CHANNEL_REGISTER = "registro"
+CHANNEL_RECOVERY = "recuperacion"
+_HOUR = timedelta(hours=1)
+
+
+def _insert_code_row(conn, row_id: str, contact_key: str, account_id: Optional[str],
+                     channel: str, code_hash: Optional[str], now: datetime, ip: Optional[str]) -> None:
+    """Fila nueva, marcada como usada: no sirve para entrar hasta que pasa los límites."""
+    created = _iso(now)
+    conn.execute(
+        text("INSERT INTO login_codes (id, contact_key, account_id, channel, code_hash, "
+             "expires_at, attempts, used_at, verified_at, created_at, ip) "
+             "VALUES (:id, :ck, :acc, :ch, :hash, :exp, 0, :created, NULL, :created, :ip)"),
+        {"id": row_id, "ck": contact_key, "acc": account_id, "ch": channel, "hash": code_hash,
+         "exp": _iso(now + timedelta(minutes=CODE_TTL_MINUTES)), "created": created, "ip": ip},
+    )
+
+
+def _window_wait(conn, own_id: str, channel: str, filters: Dict[str, str],
+                 limit: int, now: datetime) -> Optional[int]:
+    """Segundos de espera si la última hora ya tiene `limit` filas, sin contar la propia.
+
+    Ventana deslizante: la espera real es lo que le falta a la fila más
+    antigua de la ventana para salir de ella.
+    """
+    where = " AND ".join(f"{column} = :{column}" for column in filters)
+    row = conn.execute(
+        text(f"SELECT COUNT(*), MIN(created_at) FROM login_codes WHERE {where} "
+             "AND channel = :channel AND created_at >= :since AND id <> :own"),
+        {**filters, "channel": channel, "since": _iso(now - _HOUR), "own": own_id},
+    ).fetchone()
+    if not row or (row[0] or 0) < limit:
+        return None
+    oldest = _parse_iso(row[1])
+    if not oldest:
+        return int(_HOUR.total_seconds())
+    return max(1, int((oldest + _HOUR - now).total_seconds()))
+
+
+def _delete_code_row(conn, row_id: str) -> None:
+    conn.execute(text("DELETE FROM login_codes WHERE id = :id"), {"id": row_id})
+
+
+def note_attempt(engine, channel: str, key: str, ip: str, limit: int) -> None:
+    """Anota un intento y lanza RateLimitError si esa clave y esa IP ya
+    han llegado al límite en la última hora."""
+    now = _now()
+    row_id = uuid.uuid4().hex
+    with engine.begin() as conn:
+        _insert_code_row(conn, row_id, key, None, channel, None, now, ip or "")
+    with engine.begin() as conn:
+        wait = _window_wait(conn, row_id, channel, {"contact_key": key, "ip": ip or ""}, limit, now)
+        if wait is not None:
+            _delete_code_row(conn, row_id)
+    if wait is not None:
+        raise RateLimitError(wait)
+
+
 def create_login_code(engine, account_id: Optional[str], contact_key: str,
                       channel: str, ip: str) -> Optional[str]:
     """Registra la petición y devuelve un código de 6 dígitos si hay cuenta.
@@ -533,49 +709,34 @@ def create_login_code(engine, account_id: Optional[str], contact_key: str,
     """
     now = _now()
     stored_key = contact_key if account_id else _anonymous_key(contact_key)
-    with engine.connect() as conn:
-        last = conn.execute(
-            text("SELECT created_at FROM login_codes WHERE contact_key = :ck "
-                 "ORDER BY created_at DESC LIMIT 1"),
-            {"ck": stored_key},
-        ).fetchone()
-        if last:
-            last_dt = _parse_iso(last[0])
-            if last_dt and (now - last_dt).total_seconds() < RESEND_WAIT_SECONDS:
-                raise RateLimitError(RESEND_WAIT_SECONDS - int((now - last_dt).total_seconds()))
-        hour_ago = _iso(now - timedelta(hours=1))
-
-        def _over_limit(column: str, value: str, limit: int) -> Optional[int]:
-            # Ventana deslizante: la espera real es lo que le falta al
-            # código más antiguo de la ventana para salir de ella.
-            row = conn.execute(
-                text(f"SELECT COUNT(*), MIN(created_at) FROM login_codes "
-                     f"WHERE {column} = :v AND created_at >= :since"),
-                {"v": value, "since": hour_ago},
-            ).fetchone()
-            if not row or (row[0] or 0) < limit:
-                return None
-            oldest = _parse_iso(row[1])
-            if not oldest:
-                return 3600
-            return max(1, int((oldest + timedelta(hours=1) - now).total_seconds()))
-
-        wait = _over_limit("contact_key", stored_key, MAX_CODES_PER_HOUR)
-        if wait is None and ip:
-            wait = _over_limit("ip", ip, MAX_CODES_PER_IP_HOUR)
-        if wait is not None:
-            raise RateLimitError(wait)
     code = generate_code()
+    row_id = uuid.uuid4().hex
     with engine.begin() as conn:
-        conn.execute(
-            text("INSERT INTO login_codes (id, contact_key, account_id, channel, code_hash, "
-                 "expires_at, attempts, used_at, verified_at, created_at, ip) "
-                 "VALUES (:id, :ck, :acc, :ch, :hash, :exp, 0, NULL, NULL, :created, :ip)"),
-            {"id": uuid.uuid4().hex, "ck": stored_key, "acc": account_id, "ch": channel,
-             "hash": hash_code(stored_key, code),
-             "exp": _iso(now + timedelta(minutes=CODE_TTL_MINUTES)),
-             "created": _iso(now), "ip": ip or None},
-        )
+        _insert_code_row(conn, row_id, stored_key, account_id, channel,
+                         hash_code(stored_key, code), now, ip or None)
+    with engine.begin() as conn:
+        wait = None
+        # Espera de reenvío: solo cuentan las peticiones anteriores a
+        # esta, para que de dos simultáneas pase una y no ninguna.
+        last = conn.execute(
+            text("SELECT created_at FROM login_codes WHERE contact_key = :ck AND id <> :own "
+                 "AND (created_at < :created OR (created_at = :created AND id < :own)) "
+                 "ORDER BY created_at DESC LIMIT 1"),
+            {"ck": stored_key, "own": row_id, "created": _iso(now)},
+        ).fetchone()
+        last_dt = _parse_iso(last[0]) if last else None
+        if last_dt and (now - last_dt).total_seconds() < RESEND_WAIT_SECONDS:
+            wait = RESEND_WAIT_SECONDS - int((now - last_dt).total_seconds())
+        if wait is None:
+            wait = _window_wait(conn, row_id, channel, {"contact_key": stored_key}, MAX_CODES_PER_HOUR, now)
+        if wait is None and ip:
+            wait = _window_wait(conn, row_id, channel, {"ip": ip}, MAX_CODES_PER_IP_HOUR, now)
+        if wait is not None:
+            _delete_code_row(conn, row_id)
+        else:
+            conn.execute(text("UPDATE login_codes SET used_at = NULL WHERE id = :id"), {"id": row_id})
+    if wait is not None:
+        raise RateLimitError(wait)
     return code if account_id else None
 
 
@@ -584,7 +745,9 @@ def check_code(engine, contact_key: str, code: str) -> Optional[Dict[str, Any]]:
 
     Solo vale el último código sin usar del contacto. Cada intento se
     cuenta antes de comparar y en una sola sentencia, para que varias
-    peticiones a la vez no se salten el límite.
+    peticiones a la vez no se salten el límite. Además hay un tope
+    diario de fallos por contacto: pedir códigos nuevos no da más
+    intentos de adivinarlos.
     """
     with engine.connect() as conn:
         found = conn.execute(
@@ -592,7 +755,14 @@ def check_code(engine, contact_key: str, code: str) -> Optional[Dict[str, Any]]:
                  "ORDER BY created_at DESC LIMIT 1"),
             {"ck": contact_key},
         ).fetchone()
-    if not found:
+        # Fallos del día: intentos de todos sus códigos menos los que acertaron.
+        failed = conn.execute(
+            text("SELECT COALESCE(SUM(COALESCE(attempts, 0)), 0) - "
+                 "COALESCE(SUM(CASE WHEN verified_at IS NULL THEN 0 ELSE 1 END), 0) "
+                 "FROM login_codes WHERE contact_key = :ck AND created_at >= :since"),
+            {"ck": contact_key, "since": _iso(_now() - timedelta(days=1))},
+        ).scalar()
+    if not found or int(failed or 0) >= MAX_FAILED_CODES_PER_DAY:
         return None
     row = dict(found._mapping)
     expires = _parse_iso(row.get("expires_at"))
@@ -612,13 +782,28 @@ def check_code(engine, contact_key: str, code: str) -> Optional[Dict[str, Any]]:
 
 
 def consume_code(engine, code_id: str) -> bool:
-    """Marca el código como usado. False si otra petición ya lo usó."""
+    """Marca el código como usado. False si otra petición ya lo usó.
+
+    Con él se dan por usados los demás códigos del contacto: si no, al
+    gastar el último volvería a valer el anterior mientras no caducara.
+    """
+    now = _iso(_now())
     with engine.begin() as conn:
         result = conn.execute(
-            text("UPDATE login_codes SET used_at = :now WHERE id = :id AND used_at IS NULL"),
-            {"now": _iso(_now()), "id": code_id},
+            text("UPDATE login_codes SET used_at = :now, verified_at = :now "
+                 "WHERE id = :id AND used_at IS NULL"),
+            {"now": now, "id": code_id},
         )
-    return bool(result.rowcount)
+        if not result.rowcount:
+            return False
+        contact_key = conn.execute(
+            text("SELECT contact_key FROM login_codes WHERE id = :id"), {"id": code_id}
+        ).scalar()
+        conn.execute(
+            text("UPDATE login_codes SET used_at = :now WHERE contact_key = :ck AND used_at IS NULL"),
+            {"now": now, "ck": contact_key},
+        )
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -663,30 +848,19 @@ def issue_recovery_code(engine, account_id: str) -> str:
     return code
 
 
-def verify_recovery_code(engine, email: str, code: str) -> Optional[Dict[str, Any]]:
+def verify_recovery_code(engine, email: str, code: str, ip: str = "") -> Optional[Dict[str, Any]]:
     """Comprueba correo + código de recuperación. Devuelve la cuenta si es válido.
 
-    Límite de 10 intentos por hora y cuenta, contado en una sola
-    sentencia antes de comparar.
+    Límite de 10 intentos por hora, contados antes de comparar y por
+    correo e IP a la vez: quien falla a propósito desde otra conexión se
+    bloquea a sí mismo y no deja a la dueña sin su código. El intento se
+    anota exista o no la cuenta, con una huella del correo. Lanza
+    RateLimitError al llegar al límite.
     """
+    key = "rec:" + _anonymous_key(contact_key_for(email) or "")
+    note_attempt(engine, CHANNEL_RECOVERY, key, ip, RECOVERY_MAX_ATTEMPTS_PER_HOUR)
     account = find_account_by_email(engine, email)
     if not account or not account.get("recovery_code_hash"):
-        return None
-    now = _now()
-    window = _parse_iso(account.get("recovery_attempt_window"))
-    with engine.begin() as conn:
-        if not window or (now - window).total_seconds() >= 3600:
-            conn.execute(
-                text("UPDATE accounts SET recovery_attempts = 0, recovery_attempt_window = :w "
-                     "WHERE id = :id"),
-                {"w": _iso(now), "id": account["id"]},
-            )
-        counted = conn.execute(
-            text("UPDATE accounts SET recovery_attempts = COALESCE(recovery_attempts, 0) + 1 "
-                 "WHERE id = :id AND COALESCE(recovery_attempts, 0) < :max"),
-            {"id": account["id"], "max": RECOVERY_MAX_ATTEMPTS_PER_HOUR},
-        )
-    if not counted.rowcount:
         return None
     candidate = _recovery_hash(account["id"], code)
     if not hmac.compare_digest(str(account["recovery_code_hash"]), candidate):
@@ -705,7 +879,7 @@ def get_progress(engine, account_id: str) -> Dict[str, Any]:
             {"id": account_id},
         ).fetchone()
     if not row:
-        return {"progress": None, "cv": None, "report": None, "updated_at": None}
+        return {"progress": None, "cv": None, "report": None, "updated_at": None, "version": 0}
     data = dict(row._mapping)
 
     def _load(value):
@@ -723,6 +897,7 @@ def get_progress(engine, account_id: str) -> Dict[str, Any]:
         "cv": _load(data.get("cv_json")),
         "report": _load(data.get("report_json")),
         "updated_at": data.get("updated_at"),
+        "version": int(data.get("version") or 0),
     }
 
 
@@ -733,74 +908,104 @@ _UNSET = object()
 _PROGRESS_COLUMNS = {"progress": "progress_json", "cv": "cv_json", "report": "report_json"}
 
 
-def save_progress(engine, account_id: str, progress=_UNSET, cv=_UNSET, report=_UNSET) -> None:
+class ProgressConflict(Exception):
+    """Lo guardado ya no está en la versión de la que partía quien escribe."""
+
+    def __init__(self, version: int):
+        self.version = version
+
+
+def save_progress(engine, account_id: str, progress=_UNSET, cv=_UNSET, report=_UNSET,
+                  base_version: Optional[int] = None) -> Dict[str, Any]:
     """Guarda solo las partes indicadas, sin leer antes la fila.
 
-    Actualiza y, si la fila no existe, la crea; si otra petición la
-    crea a la vez, vuelve a actualizar.
+    Cada escritura sube `version`. Con `base_version`, solo escribe si
+    lo guardado sigue en esa versión (una fila que no existe está en la
+    0): la comprobación va en el propio UPDATE, así que dos dispositivos
+    no se pisan. Si no coincide lanza ProgressConflict con la versión
+    actual. Devuelve la versión y la fecha nuevas.
     """
     given = {"progress": progress, "cv": cv, "report": report}
     values = {
-        _PROGRESS_COLUMNS[key]: (json.dumps(value) if value is not None else None)
+        _PROGRESS_COLUMNS[key]: (json.dumps(value, allow_nan=False) if value is not None else None)
         for key, value in given.items() if value is not _UNSET
     }
-    params = {**values, "id": account_id, "now": _iso(_now())}
+    now = _iso(_now())
+    params = {**values, "id": account_id, "now": now}
+    guard = ""
+    if base_version is not None:
+        guard = " AND COALESCE(version, 0) = :base"
+        params["base"] = int(base_version)
     assignments = "".join(f"{column} = :{column}, " for column in values)
-    update = text(f"UPDATE account_progress SET {assignments}updated_at = :now WHERE account_id = :id")
-    with engine.begin() as conn:
-        if conn.execute(update, params).rowcount:
-            return
-    columns = "".join(f", {column}" for column in values)
-    placeholders = "".join(f", :{column}" for column in values)
-    try:
+    update = text(
+        f"UPDATE account_progress SET {assignments}updated_at = :now, "
+        f"version = COALESCE(version, 0) + 1 WHERE account_id = :id{guard}"
+    )
+    current = text("SELECT version FROM account_progress WHERE account_id = :id")
+
+    def _update() -> Optional[int]:
+        """Versión nueva si se escribió; None si la fila aún no existe."""
         with engine.begin() as conn:
-            conn.execute(
-                text(f"INSERT INTO account_progress (account_id, updated_at{columns}) "
-                     f"VALUES (:id, :now{placeholders})"),
-                params,
-            )
-    except IntegrityError:
-        with engine.begin() as conn:
-            conn.execute(update, params)
+            written = conn.execute(update, params).rowcount
+            row = conn.execute(current, {"id": account_id}).fetchone()
+        if written:
+            return int(row[0] or 0)
+        if row is not None:
+            raise ProgressConflict(int(row[0] or 0))
+        return None
 
-
-def token_hash(token: str) -> str:
-    """Hash de un token de sesión (nunca se guarda el token)."""
-    return hashlib.sha256((token or "").encode()).hexdigest()
-
-
-def delete_account_data(engine, account_id: str, deleted_token: str = "") -> None:
-    """Borra progreso, CV, informes, consentimientos, valoraciones, nombre y códigos.
-
-    De la cuenta solo queda el correo, para poder volver a entrar, y la
-    marca del borrado con el hash del token usado: un guardado tardío
-    con ese token no recrea lo borrado.
-    """
-    # Cada tabla en su paso: en una base antigua puede faltar alguna.
-    for table, column in (
-        ("employability_reports", "user_id"), ("user_consents", "user_id"),
-        ("feedback_ia", "user_id"), ("users", "id"),
-    ):
+    version = _update()
+    if version is None:
+        if base_version:
+            raise ProgressConflict(0)
+        columns = "".join(f", {column}" for column in values)
+        placeholders = "".join(f", :{column}" for column in values)
         try:
             with engine.begin() as conn:
-                conn.execute(text(f"DELETE FROM {table} WHERE {column} = :id"), {"id": account_id})
-        except Exception as exc:
-            logger.warning("No se pudo borrar de %s: %s", table, type(exc).__name__)
+                conn.execute(
+                    text(f"INSERT INTO account_progress (account_id, updated_at, version{columns}) "
+                         f"VALUES (:id, :now, 1{placeholders})"),
+                    {key: value for key, value in params.items() if key != "base"},
+                )
+            version = 1
+        except IntegrityError:
+            # Otra petición ha creado la fila a la vez.
+            version = _update()
+            if version is None:
+                raise
+    return {"version": version, "updated_at": now}
+
+
+def delete_account_data(engine, account_id: str) -> None:
+    """Borra progreso, CV, informes, consentimientos, valoraciones, nombre y códigos.
+
+    Todo en una transacción: o se borra todo o no se borra nada, y
+    quien llama se entera del fallo. De la cuenta solo queda el correo,
+    para poder volver a entrar. Las sesiones abiertas se cierran, de
+    modo que un guardado tardío desde otra pestaña no recrea lo borrado.
+    """
     with engine.begin() as conn:
-        conn.execute(text("DELETE FROM account_progress WHERE account_id = :id"), {"id": account_id})
-        conn.execute(text("DELETE FROM login_codes WHERE account_id = :id"), {"id": account_id})
+        for table, column in (
+            ("employability_reports", "user_id"), ("user_consents", "user_id"),
+            ("feedback_ia", "user_id"), ("users", "id"),
+            ("account_progress", "account_id"), ("login_codes", "account_id"),
+        ):
+            conn.execute(text(f"DELETE FROM {table} WHERE {column} = :id"), {"id": account_id})
         conn.execute(
-            text("UPDATE accounts SET deleted_token_hash = :h, data_deleted_at = :now, "
+            text("UPDATE accounts SET deleted_token_hash = NULL, data_deleted_at = :now, "
+                 "session_version = COALESCE(session_version, 0) + 1, "
                  "first_name = NULL, last_name = NULL, phone = NULL, "
                  "whatsapp_verified_at = NULL, "
                  "recovery_code_hash = NULL, recovery_created_at = NULL, "
                  "recovery_attempts = 0, recovery_attempt_window = NULL WHERE id = :id"),
-            {"h": token_hash(deleted_token) if deleted_token else None,
-             "now": _iso(_now()), "id": account_id},
+            {"now": _iso(_now()), "id": account_id},
         )
 
 
-def is_deleted_token(account: Dict[str, Any], token: str) -> bool:
-    """¿Este token es el que borró los datos de la cuenta?"""
-    stored = (account or {}).get("deleted_token_hash")
-    return bool(token and stored) and hmac.compare_digest(str(stored), token_hash(token))
+def predates_data_deletion(account: Dict[str, Any], issued_at: Any) -> bool:
+    """¿Una sesión emitida en ese instante (segundos Unix) es anterior al borrado de datos?"""
+    deleted = _parse_iso((account or {}).get("data_deleted_at"))
+    try:
+        return bool(deleted) and int(issued_at) <= deleted.timestamp()
+    except (TypeError, ValueError):
+        return False

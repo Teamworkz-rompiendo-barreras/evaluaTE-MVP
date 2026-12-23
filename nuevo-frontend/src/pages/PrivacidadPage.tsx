@@ -26,7 +26,7 @@ export default function PrivacidadPage() {
         <Section id="responsable" title="1. Quién es el responsable">
           <p>
             <strong>Teamworkz - Rompiendo Barreras</strong><br />
-            Aplicación web de evaluación de habilidades blandas y empleabilidad<br />
+            Aplicación web para conocer tus fortalezas para el empleo<br />
             Contacto: {MAIL}
           </p>
         </Section>
@@ -36,8 +36,8 @@ export default function PrivacidadPage() {
           <ul className={LIST}>
             <li><strong>Nombre y apellidos</strong>, para personalizar tu evaluación y tu informe.</li>
             <li><strong>Correo electrónico</strong>, para enviarte tu código de acceso y ayudarte a volver a tu evaluación.</li>
-            <li><strong>Código de recuperación.</strong> Guardamos solo una huella cifrada (hash) del código que tú guardas, nunca el código en claro.</li>
-            <li><strong>Respuestas a las actividades</strong>, para evaluar tus habilidades blandas.</li>
+            <li><strong>Código de recuperación.</strong> Guardamos solo una versión cifrada del código que tú guardas, nunca el código en claro.</li>
+            <li><strong>Respuestas a las actividades</strong>, para conocer tus fortalezas para el trabajo.</li>
             <li><strong>Resultados de la evaluación</strong>, para generar tu informe.</li>
             <li><strong>Tu currículum (CV) en PDF</strong>, si decides subirlo, para analizarlo y darte recomendaciones. Se guarda en tu cuenta y en este navegador hasta que lo borres.</li>
             <li><strong>Preferencias de trabajo</strong>: tipo de puesto, modalidad y disponibilidad que nos indiques.</li>
@@ -49,13 +49,13 @@ export default function PrivacidadPage() {
         <Section id="finalidad" title="3. Para qué usamos tus datos">
           <p>Usamos tus datos personales exclusivamente para lo siguiente.</p>
           <ul className={LIST}>
-            <li>Darte una evaluación personalizada de tus habilidades blandas.</li>
+            <li>Darte una evaluación personalizada de tus fortalezas para el trabajo.</li>
             <li>Generar un informe de empleabilidad adaptado a tu perfil.</li>
             <li>Mejorar el funcionamiento de la aplicación.</li>
             <li>Responder a las consultas o solicitudes que nos hagas.</li>
           </ul>
           <p>
-            No envíes datos de salud, discapacidad, tu CV ni tus resultados por mensajes. Escríbenos
+            No envíes datos de salud, discapacidad, tu currículum ni tus resultados por correo. Escríbenos
             a {MAIL} y te ayudaremos sin pedirte esa información.
           </p>
         </Section>
@@ -136,8 +136,8 @@ export default function PrivacidadPage() {
 
         <Section id="menores" title="11. Menores de edad">
           <p>
-            Nuestros servicios no están dirigidos a menores de 16 años. Si eres menor de edad,
-            necesitas el consentimiento de tus padres o tutores legales para usar la aplicación.
+            EvalúaTE está pensada para personas de 16 años o más. Si tienes menos de 16 años, no la
+            uses sin el permiso de tu madre, tu padre o tu tutor legal.
           </p>
         </Section>
 

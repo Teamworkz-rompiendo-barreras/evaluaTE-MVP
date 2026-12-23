@@ -170,7 +170,7 @@ def test_codigo_no_se_guarda_en_claro():
     request_code({"email": "ana@correo.com"})
     engine = acc.get_engine()
     with engine.connect() as conn:
-        row = conn.execute(text("SELECT code_hash FROM login_codes")).fetchone()
+        row = conn.execute(text("SELECT code_hash FROM login_codes WHERE channel = 'email'")).fetchone()
     stored = dict(row._mapping)["code_hash"]
     assert len(stored) == 64  # HMAC-SHA256 hex, nunca el código de 6 dígitos
     assert stored != "000000"
@@ -242,11 +242,15 @@ def test_borrar_datos_de_la_cuenta():
                                                "firstName": "Ana"}}})
     deleted = client.delete("/api/account/data", headers=auth_headers(ana["access_token"]))
     assert deleted.status_code == 200
-    after = client.get("/api/progress", headers=auth_headers(ana["access_token"]))
+    # El borrado cierra las sesiones abiertas.
+    assert client.get("/api/auth/me", headers=auth_headers(ana["access_token"])).status_code == 401
+    # La cuenta sigue existiendo (queda vacía): se entra de nuevo con un código.
+    code = request_code({"email": "ana@correo.com"}).json()["dev_code"]
+    token = verify({"email": "ana@correo.com", "code": code}).json()["access_token"]
+    after = client.get("/api/progress", headers=auth_headers(token))
     assert after.json()["progress"] is None
-    # La cuenta sigue existiendo (queda vacía).
-    me = client.get("/api/auth/me", headers=auth_headers(ana["access_token"]))
-    assert me.status_code == 200
+    me = client.get("/api/auth/me", headers=auth_headers(token))
+    assert me.status_code == 200 and me.json()["account"]["firstName"] is None
 
 
 def test_put_tardio_tras_borrado_no_recrea_snapshot():
@@ -266,32 +270,15 @@ def test_put_tardio_tras_borrado_no_recrea_snapshot():
                       json={"progress": {"personal": {"sessionId": ana["user_id"], "email": "ana@correo.com",
                                                       "firstName": "Ana"}}})
     assert late.status_code == 409, late.text
-    after = client.get("/api/progress", headers=auth_headers(ana["access_token"]))
-    assert after.json()["progress"] is None, "la fila borrada no se recrea"
+    assert "version" not in late.json(), "no es un conflicto de versiones"
     # Acceso nuevo (código por correo): token distinto, guarda bien.
-    # (Un JWT emitido en el mismo segundo sería idéntico al borrado.)
-    import time
-
-    time.sleep(1.05)
-    request_code({"email": "ana@correo.com"})
-    # El código llega por el envío simulado del fixture vía dev_code.
-    resp = request_code({"email": "ana@correo.com"})
-    code = resp.json().get("dev_code")
-    if not code:
-        # Sin dev_code, el reenvío del paso 1 con sesión emite token nuevo.
-        resend = client.post(
-            "/api/register/contact",
-            headers=auth_headers(ana["access_token"]),
-            json={"firstName": "Ana", "lastName": "Prueba", "email": "ana@correo.com",
-                  "whatsapp": "", "dataConsent": True},
-        )
-        assert resend.status_code == 200, resend.text
-        new_token = resend.json()["access_token"]
-    else:
-        verified = verify({"email": "ana@correo.com", "code": code})
-        assert verified.status_code == 200, verified.text
-        new_token = verified.json()["access_token"]
+    code = request_code({"email": "ana@correo.com"}).json()["dev_code"]
+    verified = verify({"email": "ana@correo.com", "code": code})
+    assert verified.status_code == 200, verified.text
+    new_token = verified.json()["access_token"]
     assert new_token != ana["access_token"]
+    after = client.get("/api/progress", headers=auth_headers(new_token))
+    assert after.json()["progress"] is None, "la fila borrada no se recrea"
     saved = client.put("/api/progress", headers=auth_headers(new_token),
                        json={"progress": {"personal": {"sessionId": ana["user_id"], "email": "ana@correo.com",
                                                        "firstName": "Ana"}}})
@@ -363,16 +350,18 @@ def test_acceso_con_codigo_recuperacion_rota_el_codigo():
 
 
 def test_codigo_recuperacion_incorrecto_y_limite_intentos():
-    register()
+    code = register()["recovery_code"]
     for _ in range(10):
         resp = client.post("/api/auth/recovery-login", json={
             "email": "ana@correo.com", "recovery_code": "EVR-XXXX-XXXX-XXXX",
         })
         assert resp.status_code == 401
-    # Con el límite alcanzado ni el código bueno entra esta hora.
-    engine = acc.get_engine()
-    account = acc.find_account_by_email(engine, "ana@correo.com")
-    assert account["recovery_attempts"] >= 10
+    # Con el límite alcanzado ni el código bueno entra esta hora desde esa conexión.
+    blocked = client.post("/api/auth/recovery-login", json={
+        "email": "ana@correo.com", "recovery_code": code,
+    })
+    assert blocked.status_code == 429, blocked.text
+    assert "demasiados intentos" in blocked.json()["errors"]["recovery_code"]
 
 
 def test_regenerar_codigo_recuperacion_invalida_el_anterior():

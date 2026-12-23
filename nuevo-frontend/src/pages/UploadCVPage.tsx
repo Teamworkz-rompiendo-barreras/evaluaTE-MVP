@@ -1,12 +1,13 @@
-// src/pages/UploadCVPage.tsx
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, FileUp } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '../app/hooks';
-import { clearReport, saveCV, skipCV } from '../features/personal/personalSlice';
+import { saveCV, skipCV } from '../features/personal/personalSlice';
 import { usePageTitle } from '../hooks/usePageTitle';
 
-const MAX_BYTES = 4 * 1024 * 1024;
+// Menos que el tope del servidor (4 MB): el documento se guarda también
+// en este dispositivo y uno mayor no cabría en el navegador.
+const MAX_BYTES = 3 * 1024 * 1024;
 
 /** Lee el fichero como data URL para guardarlo con el resto del estado. */
 function readAsDataUrl(file: File): Promise<string> {
@@ -46,7 +47,7 @@ async function validateCv(file: File): Promise<string> {
     return 'Ese archivo no es un PDF. Elige tu CV guardado en PDF.';
   }
   if (file.size > MAX_BYTES) {
-    return 'Ese archivo pesa más de 4 MB. Elige un PDF más ligero.';
+    return 'Ese archivo pesa más de 3 MB. Elige un PDF más ligero.';
   }
   return '';
 }
@@ -93,7 +94,7 @@ export default function UploadCVPage() {
     event.preventDefault();
     if (working) return;
     if (!file) {
-      setError('Elige primero tu CV en PDF. Si no lo tienes a mano, pulsa «Seguir sin CV».');
+      setError('Elige primero tu currículum en PDF. Si no lo tienes a mano, pulsa «Seguir sin CV».');
       inputRef.current?.focus();
       return;
     }
@@ -102,8 +103,6 @@ export default function UploadCVPage() {
     try {
       const fileContent = await readAsDataUrl(file);
       dispatch(saveCV({ fileName: file.name, fileContent }));
-      // Con un CV nuevo, el informe anterior ya no vale.
-      dispatch(clearReport());
       navigate('/resultados', { replace: true });
     } catch {
       setWorking(false);
@@ -130,12 +129,12 @@ export default function UploadCVPage() {
         </p>
 
         {needsReattach && (
-          <p className="alert alert-info mb-6">Vuelve a adjuntar tu CV para preparar el informe.</p>
+          <p className="alert alert-info mb-6">Vuelve a adjuntar tu currículum (CV) para preparar el informe.</p>
         )}
 
         <form onSubmit={(event) => void handleSubmit(event)} noValidate>
           <label htmlFor="cv-archivo" className="field-label">
-            Elige tu CV (PDF, máximo 4 MB)
+            Elige tu currículum (PDF, máximo 3 MB)
           </label>
           <input
             ref={inputRef}
@@ -146,7 +145,7 @@ export default function UploadCVPage() {
             disabled={working}
             aria-describedby={describedBy}
             aria-invalid={error ? 'true' : undefined}
-            className="block w-full cursor-pointer rounded-lg border border-gray-300 bg-white p-3 text-base text-gray-900 file:mr-4 file:cursor-pointer file:rounded-lg file:border-0 file:bg-brand-100 file:px-4 file:py-3 file:font-bold file:text-brand-800"
+            className="block w-full cursor-pointer rounded-xl border border-gray-300 bg-white p-3 text-base text-gray-900 file:mr-4 file:cursor-pointer file:rounded-lg file:border-0 file:bg-brand-100 file:px-4 file:py-3 file:font-bold file:text-brand-800"
           />
           <p id="cv-ayuda" className="field-help">
             Solo lo usamos para preparar tu informe. Puedes borrarlo cuando quieras.

@@ -1,8 +1,7 @@
-import { isCvStepResolved } from '../features/personal/personalSlice';
-// src/pages/GameScenePage.tsx
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
+import { isCvStepResolved } from '../features/personal/personalSlice';
 
 import { useAppDispatch, useAppSelector } from '../app/hooks';
 import { useGameController } from '../features/games/useGameController';
@@ -174,7 +173,7 @@ const GameScenePage: React.FC = () => {
         current={scenesDone}
         total={scoredScenes.length}
         text={progressText}
-        showPercentage={false}
+        showText={false}
       />
 
       {isCompletionScreen ? (
@@ -185,9 +184,9 @@ const GameScenePage: React.FC = () => {
           <p className="mb-6 text-gray-700">
             {allDoneAfterThis
               ? hasCvStep
-                ? 'Has terminado las 10 actividades. Tu informe está listo.'
-                : 'Has terminado las 10 actividades. Solo queda un paso para ver tu informe.'
-              : `Llevas ${completedCount} de ${games.length} actividades hechas. Puedes seguir ahora o dejarlo aquí y continuar otro día.`}
+                ? `Has terminado las ${games.length} actividades. Tu informe está listo.`
+                : `Has terminado las ${games.length} actividades. Solo queda un paso para ver tu informe.`
+              : `Llevas ${completedCount} de ${games.length} actividades terminadas. Puedes seguir ahora o dejarlo aquí y continuar otro día.`}
           </p>
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
             {allDoneAfterThis ? (
@@ -231,15 +230,18 @@ const GameScenePage: React.FC = () => {
         />
       ) : null}
 
-      {/* Estado del guardado: solo dice «guardada» cuando lo está. */}
-      <div role="status" className="mt-4 min-h-[1.6rem]">
-        {answeredScenes > 0 && saveStatus === 'error' && (
-          <p className="alert alert-warn">
-            Guardado en este dispositivo; todavía no en tu cuenta. Lo reintentamos solos.
-          </p>
-        )}
+      {/* Estado del guardado: solo dice «guardada» cuando lo está. «Guardando…»
+          se ve pero no se anuncia, para no pisar la lectura de la situación nueva. */}
+      <div className="mt-4 min-h-[1.6rem]">
         {answeredScenes > 0 && saveStatus === 'saving' && (
           <p className="text-sm text-gray-600">Guardando tu respuesta…</p>
+        )}
+      </div>
+      <div role="status">
+        {answeredScenes > 0 && saveStatus === 'error' && (
+          <p className="alert alert-warn">
+            Tus respuestas están guardadas en este dispositivo. Todavía no hemos podido guardarlas en tu cuenta. Lo volveremos a intentar.
+          </p>
         )}
         {answeredScenes > 0 && saveStatus === 'saved' && (
           <p className="text-sm font-semibold text-gray-700">Respuesta guardada.</p>

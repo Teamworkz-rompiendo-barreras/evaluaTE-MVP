@@ -7,12 +7,10 @@ import { clearToken, getStoredToken, getTokenInfo } from '../utils/session';
 import { useAuth } from '../context/AuthContext';
 
 /**
- * EV-01: «Borrar mis datos de este dispositivo».
- * Elimina borrador, progreso, CV e informe guardados localmente y
- * vuelve al registro con estado vacío. Pide confirmación en línea.
- * EV-25: también se ofrece en /register/contact con sesión activa
- * (salida siempre alcanzable); `onDeleted` permite a la página
- * limpiar su formulario cuando el borrado ocurre sin cambiar de ruta.
+ * «Borrar todos mis datos»: borra la evaluación en este dispositivo y
+ * en la cuenta (queda solo el correo, para poder volver a entrar).
+ * Pide confirmación en la propia página. `onDeleted` deja que la
+ * página limpie su formulario cuando el borrado no cambia de ruta.
  */
 export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () => void }) {
   const dispatch = useAppDispatch();
@@ -47,10 +45,23 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
     const token = getStoredToken();
     if (token && getTokenInfo(token)?.isAccount) {
       let deleted = false;
+      let expired = false;
       try {
         const resp = await apiFetch('/api/account/data', { method: 'DELETE', token });
         deleted = resp.ok;
+        expired = resp.status === 401;
       } catch { deleted = false; }
+      if (expired) {
+        // Sesión caducada: reintentar daría siempre el mismo error. Se
+        // borra lo de este dispositivo y se explica cómo borrar el resto.
+        resetEvaluationState(dispatch);
+        clearToken();
+        await wipeLocalEvaluation();
+        setDeleting(false);
+        onDeleted?.();
+        navigate('/acceso', { state: { notice: 'borrado-local' } });
+        return;
+      }
       if (!deleted) {
         setDeleting(false);
         setDeleteError('No hemos podido borrar tus datos. No se ha borrado nada. Inténtalo de nuevo.');
@@ -68,7 +79,7 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
     await wipeLocalEvaluation();
     setDeleting(false);
     onDeleted?.();
-    navigate('/register/contact');
+    navigate('/register/contact', { state: { deleted: true } });
   };
 
   if (!confirming) {
@@ -89,7 +100,7 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
     >
       <h2 id="borrar-titulo" className="text-lg">¿Borrar todos tus datos?</h2>
       <p>
-        Se borran tu nombre, tus respuestas, tu CV y tu informe, en este dispositivo y en nuestro
+        Se borran tu nombre, tus respuestas, tu currículum (CV) y tu informe, en este dispositivo y en nuestro
         servidor. Solo guardamos tu correo, por si quieres volver a entrar. No se puede deshacer.
       </p>
       {deleteError && <p className="font-semibold" role="alert">{deleteError}</p>}

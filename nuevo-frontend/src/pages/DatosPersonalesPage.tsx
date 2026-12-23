@@ -1,4 +1,3 @@
-// src/pages/DatosPersonalesPage.tsx
 import React, { useEffect, useRef, useState } from "react";
 
 import { useForm, SubmitHandler } from 'react-hook-form';
@@ -6,10 +5,10 @@ import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector } from '../app/hooks';
 import type { RootState } from '../app/store';
 import { saveContact, startSession } from '../features/personal/personalSlice';
-import { useNavigate, Link } from 'react-router-dom';
+import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { LoadingScreen } from '../components/AppShell';
 import { EMAIL_PATTERN, cleanName } from '../utils/validation';
-import { API_CONFIG } from '../config/api';
+import { apiErrorMessage, apiFetch } from '../utils/api';
 import { contactKeyFor, contactsContradict, contactsMatch, newSessionId, storeToken, getStoredToken, getTokenInfo, clearToken } from '../utils/session';
 import { resetEvaluationState, wipeLocalEvaluation } from '../utils/evaluationReset';
 import { buildSnapshot } from '../utils/progressSync';
@@ -37,6 +36,14 @@ const DatosPersonalesPage: React.FC = () => {
   usePageTitle('Tus datos · Paso 1 de 2 · EvalúaTE');
   const dispatch = useAppDispatch();
   const store = useStore<RootState>();
+  const location = useLocation();
+  // Se llega aquí con esta marca justo después de borrar los datos.
+  const justDeleted = (location.state as { deleted?: unknown } | null)?.deleted === true;
+  useEffect(() => {
+    if (!justDeleted) return;
+    const timer = window.setTimeout(() => document.querySelector<HTMLElement>('#contenido h1')?.focus(), 80);
+    return () => window.clearTimeout(timer);
+  }, [justDeleted, location.key]);
   const navigate = useNavigate();
   const current = useAppSelector(state => state.personal);
   const completedGames = useAppSelector(state => state.game.completedGames);
@@ -212,6 +219,8 @@ const DatosPersonalesPage: React.FC = () => {
     await wipeLocalEvaluation();
     reset({ firstName: '', lastName: '', email: '', whatsapp: '', dataConsent: false });
     setPreviousSessionDismissed(true);
+    // El aviso desaparece con el botón dentro: el foco sigue al formulario.
+    window.setTimeout(() => document.getElementById('firstName')?.focus(), 50);
   };
 
   const focusSummary = () => {
@@ -241,16 +250,14 @@ const DatosPersonalesPage: React.FC = () => {
     setSubmitting(true);
     setExistingAccount(false);
     try {
-      const baseUrl = (API_CONFIG.BASE_URL ?? 'http://localhost:8080').replace(/\/$/, '');
       const storedToken = getStoredToken();
-      const response = await fetch(`${baseUrl}/api/register/contact`, {
+      // Con límite de tiempo: si el servidor no responde, el botón no
+      // se queda en «Guardando…» sin salida.
+      const response = await apiFetch('/api/register/contact', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          // EV-23: permite al servidor distinguir un reenvío con
-          // sesión propia de un registro con contacto ajeno.
-          ...(storedToken ? { Authorization: `Bearer ${storedToken}` } : {}),
-        },
+        // EV-23: permite al servidor distinguir un reenvío con
+        // sesión propia de un registro con contacto ajeno.
+        token: storedToken,
         body: JSON.stringify({
           firstName: cleanName(data.firstName),
           lastName: cleanName(data.lastName),
@@ -266,6 +273,11 @@ const DatosPersonalesPage: React.FC = () => {
           if (field in data) setError(field, { type: 'server', message: fieldErrors[field] });
         });
         setServerError(fieldErrors['contact'] || 'Revisa los campos marcados.');
+        focusSummary();
+        return;
+      }
+      if (response.status === 429) {
+        setServerError(await apiErrorMessage(response, 'Has hecho demasiados intentos. Espera un rato y vuelve a probar.'));
         focusSummary();
         return;
       }
@@ -345,12 +357,9 @@ const DatosPersonalesPage: React.FC = () => {
           if (putTokenSub !== newUserId || snapshotState.personal.sessionId !== newUserId) {
             throw new Error('identidad del snapshot no verificada');
           }
-          const putResp = await fetch(`${baseUrl}/api/progress`, {
+          const putResp = await apiFetch('/api/progress', {
             method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${result.access_token}`,
-            },
+            token: result.access_token,
             body: JSON.stringify(buildSnapshot(snapshotState)),
           });
           if (!putResp.ok) {
@@ -456,7 +465,7 @@ const DatosPersonalesPage: React.FC = () => {
   if (recoveryCode) {
     return (
       <div className="mx-auto w-full max-w-xl px-4 py-8">
-        <p className="mb-2 font-semibold text-brand-700">Paso 1 de 2</p>
+        <p className="kicker">Paso 1 de 2</p>
         <h1 className="mb-4">Tu cuenta está creada</h1>
         <RecoveryCodeSave
           code={recoveryCode}
@@ -474,8 +483,8 @@ const DatosPersonalesPage: React.FC = () => {
     <div className="mx-auto w-full max-w-xl px-4 py-8">
       <form onSubmit={handleSubmit(onSubmit, focusSummary)} className="card space-y-6" noValidate>
         <div>
-          <p className="mb-2 font-semibold text-brand-700">Paso 1 de 2</p>
-          <h1 className="mb-2">Tus datos de contacto</h1>
+          <p className="kicker">Paso 1 de 2</p>
+          <h1 tabIndex={-1} className="mb-2">Tus datos de contacto</h1>
           <p>Es gratis. Todos los campos son obligatorios.</p>
           {!signedIn && (
             <p className="mt-2">
@@ -483,6 +492,12 @@ const DatosPersonalesPage: React.FC = () => {
             </p>
           )}
         </div>
+
+        {justDeleted && (
+          <p className="alert alert-ok" role="status">
+            <strong>Hemos borrado tus datos.</strong> Si quieres, puedes empezar de nuevo.
+          </p>
+        )}
 
         {isResumingOwnRegistration && (
           <div className="alert alert-info space-y-3" role="status">
@@ -506,9 +521,9 @@ const DatosPersonalesPage: React.FC = () => {
 
         {showRecoveryNotice && (
           <p className="alert alert-info" role="status">
-            <strong>Hemos tenido que apartar los datos guardados de tu evaluación.</strong> Tenían un
-            problema. Tu sesión es correcta: completa tus datos y tus preferencias para volver a
-            entrar. Puede que tengas que repetir alguna actividad.
+            <strong>No hemos podido recuperar lo que tenías guardado.</strong> Tu cuenta sigue
+            siendo tuya. Rellena otra vez tus datos y tus preferencias. Puede que tengas que repetir
+            alguna actividad.
           </p>
         )}
 
@@ -554,7 +569,7 @@ const DatosPersonalesPage: React.FC = () => {
               <ul className="list-disc space-y-1 pl-5">
                 {errorEntries.map(([field, err]) => (
                   <li key={field}>
-                    <a href={`#${field}`}>{fieldLabels[field]}: {err.message}</a>
+                    <a href={`#${field === 'whatsapp' ? 'email' : field}`}>{fieldLabels[field]}: {err.message}</a>
                   </li>
                 ))}
               </ul>

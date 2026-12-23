@@ -44,7 +44,7 @@ const ICONS: Record<string, LucideIcon> = {
 };
 
 const STATUS_TEXT: Record<GameCardStatus, string> = {
-  done: 'Hecha',
+  done: 'Terminada',
   'in-progress': 'En curso',
   next: 'Siguiente',
   locked: 'Bloqueada',
@@ -72,10 +72,14 @@ const GameCard: React.FC<GameCardProps> = ({ game, number, total, status, onOpen
   const StatusIcon = status === 'done' ? Check : status === 'locked' ? Lock : null;
 
   return (
-    <div className="flex h-full flex-col rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-      <div className="flex items-start gap-3">
-        <span className="mt-1 shrink-0 text-brand-700">
-          <Icon aria-hidden="true" size={28} />
+    <div className="card card-compact flex h-full flex-col">
+      <div className="flex items-start gap-4">
+        <span
+          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${
+            status === 'done' ? 'bg-green-100 text-green-800' : status === 'locked' ? 'bg-gray-200 text-gray-700' : 'bg-brand-100 text-brand-800'
+          }`}
+        >
+          <Icon aria-hidden="true" size={26} />
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-gray-600">

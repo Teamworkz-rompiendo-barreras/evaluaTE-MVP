@@ -198,7 +198,7 @@ def test_el_informe_usa_la_puntuacion_recalculada_y_no_la_enviada(fresh_db, monk
 
     captured = {}
 
-    def fake_build(pdf_bytes, soft_skills, completed_games, prefs_data, score, name):
+    def fake_build(pdf_bytes, soft_skills, prefs_data, score, name):
         captured["soft_skills"] = soft_skills
         return {}
 

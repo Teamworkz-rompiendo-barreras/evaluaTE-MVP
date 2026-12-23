@@ -195,7 +195,7 @@ export default function PreferencesStep() {
         {([['si', yesLabel], ['no', 'No'], ['prefiero-no-decirlo', 'Prefiero no decirlo']] as const).map(([value, text]) => (
           <label
             key={value}
-            className="flex cursor-pointer items-center gap-3 rounded-lg border border-gray-300 bg-white p-3 hover:bg-gray-50 has-[:checked]:border-brand-600 has-[:checked]:bg-brand-50"
+            className="flex cursor-pointer items-center gap-3 rounded-xl border border-gray-300 bg-white p-3 hover:bg-gray-50 has-[:checked]:border-brand-600 has-[:checked]:bg-brand-50 dark:has-[:checked]:!border-brand-300 dark:has-[:checked]:!bg-brand-900"
           >
             <input
               type="radio"
@@ -214,7 +214,7 @@ export default function PreferencesStep() {
     <div className="mx-auto w-full max-w-xl px-4 py-8">
       <form onSubmit={handleSubmit(onSubmit)} className="card space-y-6" noValidate>
         <div>
-          <p className="mb-2 font-semibold text-brand-700">Paso 2 de 2</p>
+          <p className="kicker">Paso 2 de 2</p>
           <h1 className="mb-2">Qué trabajo buscas</h1>
           <p>
             Con esto adaptamos tu informe. Todas las preguntas son obligatorias, pero en las

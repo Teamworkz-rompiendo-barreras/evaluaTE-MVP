@@ -21,7 +21,7 @@ interface ReportBodyProps {
   email: string;
   /** Fecha ISO en la que se generó el informe. */
   generatedAt: string;
-  /** Quitar el CV actual e ir a la pantalla de subida. */
+  /** Ir a la pantalla de subida para añadir o cambiar el currículum. */
   onAddCv: () => void;
 }
 
@@ -45,7 +45,10 @@ function Rich({ value }: { value: unknown }) {
 
 /** Estrellas llenas y vacías con forma distinta y el valor escrito. */
 function Stars({ value }: { value: unknown }) {
-  const n = Math.max(1, Math.min(5, Math.round(toNumber(value)) || 3));
+  const raw = Math.round(toNumber(value));
+  // Sin valoración no se inventa una: se dice que no la hay.
+  if (raw < 1) return <span className="text-base text-gray-700">Sin valorar</span>;
+  const n = Math.min(5, raw);
   return (
     <span className="inline-flex items-center gap-2 whitespace-nowrap">
       <span aria-hidden="true" className="text-xl leading-none">
@@ -331,12 +334,12 @@ export default function ReportBody({ report, candidateName, email, generatedAt, 
 
       <Section id="curriculum" title="6. Tu currículum">
         {!cv ? (
-          <div className="alert alert-info print:hidden">
+          <div className="alert alert-info">
             <p className="mb-3">
               Este informe se ha preparado sin tu currículum (CV). Si lo añades, lo analizamos y actualizamos tu
               informe.
             </p>
-            <button type="button" className="btn btn-secondary" onClick={onAddCv}>
+            <button type="button" className="btn btn-secondary print:hidden" onClick={onAddCv}>
               <FileUp aria-hidden="true" size={20} />
               Añadir mi CV
             </button>
@@ -558,13 +561,11 @@ export default function ReportBody({ report, candidateName, email, generatedAt, 
           <p>
             Este informe se ha generado de forma automática a partir de tus respuestas en las actividades
             {cv && !cvWithoutText ? ' y de tu CV' : ''}
-            {report.metodo_generacion === 'ia'
-              ? ', con ayuda de un modelo de inteligencia artificial que redacta los textos a partir de esos datos'
-              : ', con reglas fijas de redacción (sin inteligencia artificial generativa)'}
+            {', con reglas fijas de redacción (sin inteligencia artificial generativa)'}
             .
           </p>
           <p>
-            Es una orientación para tu búsqueda de empleo. No es una medición clínica ni psicométrica, no predice
+            Es una orientación para tu búsqueda de empleo. No es una prueba médica ni psicológica, no predice
             si conseguirás un trabajo y ninguna empresa decide solo con este informe.
           </p>
           <p>

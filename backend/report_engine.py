@@ -7,19 +7,25 @@ servicios externos.
 """
 import json
 import logging
-import os
 import uuid
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+try:
+    from backend import accounts as acc
+    from backend.game_scoring import level_for_score
+except ImportError:
+    import accounts as acc
+    from game_scoring import level_for_score
 
 logger = logging.getLogger(__name__)
 
 
 def build_report(pdf_bytes: Optional[bytes], soft_skills: List[Dict[str, Any]],
-                 completed_games: Any, prefs_data: Dict[str, Any],
-                 employability_score: int, candidate_name: str) -> Dict[str, Any]:
+                 prefs_data: Dict[str, Any], employability_score: int,
+                 candidate_name: str) -> Dict[str, Any]:
     """Informe completo. `pdf_bytes=None` significa que no se ha subido CV."""
     try:
         from backend.deterministic_report import generate_deterministic_report
@@ -28,7 +34,7 @@ def build_report(pdf_bytes: Optional[bytes], soft_skills: List[Dict[str, Any]],
 
     report = generate_deterministic_report(
         pdf_bytes=pdf_bytes,
-        games_data={"softSkills": soft_skills, "completedGames": completed_games},
+        games_data={"softSkills": soft_skills},
         prefs_data=prefs_data,
         employability_score=employability_score,
         candidate_name=candidate_name,
@@ -38,31 +44,32 @@ def build_report(pdf_bytes: Optional[bytes], soft_skills: List[Dict[str, Any]],
     return report
 
 
-def store_report(engine, account_id: str, report: Dict[str, Any],
-                 prefs_data: Dict[str, Any], employability_score: int) -> None:
-    """Guarda el consentimiento y una copia del informe en una sola
-    transacción. Si falla, el informe se entrega igual."""
+def _ensure_user_row(engine, account_id: str) -> None:
+    """Fila de usuario que enlaza los informes (sin correo real).
+
+    Va en su propia transacción: si dos análisis de la misma cuenta
+    llegan a la vez, el segundo encuentra la fila ya creada y sigue.
+    """
     try:
         with engine.begin() as conn:
-            # Fila de usuario que enlaza los informes (sin correo real).
             known = conn.execute(text("SELECT id FROM users WHERE id = :id"), {"id": account_id}).fetchone()
             if not known:
                 conn.execute(
                     text("INSERT INTO users (id, email) VALUES (:id, :email)"),
                     {"id": account_id, "email": f"{account_id}@guest.evalua.te"},
                 )
-            conn.execute(
-                text("INSERT INTO user_consents (id, user_id, data_consent, gdpr_consent, consent_version, consent_ts) "
-                     "VALUES (:id, :u, :d, :g, :v, :t)"),
-                {
-                    "id": str(uuid.uuid4()),
-                    "u": account_id,
-                    "d": int(bool(prefs_data.get("dataConsent"))),
-                    "g": int(bool(prefs_data.get("gdprConsent"))),
-                    "v": os.getenv("PRIVACY_VERSION") or "v1",
-                    "t": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-                },
-            )
+    except IntegrityError:
+        pass
+
+
+def store_report(engine, account_id: str, report: Dict[str, Any],
+                 prefs_data: Dict[str, Any], employability_score: int) -> None:
+    """Guarda el consentimiento y una copia del informe en una sola
+    transacción. Si falla, el informe se entrega igual."""
+    try:
+        _ensure_user_row(engine, account_id)
+        with engine.begin() as conn:
+            acc.insert_consent(conn, account_id, prefs_data.get("dataConsent"), prefs_data.get("gdprConsent"))
             conn.execute(
                 text("INSERT INTO employability_reports (id, user_id, employability_score, level, report_json) "
                      "VALUES (:id, :u, :s, :l, :r)"),
@@ -70,8 +77,8 @@ def store_report(engine, account_id: str, report: Dict[str, Any],
                     "id": str(uuid.uuid4()),
                     "u": account_id,
                     "s": int(employability_score),
-                    "l": "alto" if employability_score >= 80 else "medio",
-                    "r": json.dumps(report, ensure_ascii=False),
+                    "l": level_for_score(int(employability_score)),
+                    "r": json.dumps(report, ensure_ascii=False, allow_nan=False),
                 },
             )
     except Exception as exc:

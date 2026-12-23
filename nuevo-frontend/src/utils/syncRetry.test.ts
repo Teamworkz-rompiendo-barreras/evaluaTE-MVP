@@ -179,7 +179,7 @@ test('EV-37 secuencia dos cuentas: la segunda resuelve o llega al terminal, tamb
       if (fetchFails) return null;
       return server.get(token.replace('tok-', '')) ?? null;
     },
-    putProgress: async () => true,
+    putProgress: async () => ({ status: 'ok', version: null }),
     dispatch: dispatch as never,
     getState: () => state as never,
     resetLocalEvaluation: () => {

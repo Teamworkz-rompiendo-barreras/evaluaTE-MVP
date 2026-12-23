@@ -191,7 +191,7 @@ def test_cinco_intentos_fallidos_invalidan_el_codigo(fresh_db):
         assert client.post("/api/auth/verify-code", json={"email": EMAIL, "code": wrong}).status_code == 401
     assert client.post("/api/auth/verify-code", json={"email": EMAIL, "code": code}).status_code == 401
     with acc.get_engine().connect() as conn:
-        attempts = conn.execute(text("SELECT attempts FROM login_codes")).scalar()
+        attempts = conn.execute(text("SELECT attempts FROM login_codes WHERE channel = 'email'")).scalar()
     assert attempts == acc.CODE_MAX_ATTEMPTS, "el contador no pasa del límite"
 
 
@@ -207,7 +207,8 @@ def test_un_codigo_solo_se_puede_usar_una_vez(fresh_db):
     assert client.post("/api/auth/verify-code", json={"email": EMAIL, "code": code}).status_code == 401
 
 
-def test_al_pedir_un_codigo_se_borran_los_de_mas_de_30_dias():
+def test_al_pedir_un_codigo_se_borran_los_de_mas_de_30_dias(monkeypatch):
+    monkeypatch.setattr(acc, "PURGE_ONE_IN", 1)  # la limpieza es ocasional: aquí, siempre
     ana = register()
     engine = acc.get_engine()
     with engine.begin() as conn:
@@ -344,8 +345,9 @@ def test_el_informe_guarda_consentimiento_y_copia_sin_tablas_creadas_a_mano():
     with acc.get_engine().connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM users")).scalar() == 1
         assert conn.execute(text("SELECT COUNT(*) FROM employability_reports")).scalar() == 2
-        consent = conn.execute(text("SELECT data_consent, gdpr_consent FROM user_consents")).fetchone()
-    assert tuple(consent) == (1, 1)
+        consents = [tuple(r) for r in conn.execute(text("SELECT data_consent, gdpr_consent FROM user_consents")).fetchall()]
+    # El del registro, el del informe con ambos permisos y el del segundo informe.
+    assert sorted(consents) == [(0, 0), (1, 0), (1, 1)]
 
 
 # ---------------------------------------------------------------------------
@@ -719,7 +721,8 @@ def test_el_puerto_465_usa_ssl_directo_y_el_587_starttls(monkeypatch):
         def login(self, user, password):
             calls.append(("login", user))
 
-        def send_message(self, message):
+        def send_message(self, message, to_addrs=None):
+            assert to_addrs == [message["To"]], "el destinatario va explícito"
             calls.append(("send", message["To"]))
 
     class FakeSMTPSSL(FakeSMTP):

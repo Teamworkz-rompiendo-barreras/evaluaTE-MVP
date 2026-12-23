@@ -22,11 +22,11 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, Request
 
 try:
-    from backend.auth import account_token, get_current_account
+    from backend.auth import account_token, decode_token_sub, get_account_for_writing, get_current_account
     from backend import accounts as acc
     from backend.errors import ApiError, INVALID_BODY, UNAVAILABLE, field_errors
 except ImportError:  # pragma: no cover
-    from auth import account_token, get_current_account
+    from auth import account_token, decode_token_sub, get_account_for_writing, get_current_account
     import accounts as acc
     from errors import ApiError, INVALID_BODY, UNAVAILABLE, field_errors
 
@@ -47,6 +47,8 @@ WHATSAPP_RETIRED = (
     "tu evaluación."
 )
 NOT_YOUR_DATA = "Los datos no pertenecen a esta cuenta."
+PROGRESS_CONFLICT = "Hay cambios más nuevos guardados en tu cuenta."
+DELETE_FAILED = "No hemos podido borrar tus datos y no se ha borrado nada. Inténtalo de nuevo en unos minutos."
 
 MAX_PROGRESS_BYTES = 1_000_000
 
@@ -58,22 +60,69 @@ def _engine_or_503():
     return engine
 
 
-def _client_ip(request: Request) -> str:
+def client_ip(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-for", "")
     if forwarded:
         return forwarded.split(",")[0].strip()[:64]
     return request.client.host if request.client else ""
 
 
-async def json_object(request: Request) -> Dict[str, Any]:
-    """Cuerpo JSON como objeto. Cualquier otra cosa es un 400, nunca un 500."""
+MAX_JSON_DEPTH = 64
+
+
+def _reject_constant(name: str):
+    raise ValueError(name)
+
+
+def _too_deep(value: Any) -> bool:
+    pending = [(value, 1)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, (dict, list)):
+            if depth > MAX_JSON_DEPTH:
+                return True
+            children = item.values() if isinstance(item, dict) else item
+            pending.extend((child, depth + 1) for child in children)
+    return False
+
+
+def parse_json(raw: Any) -> Any:
+    """JSON estricto. Lanza ValueError si no se puede guardar y devolver tal cual.
+
+    Python acepta por defecto cosas que no son JSON o que revientan más
+    tarde, al guardar o al responder: NaN e Infinity, números que
+    desbordan, mitades sueltas de un par sustituto y anidamientos sin
+    fondo. Aquí se rechazan a la entrada.
+    """
     try:
-        body = await request.json()
-    except Exception:
+        value = json.loads(raw, parse_constant=_reject_constant)
+        if _too_deep(value):
+            raise ValueError("demasiados niveles")
+        json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except RecursionError:
+        raise ValueError("demasiados niveles")
+    return value
+
+
+def parse_json_object(raw: Any) -> Dict[str, Any]:
+    """Objeto JSON estricto. Cualquier otra cosa es un 400, nunca un 500."""
+    try:
+        body = parse_json(raw)
+    except ValueError:
         raise ApiError(400, INVALID_BODY)
     if not isinstance(body, dict):
         raise ApiError(400, INVALID_BODY)
     return body
+
+
+async def raw_body(request: Request) -> bytes:
+    """Dependencia: el cuerpo en bruto, para rutas que se ejecutan fuera del bucle de eventos."""
+    return await request.body()
+
+
+async def json_object(request: Request) -> Dict[str, Any]:
+    """Dependencia: el cuerpo JSON como objeto."""
+    return parse_json_object(await request.body())
 
 
 def _bearer_token(request: Request) -> str:
@@ -137,27 +186,37 @@ def send_login_code_email(to_email: str, code: str) -> None:
         if port != 465:
             smtp.starttls(context=context)
         smtp.login(os.getenv("EMAIL_USER", ""), os.getenv("EMAIL_PASSWORD", ""))
-        smtp.send_message(msg)
+        # Destinatario explícito: no se deduce de las cabeceras del mensaje.
+        smtp.send_message(msg, to_addrs=[to_email])
+
+
+def _wait_text(retry_after: int) -> str:
+    """Tiempo real de espera en palabras (minutos a partir de 60 s)."""
+    if retry_after < 60:
+        return f"{retry_after} {'segundo' if retry_after == 1 else 'segundos'}"
+    minutes = -(-retry_after // 60)
+    return f"{minutes} {'minuto' if minutes == 1 else 'minutos'}"
 
 
 def _rate_limit_message(retry_after: int) -> str:
-    """Mensaje con el tiempo real de espera (minutos a partir de 60 s)."""
-    if retry_after < 60:
-        noun = "segundo" if retry_after == 1 else "segundos"
-        return f"Espera {retry_after} {noun} antes de pedir otro código."
-    minutes = -(-retry_after // 60)
-    noun = "minuto" if minutes == 1 else "minutos"
-    return f"Espera {minutes} {noun} antes de pedir otro código."
+    return f"Espera {_wait_text(retry_after)} antes de pedir otro código."
+
+
+def too_many_attempts_message(retry_after: int) -> str:
+    return f"Has hecho demasiados intentos. Espera {_wait_text(retry_after)} y vuelve a probar."
 
 
 # ---------------------------------------------------------------------------
 # Solicitar y verificar código
 # ---------------------------------------------------------------------------
 
+# Las rutas con trabajo que bloquea (base de datos, SMTP) no son
+# `async`: FastAPI las ejecuta en su grupo de hilos. El cuerpo llega
+# por dependencia, que es lo único que necesita el bucle de eventos.
+
 @router.post("/api/auth/request-code")
-async def request_code(request: Request):
+def request_code(request: Request, body: Dict[str, Any] = Depends(json_object)):
     engine = _engine_or_503()
-    body = await json_object(request)
     email = str(body.get("email") or "")
     errors = acc.validate_login_contact(email, str(body.get("whatsapp") or ""))
     if errors:
@@ -165,7 +224,7 @@ async def request_code(request: Request):
     if not smtp_configured() and not acc.is_development():
         raise ApiError(503, UNAVAILABLE)
     try:
-        acc.purge_old_codes(engine)
+        acc.maybe_purge_old_codes(engine)
     except Exception as exc:
         logger.warning("No se pudieron purgar los códigos antiguos: %s", type(exc).__name__)
     account = acc.find_account_by_email(engine, email)
@@ -173,11 +232,12 @@ async def request_code(request: Request):
         # La espera y los límites son los mismos con cuenta o sin ella.
         code = acc.create_login_code(
             engine, account["id"] if account else None,
-            acc.contact_key_for(email), "email", _client_ip(request),
+            acc.contact_key_for(email), "email", client_ip(request),
         )
     except acc.RateLimitError as rl:
         raise field_errors(429, {"contact": _rate_limit_message(rl.retry_after)})
     response: Dict[str, Any] = {"status": "ok", "message": GENERIC_SENT, "method": "email"}
+    # Limitación conocida: el correo solo se envía si hay cuenta, así que la respuesta tarda algo más con cuenta que sin ella.
     if account and code:
         if smtp_configured():
             try:
@@ -191,9 +251,8 @@ async def request_code(request: Request):
 
 
 @router.post("/api/auth/verify-code")
-async def verify_code(request: Request):
+def verify_code(body: Dict[str, Any] = Depends(json_object)):
     engine = _engine_or_503()
-    body = await json_object(request)
     email = str(body.get("email") or "")
     code = re.sub(r"[\s-]", "", str(body.get("code") or ""))
     errors = acc.validate_login_contact(email, str(body.get("whatsapp") or ""))
@@ -238,16 +297,19 @@ async def whatsapp_retired(rest: str):
 # ---------------------------------------------------------------------------
 
 @router.post("/api/auth/recovery-code")
-async def recovery_code(account: Dict[str, Any] = Depends(get_current_account)):
+def recovery_code(account: Dict[str, Any] = Depends(get_current_account)):
     """Crea o regenera el código de recuperación. Solo se muestra esta vez."""
     return {"recovery_code": acc.issue_recovery_code(_engine_or_503(), account["id"])}
 
 
 @router.post("/api/auth/recovery-login")
-async def recovery_login(request: Request):
-    """Acceso con correo y código de recuperación. Al entrar, el código se rota."""
+def recovery_login(request: Request, body: Dict[str, Any] = Depends(json_object)):
+    """Acceso con correo y código de recuperación.
+
+    Al entrar se rota el código y se cierran las demás sesiones: quien
+    recurre a él suele haber perdido el control de alguna.
+    """
     engine = _engine_or_503()
-    body = await json_object(request)
     email = str(body.get("email") or "")
     code = str(body.get("recovery_code") or body.get("recoveryCode") or "")
     errors = acc.validate_login_contact(email)
@@ -255,10 +317,15 @@ async def recovery_login(request: Request):
         errors["recovery_code"] = "Escribe tu código de recuperación."
     if errors:
         raise field_errors(422, errors)
-    account = acc.verify_recovery_code(engine, email, code)
+    try:
+        account = acc.verify_recovery_code(engine, email, code, client_ip(request))
+    except acc.RateLimitError as rl:
+        raise field_errors(429, {"recovery_code": too_many_attempts_message(rl.retry_after)})
     if not account:
         raise field_errors(401, {"recovery_code": RECOVERY_CODE_ERROR})
+    acc.close_sessions(engine, account["id"])
     new_code = acc.issue_recovery_code(engine, account["id"])
+    # La cuenta se relee para que el token nuevo lleve la versión nueva.
     account = acc.find_account_by_id(engine, account["id"]) or account
     return {
         "access_token": account_token(account),
@@ -272,13 +339,26 @@ async def recovery_login(request: Request):
 # Cuenta y progreso
 # ---------------------------------------------------------------------------
 
+@router.post("/api/auth/logout")
+def logout(request: Request):
+    """Cierra todas las sesiones de la cuenta. Cerrar sesión nunca falla:
+    sin sesión válida, o sin base de datos, responde lo mismo."""
+    try:
+        account_id = decode_token_sub(_bearer_token(request))
+        if account_id:
+            acc.close_sessions(acc.get_engine(), account_id)
+    except Exception as exc:
+        logger.warning("No se pudo cerrar la sesión en el servidor: %s", type(exc).__name__)
+    return {"status": "sesion_cerrada"}
+
+
 @router.get("/api/auth/me")
-async def me(account: Dict[str, Any] = Depends(get_current_account)):
+def me(account: Dict[str, Any] = Depends(get_current_account)):
     return {"account": acc.public_account(account)}
 
 
 @router.get("/api/progress")
-async def get_progress(account: Dict[str, Any] = Depends(get_current_account)):
+def get_progress(account: Dict[str, Any] = Depends(get_current_account)):
     return acc.get_progress(_engine_or_503(), account["id"])
 
 
@@ -309,21 +389,17 @@ def _has_evaluation_data(updates: Dict[str, Any]) -> bool:
 
 
 @router.put("/api/progress")
-async def put_progress(request: Request, account: Dict[str, Any] = Depends(get_current_account)):
+def put_progress(account: Dict[str, Any] = Depends(get_account_for_writing),
+                 raw: bytes = Depends(raw_body)):
+    """Guarda el progreso. Con `base_version` solo escribe si nadie ha
+    guardado después de esa versión; si no, responde 409 con la actual."""
     engine = _engine_or_503()
-    # El token que borró los datos ya no puede guardar: un guardado
-    # tardío (otra pestaña, envío retrasado) recrearía lo borrado.
-    if acc.is_deleted_token(account, _bearer_token(request)):
-        raise field_errors(409, {"progress": "Esta sesión ya no puede guardar datos tras el borrado. Accede de nuevo con tu código."})
-    raw = await request.body()
     if len(raw) > MAX_PROGRESS_BYTES:
         raise ApiError(413, "Los datos superan el tamaño máximo permitido.")
-    try:
-        body = json.loads(raw or b"{}")
-    except ValueError:
-        raise ApiError(400, INVALID_BODY)
-    if not isinstance(body, dict):
-        raise ApiError(400, INVALID_BODY)
+    body = parse_json_object(raw or b"{}")
+    base_version = body.get("base_version")
+    if base_version is not None and (isinstance(base_version, bool) or not isinstance(base_version, int)):
+        raise field_errors(422, {"base_version": "Formato de datos no válido."})
     updates: Dict[str, Any] = {}
     for key in ("progress", "cv", "report"):
         if key in body:
@@ -346,16 +422,28 @@ async def put_progress(request: Request, account: Dict[str, Any] = Depends(get_c
                 email = contact_key[len("email:"):]
             elif contact_key.startswith("whatsapp:"):
                 phone = contact_key[len("whatsapp:"):]
-        if not acc.contact_belongs(account, email, phone):
+        if not acc.contact_accepted(account, email, phone):
             raise field_errors(422, {"progress": NOT_YOUR_DATA})
     # Solo se guardan las claves presentes: una clave nula borra lo
     # guardado y una clave ausente no lo toca.
-    acc.save_progress(engine, account["id"], **updates)
-    return {"status": "guardado"}
+    try:
+        saved = acc.save_progress(engine, account["id"], base_version=base_version, **updates)
+    except acc.ProgressConflict as conflict:
+        raise ApiError(409, PROGRESS_CONFLICT, extra={"version": conflict.version})
+    return {"status": "guardado", **saved}
 
 
 @router.delete("/api/account/data")
-async def delete_account_data(request: Request, account: Dict[str, Any] = Depends(get_current_account)):
-    """Borra progreso, CV e informe de la cuenta. La cuenta queda vacía."""
-    acc.delete_account_data(_engine_or_503(), account["id"], deleted_token=_bearer_token(request))
+def delete_account_data(account: Dict[str, Any] = Depends(get_current_account)):
+    """Borra los datos de la cuenta y cierra sus sesiones. La cuenta queda vacía.
+
+    Si el borrado falla no se borra nada y se dice: nunca se responde
+    «datos_borrados» con datos todavía guardados.
+    """
+    engine = _engine_or_503()
+    try:
+        acc.delete_account_data(engine, account["id"])
+    except Exception as exc:
+        logger.error("No se pudieron borrar los datos de la cuenta: %s", type(exc).__name__)
+        raise ApiError(503, DELETE_FAILED)
     return {"status": "datos_borrados"}

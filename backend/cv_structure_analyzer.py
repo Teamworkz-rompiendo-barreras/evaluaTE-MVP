@@ -11,12 +11,17 @@ from __future__ import annotations
 
 import io
 import re
+import time
 import unicodedata
 from typing import Any, Dict, List, Optional
 
 # Topes para que un PDF enorme o malicioso no agote la función.
 MAX_PAGES = 15
 MAX_TEXT_CHARS = 60_000
+# Contenido descomprimido de una página y tiempo total de lectura. Un
+# CV real ocupa unos pocos kB por página y se lee en décimas de segundo.
+MAX_PAGE_CONTENT_BYTES = 2 * 1024 * 1024
+MAX_EXTRACT_SECONDS = 15.0
 
 # Encabezados de sección, sobre texto en minúsculas y sin acentos.
 SECTION_PATTERNS = {
@@ -37,6 +42,8 @@ CORE_SECTIONS = ("contact", "profile", "experience", "education", "languages", "
 
 _BULLET_CHARS = " \t•·▪●■►◦*–—-"
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# Arrobas que se miran como mucho al buscar un correo.
+_MAX_AT_SIGNS = 200
 _PHONE_RE = re.compile(r"\+?\d[\d\s().-]{7,}\d")
 _LINKEDIN_RE = re.compile(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9_\-/%]+", re.IGNORECASE)
 _WORD_RE = re.compile(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+")
@@ -61,28 +68,43 @@ def _plain(text: str) -> str:
     return "".join(c for c in nfkd if not unicodedata.combining(c))
 
 
+def _page_is_too_heavy(page) -> bool:
+    """¿El contenido descomprimido de la página pasa del tope? Si no se puede medir, también."""
+    try:
+        contents = page.get_contents()
+        return contents is not None and len(contents.get_data()) > MAX_PAGE_CONTENT_BYTES
+    except Exception:
+        return True
+
+
 def extract_text(pdf_bytes: Optional[bytes]) -> str:
     """Texto del PDF, o cadena vacía si no se puede leer.
 
+    Lee como mucho MAX_PAGES páginas, se salta las que pesan demasiado y
+    no empieza otra cuando se agota el plazo: lo ya leído se conserva.
     NFKC deshace ligaduras («ﬁ» → «fi») que muchos PDF llevan dentro.
     """
     if not pdf_bytes:
         return ""
+    parts: List[str] = []
+    size = 0
+    deadline = time.monotonic() + MAX_EXTRACT_SECONDS
     try:
         from pypdf import PdfReader
 
         reader = PdfReader(io.BytesIO(pdf_bytes))
-        parts: List[str] = []
-        size = 0
         for index, page in enumerate(reader.pages):
-            if index >= MAX_PAGES or size >= MAX_TEXT_CHARS:
+            if index >= MAX_PAGES or size >= MAX_TEXT_CHARS or time.monotonic() > deadline:
                 break
+            if _page_is_too_heavy(page):
+                continue
             chunk = page.extract_text() or ""
             parts.append(chunk)
             size += len(chunk)
-        text = unicodedata.normalize("NFKC", "\n".join(parts))[:MAX_TEXT_CHARS]
     except Exception:
-        return ""
+        # Un PDF roto a mitad no anula las páginas que sí se leyeron.
+        pass
+    text = unicodedata.normalize("NFKC", "\n".join(parts))[:MAX_TEXT_CHARS]
     return text if text.strip() else ""
 
 
@@ -183,7 +205,7 @@ def _reading_units(text: str) -> List[str]:
 
 def _format_score(text: str, sections: Dict[str, List[str]]) -> float:
     headers = sum(1 for key in CORE_SECTIONS if key in sections)
-    bullets = len(re.findall(r"(?m)^\s*[-•·▪●■►◦*]", text))
+    bullets = len(re.findall(r"(?m)^[ \t]*[-•·▪●■►◦*]", text))
     words = len(_WORD_RE.findall(text))
     density = words / max(1.0, len(text) / 2000.0)  # palabras por página aproximada
     header_score = min(100.0, headers * 20.0)
@@ -232,11 +254,28 @@ def _coherence(sections: Dict[str, List[str]]) -> Dict[str, Any]:
     return {"stars": stars_from_score(max(20.0, 75.0 - 100.0 * ratio)), "reason": "saltos"}
 
 
-def _key_info_score(text: str, sections: Dict[str, List[str]]) -> float:
-    has_email = bool(_EMAIL_RE.search(text))
+def has_email(text: str) -> bool:
+    """¿Hay un correo en el texto?
+
+    El patrón solo se prueba alrededor de cada arroba: lanzado sobre
+    todo el texto, una tira larga de letras sin arroba le cuesta un
+    tiempo cuadrático. Un correo mide como mucho 64 caracteres antes de
+    la arroba y 255 después.
+    """
+    position = text.find("@")
+    for _ in range(_MAX_AT_SIGNS):
+        if position < 0:
+            return False
+        if _EMAIL_RE.search(text, max(0, position - 64), position + 256):
+            return True
+        position = text.find("@", position + 1)
+    return False
+
+
+def _key_info_score(text: str, sections: Dict[str, List[str]], email_found: bool) -> float:
     has_phone = bool(_PHONE_RE.search(text))
-    present = sum(1 for key in CORE_SECTIONS if key in sections or (key == "contact" and (has_email or has_phone)))
-    return _clamp(90.0 * present / len(CORE_SECTIONS) + 5.0 * (has_email + has_phone))
+    present = sum(1 for key in CORE_SECTIONS if key in sections or (key == "contact" and (email_found or has_phone)))
+    return _clamp(90.0 * present / len(CORE_SECTIONS) + 5.0 * (email_found + has_phone))
 
 
 def analyze_cv(pdf_bytes: Optional[bytes]) -> Dict[str, Any]:
@@ -251,14 +290,15 @@ def analyze_cv(pdf_bytes: Optional[bytes]) -> Dict[str, Any]:
     sections = sections_from_text(text)
     typos = detect_typos(text)
     formato = _format_score(text, sections)
-    info_clave = _key_info_score(text, sections)
+    email_found = has_email(text)
+    info_clave = _key_info_score(text, sections, email_found)
     coherence = _coherence(sections)
     return {
         "text": text,
         "sections": sections,
         "typos": typos,
         "coherence_reason": coherence["reason"],
-        "has_email": bool(_EMAIL_RE.search(text)),
+        "has_email": email_found,
         "scores": {"formato": formato, "info_clave": info_clave},
         "stars": {
             "formato": stars_from_score(formato),

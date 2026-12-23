@@ -4,7 +4,7 @@ que solo se carga al exportar."""
 import logging
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 
 try:
@@ -34,8 +34,8 @@ def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona cand
 
 
 @router.post("/api/export-pdf")
-async def export_pdf(request: Request, account: Dict[str, Any] = Depends(get_current_account)):
-    body = await json_object(request)
+def export_pdf(account: Dict[str, Any] = Depends(get_current_account),
+               body: Dict[str, Any] = Depends(json_object)):
     report = body.get("report")
     if not report or not isinstance(report, dict):
         raise ApiError(400, "Falta el informe que quieres descargar.")

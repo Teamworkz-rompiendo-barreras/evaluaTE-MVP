@@ -19,28 +19,44 @@ function store(key: string, value: string): void {
   try { localStorage.setItem(key, value); } catch { /* almacenamiento no disponible */ }
 }
 
-/** Al cambiar de pantalla: arriba del todo y foco en su título. */
+/** Al cambiar de pantalla: arriba del todo y foco en su título, o en el ancla. */
 function RouteFocus() {
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
   const first = useRef(true);
   useEffect(() => {
-    if (first.current) { first.current = false; return; }
-    window.scrollTo(0, 0);
-    // El título puede tardar un instante si la pantalla se descarga ahora.
-    const focusTitle = () => {
-      const target = document.querySelector<HTMLElement>('#contenido h1') ?? document.getElementById('contenido');
-      if (!target) return;
+    // En la primera carga solo se actúa si la dirección trae un ancla.
+    if (first.current) {
+      first.current = false;
+      if (!hash) return;
+    }
+    const anchor = hash ? decodeURIComponent(hash.slice(1)) : '';
+    if (!anchor) window.scrollTo(0, 0);
+    // El destino puede tardar un instante si la pantalla se descarga ahora.
+    let tries = 0;
+    let frame = 0;
+    const focusTarget = () => {
+      const waiting = tries < 90;
+      const target =
+        (anchor ? document.getElementById(anchor) : null) ??
+        (anchor && waiting ? null : document.querySelector<HTMLElement>('#contenido h1')) ??
+        (waiting ? null : document.getElementById('contenido'));
+      if (!target) {
+        tries += 1;
+        frame = window.requestAnimationFrame(focusTarget);
+        return;
+      }
       target.setAttribute('tabindex', '-1');
       target.focus({ preventScroll: true });
+      if (anchor && target.id === anchor) target.scrollIntoView();
     };
-    const frame = window.requestAnimationFrame(focusTitle);
+    frame = window.requestAnimationFrame(focusTarget);
     return () => window.cancelAnimationFrame(frame);
-  }, [pathname]);
+  }, [pathname, hash]);
   return null;
 }
 
 const controlClass =
-  'inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/40 text-white hover:bg-white/15 aria-pressed:bg-teamworkz-yellow aria-pressed:text-teamworkz-navy aria-expanded:bg-teamworkz-yellow aria-expanded:text-teamworkz-navy';
+  'inline-flex h-11 w-11 items-center justify-center rounded-full border border-white/40 text-white hover:bg-white/15 aria-pressed:bg-teamworkz-yellow aria-pressed:text-teamworkz-navy aria-expanded:bg-teamworkz-yellow aria-expanded:text-teamworkz-navy';
 
 /** Tamaño de letra, lectura en voz alta y modo oscuro. */
 function AccessibilityControls() {
@@ -57,6 +73,7 @@ function AccessibilityControls() {
   });
   const [zoomOpen, setZoomOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const zoomButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -68,10 +85,15 @@ function AccessibilityControls() {
     store('ui-zoom', String(zoom));
   }, [zoom]);
 
-  // El panel de tamaño se cierra con Escape o al pulsar fuera.
+  // El panel de tamaño se cierra con Escape (y el foco vuelve a su
+  // botón), al pulsar fuera o al salir de él con el tabulador.
   useEffect(() => {
     if (!zoomOpen) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setZoomOpen(false); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setZoomOpen(false);
+      zoomButtonRef.current?.focus();
+    };
     const onClick = (event: MouseEvent) => {
       if (panelRef.current && !panelRef.current.contains(event.target as Node)) setZoomOpen(false);
     };
@@ -93,28 +115,36 @@ function AccessibilityControls() {
 
   return (
     <div role="group" aria-label="Opciones de accesibilidad" className="flex items-center gap-2 print:hidden">
-      <div ref={panelRef} className="relative">
+      <div
+        ref={panelRef}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setZoomOpen(false);
+        }}
+      >
         <button
+          ref={zoomButtonRef}
           type="button"
           className={controlClass}
           aria-expanded={zoomOpen}
           aria-controls="panel-tamano-texto"
-          aria-label="Tamaño del texto"
+          aria-label="Aa, tamaño del texto"
           title="Tamaño del texto"
           onClick={() => setZoomOpen((open) => !open)}
         >
           <span aria-hidden="true" className="text-base font-bold">Aa</span>
         </button>
         {zoomOpen && (
+          // Se coloca respecto a la cabecera, no al botón: así cabe
+          // entero en un móvil aunque la letra esté muy ampliada.
           <div
             id="panel-tamano-texto"
-            className="absolute right-0 top-full z-50 mt-2 flex items-center gap-2 rounded-lg border border-gray-300 bg-white p-2 text-gray-900 shadow-md"
+            className="absolute inset-x-4 top-full z-50 mt-1 flex items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white p-2 text-gray-900 shadow-md sm:left-auto sm:right-4"
           >
             <button
               type="button"
               className="btn btn-secondary px-3"
               aria-label="Texto más pequeño"
-              disabled={zoom <= ZOOM_MIN}
+              aria-disabled={zoom <= ZOOM_MIN}
               onClick={() => setZoom((value) => Math.max(ZOOM_MIN, value - 10))}
             >
               <Minus aria-hidden="true" size={20} />
@@ -126,7 +156,7 @@ function AccessibilityControls() {
               type="button"
               className="btn btn-secondary px-3"
               aria-label="Texto más grande"
-              disabled={zoom >= ZOOM_MAX}
+              aria-disabled={zoom >= ZOOM_MAX}
               onClick={() => setZoom((value) => Math.min(ZOOM_MAX, value + 10))}
             >
               <Plus aria-hidden="true" size={20} />
@@ -167,6 +197,9 @@ function AppHeader() {
   const signedIn = Boolean(account || legacy);
   const [unsaved, setUnsaved] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const signOutRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
 
   const leave = async (force: boolean) => {
     setLeaving(true);
@@ -176,9 +209,44 @@ function AppHeader() {
     setUnsaved(!done);
   };
 
+  const stay = () => {
+    setUnsaved(false);
+    signOutRef.current?.focus();
+  };
+
+  // El aviso recibe el foco al aparecer (así se lee entero). Mientras
+  // está abierto, Escape equivale a «Seguir aquí» y el tabulador no sale de él.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!unsaved || !dialog) return;
+    dialog.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setUnsaved(false);
+        signOutRef.current?.focus();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+      const firstButton = buttons[0];
+      const lastButton = buttons[buttons.length - 1];
+      if (!firstButton || !lastButton) return;
+      const active = document.activeElement;
+      if (!dialog.contains(active) || (event.shiftKey && (active === firstButton || active === dialog))) {
+        event.preventDefault();
+        (event.shiftKey ? lastButton : firstButton).focus();
+      } else if (!event.shiftKey && active === lastButton) {
+        event.preventDefault();
+        firstButton.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [unsaved]);
+
   return (
     <header className="bg-teamworkz-navy text-white print:hidden">
-      <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+      <div className="relative mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
         <Link to="/" className="flex items-center gap-3 rounded-lg text-white no-underline" aria-label="EvalúaTE, de Teamworkz. Ir al inicio">
           <img src={logo} alt="" width={480} height={123} className="h-9 w-auto sm:h-11" decoding="async" />
           <span aria-hidden="true" className="hidden font-heading text-lg font-bold sm:inline">EvalúaTE</span>
@@ -190,6 +258,7 @@ function AppHeader() {
               Mis actividades
             </Link>
             <button
+              ref={signOutRef}
               type="button"
               disabled={leaving}
               onClick={() => void leave(false)}
@@ -202,13 +271,21 @@ function AppHeader() {
       </div>
       {unsaved && (
         <div className="bg-white text-gray-900">
-          <div role="alertdialog" aria-labelledby="salir-titulo" aria-describedby="salir-texto" className="mx-auto w-full max-w-5xl px-4 py-4">
+          <div
+            ref={dialogRef}
+            tabIndex={-1}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="salir-titulo"
+            aria-describedby="salir-texto"
+            className="mx-auto w-full max-w-5xl px-4 py-4"
+          >
             <p id="salir-titulo" className="font-bold">Hay respuestas sin guardar en tu cuenta</p>
             <p id="salir-texto" className="mb-3">
               Están en este dispositivo, pero todavía no hemos podido subirlas. Si cierras sesión ahora, se perderán.
             </p>
             <div className="flex flex-col gap-3 sm:flex-row">
-              <button type="button" className="btn btn-primary" onClick={() => setUnsaved(false)}>
+              <button type="button" className="btn btn-primary" onClick={stay}>
                 Seguir aquí
               </button>
               <button type="button" className="btn btn-secondary" disabled={leaving} onClick={() => void leave(true)}>

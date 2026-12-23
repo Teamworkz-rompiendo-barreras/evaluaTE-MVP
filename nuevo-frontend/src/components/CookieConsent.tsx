@@ -9,8 +9,8 @@ type Choice = 'accepted' | 'rejected';
 
 /**
  * Aviso de cookies: una banda al pie que no bloquea la página, con
- * «Rechazar» al mismo nivel que «Aceptar». Va la primera en el orden
- * de lectura y de tabulación. El registro de errores (Sentry) solo se
+ * «Rechazar» al mismo nivel que «Aceptar». Va justo después de «Saltar al contenido»
+ * en el orden de lectura y de tabulación. El registro de errores (Sentry) solo se
  * descarga si la persona acepta.
  */
 export default function CookieConsent() {
@@ -67,11 +67,11 @@ export default function CookieConsent() {
     <section
       ref={bandRef}
       aria-labelledby="cookies-titulo"
-      className="fixed inset-x-0 bottom-0 z-40 max-h-[80vh] overflow-y-auto border-t-2 border-teamworkz-navy bg-white text-gray-900 print:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 max-h-[80vh] overflow-y-auto border-t-2 border-teamworkz-navy bg-white dark:border-slate-400 text-gray-900 print:hidden"
     >
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-4 py-4 lg:flex-row lg:items-center lg:gap-6">
         <div className="text-base">
-          <h2 id="cookies-titulo" className="mb-1 text-lg">Cookies</h2>
+          <p id="cookies-titulo" className="mb-1 font-heading text-lg font-bold">Cookies</p>
           <p>
             Guardamos en tu dispositivo solo lo necesario para que EvalúaTE funcione. No hay publicidad
             ni seguimiento. Si aceptas, registramos además los errores para arreglarlos.{' '}

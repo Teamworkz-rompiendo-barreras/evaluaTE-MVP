@@ -1,12 +1,15 @@
-# Dependencias de la API (las que instala Vercel). Rangos con tope de
-# versión mayor: admiten parches de seguridad y evitan cambios que rompan.
-fastapi>=0.115,<1
+# Dependencias de la API (las que instala Vercel). Cada rango tiene
+# tope superior: admite parches de seguridad y evita cambios que rompan.
+# FastAPI sigue en 0.x y puede romper entre menores, así que su tope es
+# la menor siguiente a la probada.
+fastapi>=0.115,<0.169
 pydantic>=2.7,<3
 python-dotenv>=1.0,<2
 python-multipart>=0.0.31,<0.1
 sqlalchemy>=2.0.30,<3
 pymysql>=1.1.1,<2
 PyJWT>=2.8,<3
-cryptography>=43
+cryptography>=43,<52
 reportlab>=4.2,<6
-pypdf>=5.0,<8
+# La versión probada, que trae límites propios de descompresión.
+pypdf>=7.4,<8

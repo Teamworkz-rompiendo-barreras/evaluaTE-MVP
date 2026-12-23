@@ -13,7 +13,7 @@ export const games: Game[] = [
   {
     id: 'decision-making',
     title: 'Toma de decisiones',
-    subtitle: 'Elegir con plazo, consecuencias e información disponible',
+    subtitle: 'Elegir bien cuando hay plazo y poca información',
     description: 'Situaciones laborales con plazos y prioridades que compiten. No hay tiempo límite y puedes pausar.',
     softSkill: 'Toma de decisiones',
     day: '',
@@ -114,7 +114,7 @@ export const games: Game[] = [
   {
     id: 'analytical-thinking',
     title: 'Pensamiento analítico',
-    subtitle: 'Comparar datos, detectar discrepancias y pedir la información que falta',
+    subtitle: 'Comparar datos y pedir la información que falta',
     description: 'Situaciones laborales con datos, inventarios y procesos. No hay tiempo límite y puedes pausar.',
     softSkill: 'Pensamiento analítico',
     day: '',
@@ -215,7 +215,7 @@ export const games: Game[] = [
   {
     id: 'creativity',
     title: 'Creatividad',
-    subtitle: 'Alternativas útiles con tiempo, coste, seguridad y accesibilidad',
+    subtitle: 'Buscar otras formas de hacer las cosas',
     description: 'Situaciones laborales en las que la forma habitual no funciona o puede mejorarse. No hay tiempo límite y puedes pausar.',
     softSkill: 'Creatividad',
     day: '',
@@ -369,7 +369,7 @@ export const games: Game[] = [
       {
         id: 'prueba-3',
         title: 'Situación 3 de 5',
-        description: 'Hoy hay 40 paquetes. Un compañero quiere hacer 20 completos cada uno. Tú prefieres repartir por fases, cajas y etiquetas, porque revisar así reduce errores.',
+        description: 'Hoy hay 40 paquetes. Un compañero quiere que cada uno prepare 20 paquetes de principio a fin. Tú prefieres repartir por fases, cajas y etiquetas, porque revisar así reduce errores.',
         type: 'choice',
         options: [
           { id: 'probar-formas', text: 'Propones probar 10 paquetes de cada forma, comparar tiempo y errores, y elegir con esos datos.', score: 100, evidence: 2 },
@@ -518,7 +518,7 @@ export const games: Game[] = [
   {
     id: 'resilience-flexibility',
     title: 'Resiliencia y flexibilidad',
-    subtitle: 'Recuperar una vía de trabajo viable tras un cambio, un error o más carga',
+    subtitle: 'Seguir adelante tras un cambio, un error o más trabajo',
     description: 'Situaciones laborales con cambios, errores y aumento de carga. No hay tiempo límite y puedes pausar.',
     softSkill: 'Resiliencia y flexibilidad',
     day: '',
@@ -685,7 +685,7 @@ export const games: Game[] = [
       {
         id: 'prueba-4',
         title: 'Situación 4 de 5',
-        description: 'Llevas dos semanas clasificando documentos y notas que ahí te concentras mejor. Tu responsable está preparando los turnos y puedes escribirle por correo. También hay turnos de teléfono.',
+        description: 'Llevas dos semanas clasificando documentos. Te has dado cuenta de que ahí te concentras mejor. Tu responsable está preparando los turnos y puedes escribirle por correo. También hay turnos de teléfono.',
         type: 'choice',
         options: [
           { id: 'escribir-preferencia', text: 'Le escribes que prefieres más turnos de clasificación de documentos.', score: 100, evidence: 2 },
@@ -821,7 +821,7 @@ export const games: Game[] = [
   {
     id: 'critical-thinking',
     title: 'Pensamiento crítico',
-    subtitle: 'Evaluar la evidencia y el coste de equivocarse',
+    subtitle: 'Comprobar la información antes de decidir',
     description: 'Situaciones laborales con informes, propuestas y proveedores. No hay tiempo límite y puedes pausar.',
     softSkill: 'Pensamiento Crítico',
     day: '',

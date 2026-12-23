@@ -120,18 +120,57 @@
  * reintento dependía de que syncPending cambiara de valor y
  * se programaba una sola vez: un segundo pase transitorio
  * colgaba la sesión para siempre.
+ *
+ * Revisión 2026-12-23 (pérdida de datos entre pestañas y dispositivos):
+ *
+ * - Versión base. Cada guardado sustituía entero lo de la cuenta: una
+ *   pestaña o un dispositivo atrasado la pisaba con estado viejo (bastaba
+ *   abrir una actividad). Ahora se recuerda la versión del servidor
+ *   vista en cada GET/PUT correcto y se envía como `base_version`; si la
+ *   cuenta avanzó, el servidor responde 409 y aquí se funde actividad a
+ *   actividad (mergeProgress) antes de volver a subir. Dos fusiones como
+ *   máximo por subida: un 409 repetido acaba en fallo con el reintento
+ *   espaciado normal, nunca en bucle.
+ * - «Lo de aquí es más nuevo» ya no compara relojes: lo local manda si
+ *   cambió respecto a la base guardada (huellas por partes, sin contar
+ *   la actividad abierta) y la cuenta sigue en la versión recordada; si
+ *   la cuenta avanzó, se funde. La comparación de relojes queda solo
+ *   para servidores que aún no devuelven `version`.
+ * - Una subida que falla por red, límite de tiempo o 5xx ya no hace que
+ *   el snapshot viejo del servidor sustituya a las respuestas locales:
+ *   se conservan y se reintenta. Solo un rechazo expreso (413, 422)
+ *   deja mandar al servidor.
+ * - Todas las subidas pasan por una cola en serie: dos PUT en paralelo
+ *   podían llegar al servidor en orden inverso.
+ * - Un GET pedido antes de un guardado o una carga ya aplicados se
+ *   descarta: su respuesta puede ser anterior a lo que ya hay aquí.
  */
 import type { AppDispatch, RootState } from '../app/store';
-import { buildSnapshot, hasMeaningfulLocalData, hydrateFromServer } from './progressSync';
-import type { ServerProgress } from './progressSync';
+import type { SectionDigests, SyncBase } from '../features/progress/syncBaseSlice';
+import { updateGameProgress } from '../features/games/gameSlice';
+import {
+  applySnapshot, assessSnapshotIdentity, buildSnapshot, hasLocalChanges, hasMeaningfulLocalData,
+  hydrateFromServer, localChangesSince, mergeProgress, sectionDigests, serializeCv, serverVersionOf,
+} from './progressSync';
+import type { ProgressPutBody, ProgressSnapshot, PutResult, ServerProgress } from './progressSync';
 import { contactKeyFor, contactsContradict, contactsMatch } from './session';
 import type { AccountContacts } from './session';
 
 export interface AccountSyncDeps {
   /** GET /api/progress; null si no se resolvió (red o error HTTP). */
   fetchProgress: (token: string) => Promise<ServerProgress | null>;
-  /** PUT /api/progress; true si el servidor guardó. */
-  putProgress: (token: string, snapshot: ReturnType<typeof buildSnapshot>) => Promise<boolean>;
+  /** PUT /api/progress. Nunca rechaza: un fallo es `{ status: 'failed' }`. */
+  putProgress: (token: string, body: ProgressPutBody) => Promise<PutResult>;
+  /**
+   * Base de sincronización guardada junto al estado local (versión del
+   * servidor y huellas de lo último sincronizado), o null si no es de
+   * esta cuenta. Solo se lee en la primera sincronización tras cargar.
+   */
+  loadSyncBase?: (accountId: string) => SyncBase | null;
+  /** Guarda la base de sincronización (null: olvidarla). */
+  saveSyncBase?: (base: SyncBase | null) => void;
+  /** Reloj, para las pruebas. */
+  now?: () => number;
   dispatch: AppDispatch;
   getState: () => RootState;
   /** Reinicia los slices de la evaluación y olvida la verificación de WhatsApp. */
@@ -158,13 +197,30 @@ export interface AccountSyncDeps {
   syncTimeoutMs?: number;
   /**
    * Momento (ms) del último cambio local de esta cuenta que aún no
-   * se ha guardado en el servidor, o null si no hay ninguno. Si es
-   * posterior al snapshot del servidor, al sincronizar se sube el
-   * estado local en vez de sustituirlo: cerrar o recargar antes de
-   * que terminase el guardado hacía perder las últimas respuestas.
+   * se ha guardado en el servidor, o null si no hay ninguno. Solo se
+   * usa cuando no hay base de sincronización (servidor sin `version`):
+   * si es posterior al snapshot del servidor, al sincronizar se sube
+   * el estado local en vez de sustituirlo. Con base, decide la versión.
    */
   unsavedLocalSince?: (accountId: string) => number | null;
 }
+
+// Sin versión del servidor, una marca de cambios sin guardar de hace
+// más de un día no se defiende: no hay forma de saber si otro
+// dispositivo guardó después y el reloj local no es de fiar.
+const UNSAVED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+// Fusiones por subida ante un 409. Con más, dos pestañas guardando a
+// la vez podrían perseguirse; agotadas, la subida falla y se reintenta
+// con la espera creciente de siempre.
+const MAX_MERGES_PER_UPLOAD = 2;
+
+// Valor de `lastSynced` cuando hay cambios propios que no llegaron a
+// la cuenta: nunca coincide con un snapshot, así que la siguiente
+// sincronización los sube en vez de sustituirlos.
+const UNSAVED_LOCAL = '<cambios sin guardar>';
+
+type PushOutcome = 'ok' | 'failed' | 'rejected' | 'stale';
 
 /** true si el snapshot del servidor es anterior al instante dado. */
 function serverOlderThan(updatedAt: string | null | undefined, at: number): boolean {
@@ -222,6 +278,20 @@ export interface AccountSync {
    * token y no queda afectado.
    */
   invalidateToken: (token: string) => void;
+  /**
+   * Se resuelve cuando no queda ninguna subida en vuelo ni en cola.
+   * Cerrar la sesión espera aquí antes de invalidar el token.
+   */
+  settled: () => Promise<void>;
+  /**
+   * El servidor guardó algo por su cuenta para esta sesión (el informe,
+   * al terminar el análisis) y devolvió la versión nueva. Se adopta como
+   * base solo si es justo la siguiente a la conocida: así el guardado
+   * que viene después no choca con un 409 innecesario. Si no lo es,
+   * otro dispositivo guardó entre medias y la base no se toca: el
+   * siguiente guardado recibirá el 409 y fundirá.
+   */
+  noteServerVersion: (accountId: string, version: number) => void;
   reset: () => void;
 }
 
@@ -272,9 +342,163 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
   // única prefiere el correo y rechazaba el estado propio de una
   // cuenta dual enviado solo por WhatsApp.
   const knownContacts = new Map<string, AccountContacts>();
+  // Versión del servidor sobre la que está hecho el estado local, y
+  // huellas de lo último sincronizado. null: servidor sin versiones o
+  // aún sin sincronizar.
+  let baseVersion: number | null = null;
+  let baseDigests: SectionDigests | null = null;
+  // Currículum que la cuenta guarda en `baseVersion`. Si el local es
+  // ese mismo, el PUT no lo repite.
+  let knownServerCv: string | null = null;
+  // Sube con cada guardado o carga aplicados. Un GET pedido antes
+  // puede traer un estado anterior y se descarta.
+  let stateEpoch = 0;
+  // Cola en serie de subidas.
+  let uploadQueue: Promise<unknown> = Promise.resolve();
 
   function serializeCurrent(): string {
     return JSON.stringify(buildSnapshot(deps.getState()));
+  }
+
+  /** Reinicia la evaluación local y olvida la base: ya no describe nada. */
+  function resetLocal(): void {
+    deps.resetLocalEvaluation();
+    baseDigests = null;
+    deps.saveSyncBase?.(null);
+  }
+
+  function forgetSyncState(): void {
+    hydratedFor = null;
+    recoveryFor = null;
+    verifiedFor = null;
+    lastSynced = '';
+    baseVersion = null;
+    baseDigests = null;
+    knownServerCv = null;
+    inFlight.clear();
+  }
+
+  function persistBase(accountId: string): void {
+    deps.saveSyncBase?.(baseVersion !== null && baseDigests
+      ? { accountId, version: baseVersion, digests: baseDigests }
+      : null);
+  }
+
+  /** El estado local y la cuenta coinciden: se anota como base. */
+  function recordSynced(accountId: string, snapshot: ProgressSnapshot, version: number | null, serverCv: string): void {
+    lastSynced = JSON.stringify(snapshot);
+    baseVersion = version;
+    baseDigests = sectionDigests(snapshot);
+    knownServerCv = serverCv;
+    stateEpoch += 1;
+    persistBase(accountId);
+  }
+
+  /** Lo que guarda la cuenta pasa a ser la base, sin tocar el estado local. */
+  function adoptServerBase(data: ServerProgress): void {
+    baseVersion = serverVersionOf(data);
+    knownServerCv = serializeCv(data.cv);
+  }
+
+  function enqueueUpload<T>(job: () => Promise<T>): Promise<T> {
+    const run = uploadQueue.then(job, job);
+    uploadQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Funde el estado local con lo que guarda la cuenta y deja la base
+   * en la versión de la cuenta. Las partes que ganó la cuenta quedan
+   * como sincronizadas; las que ganó lo local siguen contando como
+   * cambios de aquí hasta que suban.
+   */
+  function mergeWithServer(accountId: string, data: ServerProgress): void {
+    const local = buildSnapshot(deps.getState());
+    const changes = localChangesSince(local, baseDigests);
+    applySnapshot(deps.dispatch, mergeProgress(local, data, changes));
+    const merged = sectionDigests(buildSnapshot(deps.getState()));
+    baseDigests = {
+      profile: changes.profile ? baseDigests?.profile ?? '' : merged.profile,
+      preferences: changes.preferences ? baseDigests?.preferences ?? '' : merged.preferences,
+      cv: changes.cv ? baseDigests?.cv ?? '' : merged.cv,
+      report: changes.report ? baseDigests?.report ?? '' : merged.report,
+      // Las actividades fundidas pueden traer respuestas de aquí que
+      // la cuenta no tiene: cuentan como pendientes hasta subir.
+      games: '',
+    };
+    adoptServerBase(data);
+    stateEpoch += 1;
+    persistBase(accountId);
+  }
+
+  /**
+   * Sube el estado local, en la cola. `seed` es lo que un GET acaba
+   * de traer cuando la cuenta ya había avanzado: se funde antes de
+   * subir. Ante un 409 se vuelve a pedir, se funde y se reintenta,
+   * con un máximo de fusiones.
+   */
+  function pushLocal(
+    token: string,
+    accountId: string,
+    gen: number,
+    seed?: { data: ServerProgress; epoch: number },
+  ): Promise<PushOutcome> {
+    return enqueueUpload(async (): Promise<PushOutcome> => {
+      if (gen !== generation) return 'stale';
+      const contactKey = knownContactKeys.get(accountId);
+      const contacts = knownContacts.get(accountId);
+      let merges = 0;
+      // Lo que trajo el GET solo vale si nada se guardó ni cargó desde
+      // que se pidió (otra subida pudo ir delante en la cola).
+      let incoming: ServerProgress | null = seed && seed.epoch === stateEpoch ? seed.data : null;
+      for (;;) {
+        let merged = false;
+        if (incoming) {
+          merges += 1;
+          const personal = (incoming.progress?.personal ?? {}) as Record<string, unknown>;
+          const identity = incoming.progress
+            ? assessSnapshotIdentity(personal, accountId, contactKey, contacts)
+            : 'foreign';
+          // Sin canales de la cuenta no se puede probar de quién es lo
+          // que guarda: ni se funde ni se pisa.
+          if (identity === 'unverified') return 'failed';
+          if (identity === 'foreign') {
+            // Sin snapshot, o con uno que no es de esta cuenta: no hay
+            // nada que fundir y el estado propio lo sustituye (EV-28).
+            adoptServerBase(incoming);
+          } else {
+            mergeWithServer(accountId, incoming);
+            merged = true;
+          }
+          incoming = null;
+        }
+        const snapshot = buildSnapshot(deps.getState());
+        const serialized = JSON.stringify(snapshot);
+        // Otra subida de la cola ya dejó la cuenta con este estado.
+        if (!merged && merges === 0 && serialized === lastSynced) return 'ok';
+        const cv = serializeCv(snapshot.cv);
+        const body: ProgressPutBody = { progress: snapshot.progress, report: snapshot.report };
+        if (baseVersion !== null) body.base_version = baseVersion;
+        // El currículum solo se omite con versión base: el 409
+        // garantiza que la cuenta sigue guardando el que se conoce.
+        if (baseVersion === null || cv !== knownServerCv) body.cv = snapshot.cv;
+        const result = await deps.putProgress(token, body);
+        if (gen !== generation) return 'stale';
+        if (result.status === 'ok') {
+          recordSynced(accountId, snapshot, result.version, cv);
+          verifiedFor = accountId;
+          return 'ok';
+        }
+        if (result.status === 'rejected') return 'rejected';
+        if (result.status === 'failed') return 'failed';
+        // 409: la cuenta avanzó desde la versión base.
+        if (merges >= MAX_MERGES_PER_UPLOAD) return 'failed';
+        const fresh = await deps.fetchProgress(token);
+        if (gen !== generation) return 'stale';
+        if (!fresh) return 'failed';
+        incoming = fresh;
+      }
+    });
   }
 
   /** contactKey derivado de los campos de contacto locales; '' si no hay contacto. */
@@ -448,18 +672,16 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     recoveryFor = null;
     if (!hasEvaluationData()) {
       lastSynced = serializeCurrent();
+      baseDigests = null;
       verifiedFor = accountId;
       return true;
     }
     if (localStateProvenOwn(accountId, contactKey, contacts) || localStateAdoptable(accountId, contactKey, contacts)) {
       adoptIfNeeded(accountId);
-      const snapshot = buildSnapshot(deps.getState());
-      const ok = await deps.putProgress(token, snapshot);
-      if (gen !== generation) return false;
-      if (ok) {
-        lastSynced = JSON.stringify(snapshot);
-        verifiedFor = accountId;
-      }
+      // Si la subida falla, el estado propio se conserva y la subida
+      // con reintentos de AuthContext insiste.
+      const outcome = await pushLocal(token, accountId, gen);
+      if (outcome === 'stale') return false;
       return true;
     }
     if (localStateIsOwn(accountId, contactKey, contacts)) {
@@ -474,8 +696,9 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     }
     // EV-27: datos con sessionId ausente o de otra identidad
     // nunca suben a esta cuenta; se reinician.
-    deps.resetLocalEvaluation();
+    resetLocal();
     lastSynced = serializeCurrent();
+    baseDigests = null;
     verifiedFor = accountId;
     return true;
   }
@@ -485,6 +708,7 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     rememberContacts(accountId, accountContactKey, accountContacts);
     const contactKey = accountContactKey ?? knownContactKeys.get(accountId);
     const contacts = accountContacts ?? knownContacts.get(accountId);
+    const epoch = stateEpoch;
     const data = await deps.fetchProgress(token);
     // EV-29: si la sesión se cerró (reset) mientras el GET estaba
     // en vuelo, su resultado ya no pertenece a ninguna sesión
@@ -495,48 +719,86 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
       // en la próxima sincronización o subida programada.
       return;
     }
+    // Mientras este GET estaba en vuelo se guardó o se cargó otro
+    // estado: la respuesta puede ser anterior. Aplicarla devolvía la
+    // evaluación a un estado viejo; la próxima sincronización pedirá
+    // de nuevo.
+    if (epoch !== stateEpoch) return;
+    const serverVersion = serverVersionOf(data);
+    const resync = hydratedFor === accountId;
     // Resincronización de una sesión ya cargada (al volver a la
     // pestaña, o cuando otra pestaña guarda): si aquí hay cambios
-    // propios que aún no han subido, mandan ellos y se suben ahora.
-    // Sustituirlos por lo del servidor borraba la respuesta dada
-    // mientras el GET estaba en vuelo. No depende del reloj del
-    // dispositivo. Si la subida falla, se conservan y la subida con
-    // reintentos de AuthContext insiste.
-    if (hydratedFor === accountId && recoveryFor !== accountId && lastSynced !== '' &&
-        localStateProvenOwn(accountId, contactKey, contacts) &&
-        serializeCurrent() !== lastSynced) {
-      const snapshot = buildSnapshot(deps.getState());
-      const ok = await deps.putProgress(token, snapshot);
-      if (gen !== generation) return;
-      if (ok) {
-        lastSynced = JSON.stringify(snapshot);
-        verifiedFor = accountId;
+    // propios que aún no han subido, no se sustituyen por lo del
+    // servidor (borraba la respuesta dada mientras el GET estaba en
+    // vuelo). Si la cuenta sigue en la versión base, se suben; si
+    // avanzó (otra pestaña u otro dispositivo guardó), se funden
+    // antes de subir. Si la subida falla, se conservan y la subida
+    // con reintentos de AuthContext insiste.
+    if (resync && recoveryFor !== accountId && lastSynced !== '' &&
+        localStateProvenOwn(accountId, contactKey, contacts)) {
+      if (serializeCurrent() !== lastSynced) {
+        const advanced = serverVersion !== null && serverVersion !== baseVersion;
+        await pushLocal(token, accountId, gen, advanced ? { data, epoch } : undefined);
+        return;
       }
-      return;
+      // Ni aquí ni en la cuenta hay nada nuevo.
+      if (serverVersion !== null && serverVersion === baseVersion) return;
     }
     if (data.progress) {
-      // Cambios locales sin guardar y más recientes que el snapshot
-      // del servidor: se suben en vez de perderse. Solo con estado
-      // probado de esta cuenta (sessionId exacto y contacto que
-      // coincide con el de la cuenta); si no, sigue el camino normal.
-      const unsavedAt = deps.unsavedLocalSince?.(accountId) ?? null;
-      if (unsavedAt !== null && serverOlderThan(data.updated_at, unsavedAt) &&
+      // Primera sincronización tras cargar la página con cambios
+      // propios que no llegaron a la cuenta (se cerró o recargó antes
+      // de terminar el guardado, o la sesión caducó): no se pierden.
+      // Solo con estado probado de esta cuenta (sessionId exacto y
+      // contacto que coincide con el de la cuenta); si no, sigue el
+      // camino normal y manda el servidor.
+      let keepLocal: 'no' | 'push' | 'merge' = 'no';
+      if (!resync &&
           deps.getState().personal.sessionId === accountId &&
           hasMeaningfulLocalData(deps.getState()) &&
           contactCoherent(accountId, contactKey, contacts) &&
           contactMatchesAccount(accountId, contactKey, contacts)) {
-        const snapshot = buildSnapshot(deps.getState());
-        const ok = await deps.putProgress(token, snapshot);
-        if (gen !== generation) return;
-        if (ok) {
+        const stored = serverVersion !== null ? deps.loadSyncBase?.(accountId) ?? null : null;
+        if (stored && stored.accountId === accountId) {
+          // Con base: lo local manda si cambió desde ella. La actividad
+          // abierta no cuenta. Si la cuenta sigue en esa versión se
+          // sube tal cual; si avanzó, se funde.
+          if (hasLocalChanges(localChangesSince(buildSnapshot(deps.getState()), stored.digests))) {
+            keepLocal = stored.version === serverVersion ? 'push' : 'merge';
+            baseDigests = stored.digests;
+            baseVersion = stored.version;
+          }
+        } else {
+          // Sin base (servidor sin versiones): marca de cambios sin
+          // guardar más reciente que el snapshot del servidor.
+          const unsavedAt = deps.unsavedLocalSince?.(accountId) ?? null;
+          const now = deps.now?.() ?? Date.now();
+          if (unsavedAt !== null && now - unsavedAt <= UNSAVED_MAX_AGE_MS &&
+              serverOlderThan(data.updated_at, unsavedAt)) {
+            keepLocal = 'push';
+          }
+        }
+      }
+      if (keepLocal !== 'no') {
+        if (keepLocal === 'push') adoptServerBase(data);
+        const outcome = await pushLocal(
+          token, accountId, gen, keepLocal === 'merge' ? { data, epoch } : undefined,
+        );
+        if (outcome === 'stale') return;
+        if (outcome !== 'rejected') {
+          // Subido, o pendiente de subir: un fallo de red, de tiempo o
+          // del servidor no prueba que lo local sobre. Antes caía a
+          // hidratar y el snapshot viejo pisaba las respuestas. La
+          // sesión abre con lo local y la subida se reintenta.
           recoveryFor = null;
-          lastSynced = JSON.stringify(snapshot);
           verifiedFor = accountId;
           hydratedFor = accountId;
+          if (outcome === 'failed') lastSynced = UNSAVED_LOCAL;
           return;
         }
-        // Si el servidor no lo acepta, manda el servidor como antes.
+        // Rechazo expreso del servidor: manda el servidor.
       }
+      const openGameId = resync ? deps.getState().game.currentGameId : null;
+      adoptServerBase(data);
       const result = hydrateFromServer(deps.dispatch, data, {
         accountId,
         accountContactKey: contactKey,
@@ -560,13 +822,8 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
         // si el servidor lo rechaza, la sincronización queda
         // pendiente sin mostrar ni reiniciar nada.
         if (localStateIsOwn(accountId, contactKey, contacts)) {
-          const snapshot = buildSnapshot(deps.getState());
-          const ok = await deps.putProgress(token, snapshot);
-          if (gen !== generation) return;
-          if (!ok) return;
+          if ((await pushLocal(token, accountId, gen)) !== 'ok') return;
           recoveryFor = null;
-          lastSynced = JSON.stringify(snapshot);
-          verifiedFor = accountId;
         } else {
           return;
         }
@@ -583,17 +840,14 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
         // de la cuenta y el servidor lo acepte.
         if (localStateIsOwn(accountId, contactKey, contacts) || localStateAdoptable(accountId, contactKey, contacts)) {
           adoptIfNeeded(accountId);
-          const snapshot = buildSnapshot(deps.getState());
-          const ok = await deps.putProgress(token, snapshot);
-          if (gen !== generation) return;
-          if (ok) {
+          const outcome = await pushLocal(token, accountId, gen);
+          if (outcome === 'stale') return;
+          if (outcome === 'ok') {
             logIncident(
               'el snapshot del servidor no pertenecía a la cuenta de la sesión; ' +
               'se ha sustituido por el estado propio de la cuenta.',
             );
             recoveryFor = null;
-            lastSynced = JSON.stringify(snapshot);
-            verifiedFor = accountId;
           } else {
             logIncident(
               'el snapshot del servidor no pertenece a la cuenta de la sesión y no se ' +
@@ -607,18 +861,25 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
             'el snapshot del servidor no pertenece a la cuenta de la sesión; ' +
             'no se ha aplicado y el estado local se reinicia.',
           );
-          deps.resetLocalEvaluation();
+          resetLocal();
           recoveryFor = accountId;
           lastSynced = serializeCurrent();
           verifiedFor = accountId;
         }
       } else {
+        // La actividad abierta es de cada dispositivo: al resincronizar
+        // una sesión en marcha, la de la cuenta (abierta en otra
+        // pestaña) no cambia la que la persona tiene delante.
+        if (openGameId && deps.getState().game.currentGameId !== openGameId) {
+          deps.dispatch(updateGameProgress({ currentGameId: openGameId }));
+        }
         recoveryFor = null;
-        lastSynced = serializeCurrent();
+        recordSynced(accountId, buildSnapshot(deps.getState()), serverVersion, serializeCv(data.cv));
         verifiedFor = accountId;
       }
     } else {
       // Sin snapshot en el servidor no hay nada ajeno que recuperar.
+      adoptServerBase(data);
       const resolved = await handleCleanStart(token, accountId, contactKey, contacts, gen);
       if (gen !== generation || !resolved) return;
     }
@@ -635,11 +896,7 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     // descarta por generación y su verificación no se hereda.
     if (activeAccountId !== null && activeAccountId !== accountId) {
       generation += 1;
-      hydratedFor = null;
-      recoveryFor = null;
-      verifiedFor = null;
-      lastSynced = '';
-      inFlight.clear();
+      forgetSyncState();
     }
     activeAccountId = accountId;
     const informed = contactsKnown(accountId, accountContactKey, accountContacts);
@@ -702,7 +959,7 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
         (recoveryFor === accountId && localStateIsOwn(accountId));
       if (!proven) {
         if (contactsKnown(accountId)) {
-          deps.resetLocalEvaluation();
+          resetLocal();
           lastSynced = serializeCurrent();
           verifiedFor = accountId;
           return 'blocked-identity';
@@ -712,7 +969,7 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
       }
     } else {
       if (hasEvaluationData()) {
-        deps.resetLocalEvaluation();
+        resetLocal();
         lastSynced = serializeCurrent();
         verifiedFor = accountId;
       }
@@ -724,10 +981,10 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
       verifiedFor = accountId;
       return 'unchanged';
     }
-    const ok = await deps.putProgress(token, snapshot);
-    if (ok) {
-      lastSynced = serialized;
-      verifiedFor = accountId;
+    // Por la cola: si hay otra subida en vuelo, esta espera y sale
+    // después, con el estado de ese momento.
+    const outcome = await pushLocal(token, accountId, generation);
+    if (outcome === 'ok') {
       // EV-28: la subida propia ha sustituido cualquier snapshot
       // ajeno que quedara en el servidor; la recuperación termina.
       if (recoveryFor === accountId) recoveryFor = null;
@@ -786,13 +1043,25 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
         'el estado local guardado no pertenece a la cuenta de la sesión; ' +
         'se descarta antes de sincronizar.',
       );
-      deps.resetLocalEvaluation();
+      resetLocal();
       lastSynced = serializeCurrent();
       verifiedFor = null;
       return true;
     },
     isIdentityVerifiedFor,
     isRecoveryFor: (accountId: string) => recoveryFor === accountId,
+    settled: () => uploadQueue.then(() => undefined),
+    noteServerVersion: (accountId: string, version: number) => {
+      const gen = generation;
+      // En la cola: si hay una subida en vuelo, se compara con la
+      // versión que deje.
+      void enqueueUpload(async () => {
+        if (gen !== generation || hydratedFor !== accountId) return;
+        if (!Number.isInteger(version) || baseVersion === null || version !== baseVersion + 1) return;
+        baseVersion = version;
+        persistBase(accountId);
+      });
+    },
     invalidateToken: (token: string) => {
       if (token) invalidatedTokens.add(token);
       // Las sincronizaciones en vuelo de ese token se descartan
@@ -802,12 +1071,8 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     },
     reset: () => {
       generation += 1;
-      hydratedFor = null;
-      lastSynced = '';
-      recoveryFor = null;
+      forgetSyncState();
       activeAccountId = null;
-      verifiedFor = null;
-      inFlight.clear();
       knownContactKeys.clear();
       knownContacts.clear();
     },

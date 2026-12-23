@@ -87,3 +87,27 @@ export function knownAccountForToken(
   if (!account || !sub || account.id !== sub) return null;
   return account;
 }
+
+/**
+ * Qué hacer al arrancar con la evaluación guardada en el dispositivo.
+ *
+ * - Sin token, o con el token caducado: se conserva. Una sesión que
+ *   caduca no borra lo que la persona hizo y aún no subió; antes, al
+ *   recargar con el token caducado se descartaba, en contra de lo que
+ *   promete el aviso de sesión caducada. Conservarlo no lo acerca a
+ *   la cuenta de nadie: sin sesión no se sube nada, y al entrar la
+ *   sincronización descarta lo que no sea de esa cuenta (mismo
+ *   `sessionId` y contacto que coincide) antes de pedir o subir nada.
+ * - Con sesión en vigor: se conserva solo si es de su titular; lo de
+ *   otra cuenta se descarta antes de que ninguna pantalla lo vea.
+ */
+export function persistedStateFate(input: {
+  tokenInfo: { sub: string; expired: boolean } | null;
+  ownerSessionId: string;
+  hasEvaluationData: boolean;
+}): 'keep' | 'discard' {
+  const { tokenInfo, ownerSessionId, hasEvaluationData } = input;
+  if (!tokenInfo || tokenInfo.expired) return 'keep';
+  if (ownerSessionId === tokenInfo.sub) return 'keep';
+  return hasEvaluationData ? 'discard' : 'keep';
+}

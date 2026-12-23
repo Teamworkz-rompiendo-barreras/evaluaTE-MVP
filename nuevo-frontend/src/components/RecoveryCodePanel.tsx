@@ -9,10 +9,13 @@ export function RecoveryCodeSave({
   code,
   onConfirmed,
   confirmLabel = 'Ya lo he guardado',
+  bare = false,
 }: {
   code: string;
   onConfirmed: () => void;
   confirmLabel?: string;
+  /** Sin marco propio, cuando ya va dentro de una tarjeta. */
+  bare?: boolean;
 }) {
   const [saved, setSaved] = useState(false);
   const [status, setStatus] = useState('');
@@ -51,7 +54,7 @@ export function RecoveryCodeSave({
   };
 
   return (
-    <section aria-labelledby="codigo-titulo" className="card space-y-4">
+    <section aria-labelledby="codigo-titulo" className={bare ? "space-y-4" : "card space-y-4"}>
       <h2 id="codigo-titulo" ref={titleRef} tabIndex={-1}>Guarda tu código de recuperación</h2>
       <p>
         Normalmente entrarás con un código que te enviamos por correo. Si algún día ese correo no

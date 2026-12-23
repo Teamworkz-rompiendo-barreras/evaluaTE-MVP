@@ -1,4 +1,3 @@
-// src/components/ProtectedRoute.tsx
 import { useEffect, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAppSelector } from '../app/hooks';
@@ -8,6 +7,11 @@ import { allGamesCompleted } from '../config/gameNames';
 import { hasRegistrationContact, registrationResumePath } from '../utils/registrationResume';
 import { getTokenInfo, isLocalStateOfAccount } from '../utils/session';
 import { withSentryLoaded } from '../sentry';
+
+/** «Añadir mi CV» desde el informe llega con esta marca de ruta. */
+function wantsToAddCv(state: unknown): boolean {
+  return typeof state === 'object' && state !== null && (state as { addCv?: unknown }).addCv === true;
+}
 
 interface Props {
   step: 'preferences' | 'games' | 'uploadCV' | 'resultados';
@@ -115,7 +119,9 @@ export default function ProtectedRoute({ step, children }: Props) {
       // informe generado o «seguir sin currículum») se va al informe.
       // Un nombre de archivo sin contenido no lo resuelve: se entra
       // para volver a elegir el documento.
-      if (cvStepResolved) return redirectTo('/resultados');
+      // Salvo que se llegue desde el informe para añadir o cambiar el
+      // documento: el informe actual sigue ahí hasta que haya otro.
+      if (cvStepResolved && !wantsToAddCv(location.state)) return redirectTo('/resultados');
       return <>{children}</>;
 
     case 'resultados':

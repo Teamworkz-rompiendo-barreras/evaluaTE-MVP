@@ -45,7 +45,9 @@ const ChoiceScene: React.FC<ChoiceSceneProps> = ({
 
   const handleSave = () => {
     if (!selectedOption) {
-      setError('Elige una opción para seguir. No hay respuestas incorrectas.');
+      // Se vacía y se repone: pulsar otra vez vuelve a anunciar el aviso.
+      setError('');
+      window.setTimeout(() => setError('Elige una opción para seguir. No hay respuestas incorrectas.'), 0);
       return;
     }
     setError('');
@@ -64,7 +66,7 @@ const ChoiceScene: React.FC<ChoiceSceneProps> = ({
             return (
               <div
                 key={option.id}
-                className={`flex items-stretch gap-2 rounded-lg border-2 transition-colors ${
+                className={`flex items-stretch gap-2 rounded-2xl border-2 transition-colors ${
                   checked
                     ? 'border-brand-600 bg-brand-50 dark:border-brand-300'
                     : 'border-gray-300 bg-white'

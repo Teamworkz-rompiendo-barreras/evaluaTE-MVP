@@ -31,7 +31,7 @@ export default function AccesibilidadPage() {
           <ul className="list-disc space-y-2 pl-6">
             <li>No hay reloj. Puedes parar y volver cuando quieras.</li>
             <li>Arriba, en todas las pantallas, el botón «Aa» cambia el tamaño del texto.</li>
-            <li>A su lado, el botón de la luna activa el modo oscuro.</li>
+            <li>A su lado, el botón de la luna activa el modo oscuro. Cuando está activo, el botón muestra un sol.</li>
             <li>El botón del altavoz activa la lectura en voz alta de las situaciones y las opciones.</li>
             <li>Todo se puede usar solo con el teclado. El primer enlace de cada pantalla salta al contenido.</li>
             <li>Puedes cambiar tu respuesta antes de guardarla.</li>

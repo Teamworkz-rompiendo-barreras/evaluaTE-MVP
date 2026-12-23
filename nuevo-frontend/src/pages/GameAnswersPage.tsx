@@ -1,9 +1,8 @@
-// src/pages/GameAnswersPage.tsx
 import React, { useMemo } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { Check } from 'lucide-react';
 import { useAppSelector } from '../app/hooks';
-import { getGameById } from '../data/games';
+import { canOpenGame, getGameById } from '../data/games';
 import { seededShuffle } from '../utils/shuffle';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { logsForGame } from '../features/games/gameLogsRecovery';
@@ -19,13 +18,13 @@ const GameAnswersPage: React.FC = () => {
   // conserva, se muestran desde ahí.
   const gameState = useAppSelector((state) => state.game);
   const logs = useMemo(() => (id ? logsForGame(gameState, id) : []), [gameState, id]);
-  const isCompleted = useAppSelector((state) =>
-    id ? state.game.completedGames.includes(id) : false,
-  );
+  const completedGames = useAppSelector((state) => state.game.completedGames);
+  const isCompleted = id ? completedGames.includes(id) : false;
   const sessionId = useAppSelector((state) => state.personal.sessionId) ?? '';
   usePageTitle(game ? `Tus respuestas · ${game.title} · EvalúaTE` : 'Tus respuestas · EvalúaTE');
 
-  if (!game) {
+  // Una actividad que no existe o que aún está bloqueada no tiene respuestas.
+  if (!game || !canOpenGame(game.id, completedGames)) {
     return <Navigate to="/games" replace />;
   }
 
