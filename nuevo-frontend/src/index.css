@@ -17,6 +17,8 @@
     font-size: 1rem;
     line-height: 1.6;
     letter-spacing: 0.01em;
+    /* Una palabra más ancha que la pantalla se parte antes que desbordar. */
+    overflow-wrap: break-word;
   }
   .dark body {
     @apply bg-slate-900 text-slate-100;

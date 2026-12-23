@@ -112,7 +112,7 @@ export default function LandingPage() {
                 >
                   <Check size={18} strokeWidth={3} />
                 </span>
-                <span>{promise}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{promise}</span>
               </li>
             ))}
           </ul>

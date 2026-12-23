@@ -56,7 +56,7 @@ function RouteFocus() {
 }
 
 const controlClass =
-  'inline-flex h-11 w-11 items-center justify-center rounded-full border border-white/40 text-white hover:bg-white/15 aria-pressed:bg-teamworkz-yellow aria-pressed:text-teamworkz-navy aria-expanded:bg-teamworkz-yellow aria-expanded:text-teamworkz-navy';
+  'inline-flex h-[min(2.75rem,14vw)] w-[min(2.75rem,14vw)] min-h-0 min-w-0 items-center justify-center rounded-full border border-white/40 text-white hover:bg-white/15 aria-pressed:bg-teamworkz-yellow aria-pressed:text-teamworkz-navy aria-expanded:bg-teamworkz-yellow aria-expanded:text-teamworkz-navy';
 
 /** Tamaño de letra, lectura en voz alta y modo oscuro. */
 function AccessibilityControls() {
@@ -131,7 +131,7 @@ function AccessibilityControls() {
           title="Tamaño del texto"
           onClick={() => setZoomOpen((open) => !open)}
         >
-          <span aria-hidden="true" className="text-base font-bold">Aa</span>
+          <span aria-hidden="true" className="text-[min(1rem,5vw)] font-bold">Aa</span>
         </button>
         {zoomOpen && (
           // Se coloca respecto a la cabecera, no al botón: así cabe
@@ -300,7 +300,7 @@ function AppHeader() {
 }
 
 function AppFooter() {
-  const link = 'inline-flex min-h-[44px] items-center rounded px-1 font-semibold text-white';
+  const link = 'inline-flex min-h-[44px] max-w-full items-center rounded px-1 font-semibold text-white [overflow-wrap:anywhere]';
   return (
     <footer className="mt-auto bg-teamworkz-navy text-white print:hidden">
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-x-6 gap-y-1 px-4 py-5 text-base sm:flex-row sm:items-center sm:justify-between">
