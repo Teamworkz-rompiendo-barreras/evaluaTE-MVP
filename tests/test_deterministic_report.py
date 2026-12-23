@@ -509,3 +509,44 @@ def test_diez_competencias_solo_banda_sin_100():
     assert limpio["resultados_juegos"][0]["juego"] == "Liderazgo"
     assert limpio["analisis_cv"]["ats_banda"] == "Compatibilidad alta"
     assert "evidencia" in limpio["interpretacion_global"]
+
+
+def _cv_pdf(lines):
+    buf = BytesIO()
+    c = canvas.Canvas(buf)
+    for i, line in enumerate(lines):
+        c.drawString(50, 800 - 18 * i, line)
+    c.save()
+    return buf.getvalue()
+
+
+def _report_for(job, lines):
+    pdf = _cv_pdf(lines) if lines else None
+    return generate_deterministic_report(pdf, _sample_games_data(), {"areas": [job]}, 60, "Ana")
+
+
+def test_trabajo_deseado_que_no_esta_en_el_cv_se_dice_y_se_recomienda_formacion():
+    report = _report_for("Maquilladora", ["PERFIL", "Quiero trabajar de maquilladora", "EXPERIENCIA",
+                                          "Dependienta en Tienda Sol, 2019 - 2022", "EDUCACION", "Bachillerato, 2018"])
+    assert "Maquilladora" in report["analisis_cv"]["aspectos_mejorar"][0]
+    assert report["recursos_adicionales"][0]["nombre"] == "Formación para trabajar de Maquilladora"
+    assert "formación" in report["plan_accion"]["dias_60"][0]
+    assert "no hemos encontrado" in report["recomendaciones_personalizadas"][0]
+
+
+def test_formacion_relacionada_en_el_cv_no_genera_aviso():
+    report = _report_for("Maquilladora", ["EDUCACION", "Curso de maquillaje profesional, 2023"])
+    assert all("Maquilladora" not in a for a in report["analisis_cv"]["aspectos_mejorar"])
+    assert report["recursos_adicionales"][0]["nombre"] != "Formación para trabajar de Maquilladora"
+
+
+def test_experiencia_sin_formacion_recomienda_formarse():
+    report = _report_for("Cocinero", ["EXPERIENCIA", "Ayudante de cocina en Bar Sol, 2019 - 2022"])
+    assert "no formación" in report["recomendaciones_personalizadas"][0]
+    assert report["recursos_adicionales"][0]["nombre"] == "Formación para trabajar de Cocinero"
+
+
+def test_sin_cv_la_formacion_se_propone_sin_afirmar_nada():
+    report = _report_for("Jardinero", None)
+    assert report["plan_accion"]["dias_60"][0].startswith("Si todavía no tienes formación")
+    assert report["recursos_adicionales"][0]["nombre"] == "Formación para trabajar de Jardinero"

@@ -1017,8 +1017,59 @@ def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: Li
     }
 
 
+# Palabras que no distinguen un trabajo de otro.
+_GENERIC_JOB_WORDS = {
+    "trabajo", "trabajar", "puesto", "sector", "area", "como", "gustaria", "quiero", "persona",
+    "auxiliar", "ayudante", "tecnico", "tecnica", "especialista", "profesional", "oficial",
+    "servicio", "servicios", "para", "con", "del", "las", "los", "una", "uno", "que", "por",
+}
+
+
+def _job_in_cv(area: str, cv: Dict[str, Any]) -> str | None:
+    """Dónde aparece en el CV el trabajo que la persona quiere.
+
+    "formacion", "experiencia" o "" (en ningún sitio). None si no se
+    puede comprobar. Compara el comienzo de las palabras, así que
+    «maquilladora» encuentra «maquillaje»; el perfil u objetivo no
+    cuenta, porque decir lo que se busca no es haberlo estudiado.
+    """
+    words = [w for w in re.findall(r"[a-z0-9]+", _normalize_key(area))
+             if len(w) >= 3 and w not in _GENERIC_JOB_WORDS]
+    if not words or not cv.get("text"):
+        return None
+    patterns = [re.compile(rf"\b{w[:5]}" if len(w) >= 5 else rf"\b{w}\b") for w in words]
+
+    def found(*keys: str) -> bool:
+        text = _normalize_key(" ".join(line for k in keys for line in (cv.get("sections") or {}).get(k) or []))
+        return any(p.search(text) for p in patterns)
+
+    if found("education", "certs"):
+        return "formacion"
+    if found("experience"):
+        return "experiencia"
+    # Sin apartados reconocibles no se sabe qué es cada cosa: se mira todo.
+    sections = cv.get("sections") or {}
+    if not (sections.get("education") or sections.get("experience") or sections.get("certs")):
+        if any(p.search(_normalize_key(cv["text"])) for p in patterns):
+            return None
+    return ""
+
+
+def _training_resource(area: str) -> Dict[str, str]:
+    return {
+        "nombre": f"Formación para trabajar de {area}",
+        "tipo": "Formación habilitante",
+        "descripcion": (
+            f"Busca «{area}» en los cursos y certificados profesionales del SEPE (sepe.es) y en la "
+            "Formación Profesional (todofp.es). Antes de apuntarte, mira en 2 o 3 ofertas de trabajo qué "
+            "curso o título piden, y pregunta a Teamworkz cuál te encaja."
+        ),
+    }
+
+
 def _build_accion(job_prefs: Dict[str, Any], puntuacion_global: int, scores: List[int],
-                  top_fortaleza: str = "", has_cv: bool = False, cv_unreadable: bool = False) -> Dict[str, Any]:
+                  top_fortaleza: str = "", has_cv: bool = False, cv_unreadable: bool = False,
+                  job_in_cv: str | None = None) -> Dict[str, Any]:
     areas = [a.strip() for a in (job_prefs.get("areas") or []) if isinstance(a, str) and a.strip()] \
         if isinstance(job_prefs.get("areas"), list) else []
     areas = areas or ["tu área profesional de interés"]
@@ -1199,6 +1250,23 @@ def _build_accion(job_prefs: Dict[str, Any], puntuacion_global: int, scores: Lis
         ),
     })
 
+    # El trabajo deseado frente a lo que cuenta el CV. Sin CV legible no
+    # se afirma nada sobre él, pero la formación se propone igual.
+    if job_prefs.get("areas") and job_in_cv != "formacion":
+        area = areas[0]
+        recursos_adicionales.insert(0, _training_resource(area))
+        si_falta = "" if job_in_cv == "" else "Si todavía no tienes formación en ello, "
+        paso = f"apuntarte a una formación para trabajar de {area} (está en los recursos de este informe)."
+        dias_60[0] = si_falta + paso if si_falta else paso[:1].upper() + paso[1:]
+        if job_in_cv == "":
+            aviso = f"En tu CV no hemos encontrado formación ni experiencia relacionada con «{area}»."
+            roles_recomendados[0]["por_que_encaja"] += f" {aviso} Muchas ofertas las piden."
+            recomendaciones_personalizadas.insert(0, f"{aviso} Empieza por formarte en ello.")
+        elif job_in_cv == "experiencia":
+            recomendaciones_personalizadas.insert(
+                0, f"Tu CV muestra experiencia relacionada con «{area}», pero no formación. Un curso o certificado la respalda."
+            )
+
     # El cierre describe el conjunto contando bandas, igual que el resto
     # del informe; sin actividades hechas, lo dice.
     if scores:
@@ -1308,11 +1376,20 @@ def generate_deterministic_report(
     top_is_strength = bool(top_skill) and _tier_key(top_skill["puntuacion"]) == "alto"
     weakest_is_concern = bool(weakest_skill) and _tier_key(weakest_skill["puntuacion"]) == "bajo"
 
+    wanted = [a.strip() for a in (job_prefs.get("areas") or []) if isinstance(a, str) and a.strip()] \
+        if isinstance(job_prefs.get("areas"), list) else []
+    job_in_cv = _job_in_cv(wanted[0], cv) if wanted else None
     accion = _build_accion(
         job_prefs, puntuacion_global, scores,
         top_fortaleza=top_skill["nombre"] if top_is_strength else "",
         has_cv=has_cv_text, cv_unreadable=has_cv_file and not has_cv_text,
+        job_in_cv=job_in_cv,
     )
+    if analisis_cv is not None and job_in_cv == "":
+        analisis_cv["aspectos_mejorar"].insert(0, (
+            f"El CV no muestra formación ni experiencia relacionada con «{wanted[0]}», el trabajo que quieres. "
+            "Si las tienes, añádelas con esas palabras."
+        ))
     coherencia_notas = accion.pop("coherencia_notas", [])
 
     # Resumen por bandas, sin índice global que promedie competencias.
