@@ -72,14 +72,15 @@ export default function DeleteDeviceDataButton({ onDeleted }: { onDeleted?: () =
       // debounce ni sincronización en vuelo recrea el snapshot.
       invalidateSyncToken(token);
     }
-    resetEvaluationState(dispatch);
-    // EV-25: la salida es completa también en memoria: sin token,
-    // el contexto de sesión deja de mostrar la cuenta borrada.
-    clearToken();
-    await wipeLocalEvaluation();
-    setDeleting(false);
-    onDeleted?.();
+    // Primero se sale de la pantalla: si se limpiara antes la sesión, la
+    // ruta protegida mandaría al acceso a mitad del borrado.
     navigate('/register/contact', { state: { deleted: true } });
+    resetEvaluationState(dispatch);
+    // La salida es completa también en memoria: sin token, el
+    // contexto de sesión deja de mostrar la cuenta borrada.
+    clearToken();
+    onDeleted?.();
+    await wipeLocalEvaluation();
   };
 
   if (!confirming) {
