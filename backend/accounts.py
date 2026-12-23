@@ -19,6 +19,7 @@ import re
 import secrets
 import tempfile
 import threading
+import time
 import unicodedata
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -57,7 +58,7 @@ MAX_EMAIL_LENGTH = 254
 
 # Súbelo al cambiar tablas, columnas o índices: así el arranque en
 # frío solo hace una consulta cuando la base ya está al día.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # El correo acaba en la cabecera «To» del mensaje. Se prohíbe lo que
 # puede alterarla (comas, punto y coma, ángulos, comillas…), no las
@@ -153,6 +154,7 @@ _ACCOUNT_COLUMNS = {
     "recovery_attempt_window": "VARCHAR(40)",
     "email_verified_at": "VARCHAR(40)",
     "session_version": "INTEGER",
+    "last_seen_at": "VARCHAR(40)",
 }
 
 # Columnas añadidas después de crear cada tabla.
@@ -1009,3 +1011,86 @@ def predates_data_deletion(account: Dict[str, Any], issued_at: Any) -> bool:
         return bool(deleted) and int(issued_at) <= deleted.timestamp()
     except (TypeError, ValueError):
         return False
+
+
+# ---------------------------------------------------------------------------
+# Conservación: dos años sin actividad y la cuenta se borra
+# ---------------------------------------------------------------------------
+
+RETENTION = timedelta(days=730)
+# Cuentas por pasada: la limpieza va dentro de una petición y no debe alargarla.
+_RETENTION_BATCH = 25
+_RETENTION_EVERY = 24 * 60 * 60
+_next_retention = 0.0
+
+
+def touch_account(engine, account_id: str) -> None:
+    """Anota que la persona ha entrado. Lo que guarda ya lleva su propia fecha."""
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE accounts SET last_seen_at = :now WHERE id = :id"),
+                     {"now": _iso(_now()), "id": account_id})
+
+
+def purge_inactive_accounts(engine, now: Optional[datetime] = None) -> int:
+    """Borra las cuentas sin ninguna actividad en RETENTION, con todos sus datos.
+
+    La última actividad es la fecha más reciente entre el alta, la entrada,
+    la verificación del correo, el código de recuperación, el borrado de
+    datos y el último guardado. Sin ninguna fecha legible no se borra.
+    """
+    limit = (now or _now()) - RETENTION
+    cutoff = _iso(limit)
+    with engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT a.id, a.email, a.created_at, a.last_seen_at, a.email_verified_at, "
+            "a.recovery_created_at, a.data_deleted_at, p.updated_at "
+            "FROM accounts a LEFT JOIN account_progress p ON p.account_id = a.id "
+            "WHERE a.created_at < :cutoff "
+            "AND (a.last_seen_at IS NULL OR a.last_seen_at < :cutoff) "
+            "AND (p.updated_at IS NULL OR p.updated_at < :cutoff) "
+            f"ORDER BY a.created_at LIMIT {_RETENTION_BATCH * 4}"
+        ), {"cutoff": cutoff}).mappings().all()
+
+    removed = 0
+    for row in rows:
+        dates = [_parse_iso(row[key]) for key in (
+            "created_at", "last_seen_at", "email_verified_at",
+            "recovery_created_at", "data_deleted_at", "updated_at")]
+        dates = [date for date in dates if date]
+        if not dates or max(dates) >= limit:
+            continue
+        with engine.begin() as conn:
+            for table, column in (
+                ("employability_reports", "user_id"), ("user_consents", "user_id"),
+                ("feedback_ia", "user_id"), ("users", "id"),
+                ("account_progress", "account_id"), ("login_codes", "account_id"),
+                ("accounts", "id"),
+            ):
+                conn.execute(text(f"DELETE FROM {table} WHERE {column} = :id"), {"id": row["id"]})
+        removed += 1
+        if removed >= _RETENTION_BATCH:
+            break
+
+    # Filas antiguas que no cuelgan de ninguna cuenta (versiones anteriores).
+    old = limit.strftime("%Y-%m-%d %H:%M:%S")
+    with engine.begin() as conn:
+        for table, column in (("employability_reports", "user_id"),
+                              ("user_consents", "user_id"), ("users", "id")):
+            conn.execute(text(
+                f"DELETE FROM {table} WHERE created_at < :old "
+                f"AND {column} NOT IN (SELECT id FROM accounts)"), {"old": old})
+    return removed
+
+
+def maybe_purge_inactive_accounts(engine) -> None:
+    """Como mucho una pasada al día por instancia. Nunca interrumpe la petición."""
+    global _next_retention
+    if time.monotonic() < _next_retention:
+        return
+    _next_retention = time.monotonic() + _RETENTION_EVERY
+    try:
+        removed = purge_inactive_accounts(engine)
+        if removed:
+            logger.info("Cuentas borradas por 2 años sin actividad: %s", removed)
+    except Exception as exc:
+        logger.warning("No se pudo aplicar la conservación de datos: %s", type(exc).__name__)

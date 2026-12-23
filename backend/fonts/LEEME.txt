@@ -1,6 +1,10 @@
-DejaVu Sans (regular y negrita), versión 2.37.
-Fuente libre (licencia Bitstream Vera / DejaVu, que permite usarla,
-copiarla e incrustarla sin coste): https://dejavu-fonts.github.io/License.html
+Fuentes que se incrustan en el PDF del informe (PDF/UA exige incrustarlas).
+Solo se incrusta el subconjunto de caracteres usado.
 
-El PDF del informe la incrusta solo cuando el texto lleva caracteres
-que Helvetica no tiene (por ejemplo, nombres en polaco, griego o cirílico).
+Liberation Sans 2.1.5 (regular y negrita): mismas medidas que Helvetica.
+Es la que usa el informe. Licencia SIL Open Font License 1.1:
+https://github.com/liberationfonts/liberation-fonts/blob/main/LICENSE
+
+DejaVu Sans 2.37 (regular y negrita): reserva para caracteres que
+Liberation no tiene. Licencia Bitstream Vera / DejaVu:
+https://dejavu-fonts.github.io/License.html

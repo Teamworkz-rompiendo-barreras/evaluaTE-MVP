@@ -23,10 +23,26 @@ export default function PrivacidadPage() {
       <p className="mb-8 text-gray-700">Última actualización: 23 de diciembre de 2026</p>
 
       <div className="space-y-8">
+        <Section id="facil" title="Lo importante, en pocas palabras">
+          <ul className={LIST}>
+            <li>Guardamos lo que nos das para hacer tu evaluación y tu informe.</li>
+            <li>No vendemos tus datos.</li>
+            <li>Contar si tienes una discapacidad es voluntario.</li>
+            <li>Puedes borrar tus datos con el botón «Borrar todos mis datos».</li>
+            <li>Si no entras en 2 años, borramos tu cuenta.</li>
+            <li>Si tienes dudas, escribe a {MAIL}.</li>
+          </ul>
+        </Section>
+
         <Section id="responsable" title="1. Quién es el responsable">
           <p>
             <strong>Teamworkz - Rompiendo Barreras</strong><br />
-            Aplicación web para conocer tus fortalezas para el empleo<br />
+            Aplicación web para conocer tus fortalezas para el empleo
+          </p>
+          <p>
+            Responsable: Esther Pérez Ribada<br />
+            NIF: 10087658L<br />
+            Domicilio: 24516, León (España)<br />
             Contacto: {MAIL}
           </p>
         </Section>
@@ -71,9 +87,9 @@ export default function PrivacidadPage() {
 
         <Section id="conservacion" title="5. Cuánto tiempo los guardamos">
           <p>
-            Tus datos personales se conservan únicamente durante el tiempo necesario para cumplir
-            las finalidades descritas, o hasta que retires tu consentimiento. En ningún caso se
-            conservan más de 2 años desde tu última interacción.
+            Guardamos tus datos mientras usas EvalúaTE o hasta que los borres. Si pasan 2 años sin
+            que entres ni guardes nada, borramos tu cuenta y todo lo que contiene. El borrado es
+            automático.
           </p>
         </Section>
 

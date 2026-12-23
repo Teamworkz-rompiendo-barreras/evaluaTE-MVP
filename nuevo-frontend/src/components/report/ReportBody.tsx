@@ -175,6 +175,7 @@ export default function ReportBody({ report, candidateName, email, generatedAt, 
   const date = formatDate(generatedAt);
 
   const index: Array<[string, string]> = [
+    ...(list(report.en_pocas_palabras).length > 0 ? [['en-pocas-palabras', 'En pocas palabras'] as [string, string]] : []),
     ['resumen', '1. Resumen'],
     ['tus-datos', '2. Tus datos'],
     ['competencias', '3. Tus competencias'],
@@ -215,6 +216,21 @@ export default function ReportBody({ report, candidateName, email, generatedAt, 
           ))}
         </ol>
       </nav>
+
+      {list(report.en_pocas_palabras).length > 0 && (
+        <Section id="en-pocas-palabras" title="En pocas palabras">
+          <div className="space-y-4 text-lg leading-relaxed text-gray-900">
+            {list(report.en_pocas_palabras).map((block, idx) => (
+              <div key={idx}>
+                <h3 className="mb-1">{toText(block?.titulo)}</h3>
+                <ul className="list-disc space-y-1 pl-6">
+                  {list(block?.frases).map((line, i) => <li key={i}>{toText(line)}</li>)}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
 
       <Section id="resumen" title="1. Resumen">
         <div className="space-y-4 text-gray-800">

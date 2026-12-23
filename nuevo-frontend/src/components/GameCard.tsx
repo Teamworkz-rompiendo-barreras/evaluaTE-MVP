@@ -106,8 +106,7 @@ const GameCard: React.FC<GameCardProps> = ({ game, number, total, status, onOpen
             onClick={onOpen}
             className={status === 'done' ? 'btn-link' : 'btn btn-secondary'}
           >
-            {ACTION_TEXT[status]}
-            <span className="sr-only">: {game.title}</span>
+            <span>{ACTION_TEXT[status]}<span className="sr-only">: {game.title}</span></span>
             {status !== 'done' && <ArrowRight aria-hidden="true" size={18} />}
           </button>
         )}

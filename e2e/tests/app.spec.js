@@ -332,6 +332,18 @@ test('formularios: los errores se anuncian, se enlazan al campo y no borran lo e
   expect(a11y, a11y.join('\n')).toEqual([]);
 });
 
+test('volver al paso 1 no pierde lo escrito en el paso 2', async ({ page }) => {
+  await rejectCookies(page);
+  await register(page, `volver${Date.now()}@example.com`);
+  await confirmRecoveryCode(page);
+  await page.fill('#jobPreferences', 'almacén');
+  await page.selectOption('#workMode', 'presencial');
+  await page.getByRole('link', { name: 'Volver al paso 1' }).click();
+  await page.getByRole('button', { name: 'Seguir al paso 2', exact: true }).click();
+  await expect(page.locator('#jobPreferences')).toHaveValue('almacén');
+  await expect(page.locator('#workMode')).toHaveValue('presencial');
+});
+
 test('entrar con el código del correo, seguir sin CV, ver respuestas, cerrar sesión y borrar datos', async ({ page, request, baseURL }) => {
   const problems = watch(page, baseURL);
   const a11y = [];
