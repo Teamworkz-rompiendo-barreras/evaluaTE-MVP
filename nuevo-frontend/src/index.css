@@ -37,22 +37,26 @@
   /* El mínimo también mira el ancho: con la letra al doble en un móvil
      estrecho, una palabra larga seguiría cabiendo en su línea. */
   h1 { font-size: clamp(min(1.75rem, 10vw), 4.6vw, 2.6rem); line-height: 1.12; letter-spacing: -0.025em; }
-  h2 { font-size: clamp(1.35rem, 3vw, 1.75rem); }
-  h3 { font-size: 1.2rem; }
+  h2 { font-size: clamp(min(1.35rem, 8vw), 3vw, 1.75rem); }
+  h3 { font-size: min(1.2rem, 7.5vw); }
+  /* Titulares repartidos y párrafos sin una palabra suelta al final. */
+  h1, h2, h3, h4 { text-wrap: balance; }
+  p, li { text-wrap: pretty; }
 
   p { line-height: 1.7; }
 
   /* Enlaces: siempre subrayados (no dependen solo del color).
      :where() no sube la especificidad, así que cualquier clase manda. */
-  :where(a) {
+  /* `a` y no `:where(a)`: el reinicio de Tailwind quitaba color y subrayado. */
+  a {
     color: #3a24b8;
     text-decoration: underline;
     text-underline-offset: 0.2em;
     text-decoration-thickness: 2px;
   }
-  :where(a:hover) { color: #2f1d96; }
-  :where(.dark a) { color: #c4b8ff; }
-  :where(.dark a:hover) { color: #ece9fd; }
+  a:where(:hover) { color: #2f1d96; }
+  .dark :where(a) { color: #c4b8ff; }
+  .dark :where(a:hover) { color: #ece9fd; }
 
   /* Objetivo táctil mínimo de 44 px en todos los botones. */
   button {
@@ -81,7 +85,7 @@
   }
   input::placeholder,
   textarea::placeholder {
-    color: #6b7280;
+    color: #4b5563;
     opacity: 1;
   }
   .dark input::placeholder,
@@ -155,17 +159,25 @@
   }
   .btn:disabled,
   .btn[aria-disabled='true'] {
-    @apply cursor-not-allowed opacity-60;
+    @apply cursor-not-allowed;
+    /* Desactivado pero legible: gris con 7:1, sin transparencia. */
+    background-color: #e5e7eb;
+    border-color: #9ca3af;
+    color: #374151;
   }
+  .dark .btn:disabled,
+  .dark .btn[aria-disabled='true'] { background-color: #334155; border-color: #64748b; color: #e2e8f0; }
   .btn-primary {
-    @apply bg-brand-600 text-white;
-  }
-  .btn-primary:hover:not(:disabled) {
     @apply bg-brand-700 text-white;
   }
+  .btn-primary:hover:not(:disabled) {
+    @apply bg-brand-800 text-white;
+  }
+  .dark .btn-primary { background-color: #ddd6ff; color: #1c2340; }
+  .dark .btn-primary:hover:not(:disabled) { background-color: #ffffff; color: #1c2340; }
   .btn-secondary {
     @apply bg-white text-brand-700;
-    border: 2px solid #5137e4;
+    border: 2px solid #3a24b8;
   }
   .btn-secondary:hover:not(:disabled) {
     @apply bg-brand-50 text-brand-800;
@@ -180,8 +192,8 @@
   /* Amarillo de marca: solo sobre fondo marino y con texto marino. */
   .btn-accent { background-color: #f2d680; color: #1c2340; }
   .btn-accent:hover:not(:disabled) { background-color: #f7e3a3; color: #1c2340; }
-  .btn-danger { @apply bg-red-700 text-white; }
-  .btn-danger:hover:not(:disabled) { @apply bg-red-800 text-white; }
+  .btn-danger { @apply bg-red-800 text-white; }
+  .btn-danger:hover:not(:disabled) { @apply bg-red-900 text-white; }
   /* Acción discreta con aspecto de enlace. */
   .btn-link {
     @apply inline-flex items-center justify-center gap-2 rounded px-2 text-base font-semibold text-brand-700 underline underline-offset-4 decoration-2;
@@ -189,11 +201,12 @@
     background: none;
     cursor: pointer;
   }
-  .btn-link:disabled { @apply cursor-not-allowed opacity-60; }
+  .btn-link:disabled { @apply cursor-not-allowed no-underline; color: #374151; }
+  .dark .btn-link:disabled { color: #cbd5e1; }
   .btn-link:hover:not(:disabled) { @apply text-brand-900; }
   .dark .btn-link { @apply text-brand-300; }
   .dark .btn-link:hover { @apply text-white; }
-  .btn-link.is-danger { @apply text-red-700; }
+  .btn-link.is-danger { @apply text-red-800; }
   .dark .btn-link.is-danger { @apply text-red-300; }
 
   /* Tarjeta: borde completo y fino, sin bordes de color a un lado. */
@@ -264,9 +277,9 @@
 
   .field-label { @apply mb-1 block text-base font-semibold text-gray-900; }
   .dark .field-label { @apply text-slate-100; }
-  .field-help { @apply mt-1 text-sm text-gray-600; }
+  .field-help { @apply mt-1 text-sm text-gray-700; }
   .dark .field-help { @apply text-slate-300; }
-  .field-error { @apply mt-1 text-sm font-semibold text-red-700; }
+  .field-error { @apply mt-1 text-sm font-semibold text-red-800; }
   .dark .field-error { @apply text-red-300; }
 
   .spinner {
@@ -310,7 +323,8 @@
 .dark .text-teamworkz-navy { color: #ddd6ff; }
 .dark .bg-brand-50     { background-color: #241a6b; }
 .dark .bg-brand-100    { background-color: #2f1d96; }
-.dark .text-green-800  { color: #86efac; }
+.dark .text-green-800  { color: #dcfce7; }
+.dark .bg-gray-200.text-gray-700 { color: #f1f5f9; }
 .dark .bg-green-100    { background-color: #14532d; }
 
 /* Impresión del informe: siempre en claro y sin controles. */
@@ -349,4 +363,65 @@
 }
 @media print {
   .reveal-on .reveal { opacity: 1; transform: none; }
+}
+
+/* Los controles nativos siguen al tema de la web, no al del sistema:
+   con el sistema en oscuro y la web en claro, el navegador pintaba los
+   campos autocompletados en gris con letra blanca. */
+:root { color-scheme: light; }
+:root.dark { color-scheme: dark; }
+
+/* Autocompletado: mismos colores que un campo escrito a mano. */
+input:-webkit-autofill,
+select:-webkit-autofill,
+textarea:-webkit-autofill {
+  -webkit-text-fill-color: #111827;
+  caret-color: #111827;
+  box-shadow: inset 0 0 0 1000px #ffffff;
+}
+.dark input:-webkit-autofill,
+.dark select:-webkit-autofill,
+.dark textarea:-webkit-autofill {
+  -webkit-text-fill-color: #f1f5f9;
+  caret-color: #f1f5f9;
+  box-shadow: inset 0 0 0 1000px #0f172a;
+}
+input:-webkit-autofill:focus-visible {
+  box-shadow: inset 0 0 0 1000px #ffffff, 0 0 0 6px #ffffff;
+}
+.dark input:-webkit-autofill:focus-visible {
+  box-shadow: inset 0 0 0 1000px #0f172a, 0 0 0 6px #1c2340;
+}
+
+/* Pantallas estrechas con la letra muy grande: los márgenes se miden
+   también contra el ancho, para que las palabras quepan enteras. */
+@media (max-width: 30rem) {
+  .px-4 { padding-left: min(1rem, 4vw); padding-right: min(1rem, 4vw); }
+  .card { padding: min(1.25rem, 4.5vw); }
+  .alert, .p-4 { padding: min(1rem, 3.5vw); }
+  .pl-5 { padding-left: min(1.25rem, 5vw); }
+  input:not([type='radio']):not([type='checkbox']):not([type='file']),
+  select,
+  textarea { padding-inline: min(0.9rem, 3vw); }
+  .btn-link { padding-inline: min(0.5rem, 2vw); max-width: 100%; }
+  .gap-3 { gap: min(0.75rem, 3vw); }
+}
+
+/* Los iconos no se encogen cuando el texto ocupa varias líneas. */
+.btn svg, .btn-link svg, .chip svg { flex-shrink: 0; }
+
+/* Con la letra muy ampliada no caben las palabras largas: se separan
+   por sílabas, con guion. La medida es en rem, así que solo actúa
+   cuando el ancho se queda corto para el tamaño de letra. */
+main { container-type: inline-size; }
+@container (max-width: 17rem) {
+  p, li, dd, h1, h2, h3, h4, a, strong, label { hyphens: auto; }
+}
+input[type='file'] { max-width: 100%; }
+@media (max-width: 30rem) {
+  input[type='file']::file-selector-button { display: block; margin-bottom: 0.5rem; }
+}
+.dark .text-green-900  { color: #dcfce7; }
+@container (max-width: 20rem) {
+  h1, h2, h3 { hyphens: auto; }
 }

@@ -234,7 +234,7 @@ const GameScenePage: React.FC = () => {
           se ve pero no se anuncia, para no pisar la lectura de la situación nueva. */}
       <div className="mt-4 min-h-[1.6rem]">
         {answeredScenes > 0 && saveStatus === 'saving' && (
-          <p className="text-sm text-gray-600">Guardando tu respuesta…</p>
+          <p className="text-sm text-gray-700">Guardando tu respuesta…</p>
         )}
       </div>
       <div role="status">

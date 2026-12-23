@@ -155,7 +155,7 @@ def register_contact(request: Request, body: Dict[str, Any] = Depends(json_objec
             data_consent=bool(body.get("dataConsent")), gdpr_consent=bool(body.get("gdprConsent")),
         )
     except acc.RateLimitError as rl:
-        raise field_errors(429, {"contact": too_many_attempts_message(rl.retry_after)})
+        raise field_errors(429, {"contact": too_many_attempts_message(rl.retry_after)}, rl.retry_after)
     except Exception as exc:
         # Sin cuenta no hay sesión: nunca se entrega un acceso de invitado.
         logger.error("No se pudo crear la cuenta en el registro: %s", type(exc).__name__)

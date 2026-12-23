@@ -5,6 +5,7 @@ import { canOpenGame, games } from '../data/games';
 import GameCard, { type GameCardStatus } from '../components/GameCard';
 import ProgressBar from '../components/ProgressBar';
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
+import NewRecoveryCode from '../components/NewRecoveryCode';
 import { useAppDispatch, useAppSelector } from '../app/hooks';
 import { clearCurrentGame } from '../features/games/gameSlice';
 import { useAuth } from '../context/AuthContext';
@@ -116,6 +117,7 @@ const GameDashboardPage: React.FC = () => {
         <Link to="/register/contact" className="btn-link">
           Cambiar mis datos
         </Link>
+        <NewRecoveryCode />
         <DeleteDeviceDataButton />
       </div>
     </div>

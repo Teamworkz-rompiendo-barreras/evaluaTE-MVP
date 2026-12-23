@@ -21,7 +21,7 @@ export default function AccesibilidadPage() {
             solo teclado, letra grande o necesita más tiempo para leer.
           </p>
           <p>
-            Trabajamos para cumplir las pautas WCAG 2.2 en su nivel AA. Hoy la aplicación las
+            Trabajamos para cumplir las pautas WCAG 2.2 en su nivel AA, las que recoge la norma europea EN 301 549. Hoy la aplicación las
             cumple en parte. Abajo explicamos qué hemos comprobado y qué falta.
           </p>
         </section>
@@ -32,7 +32,7 @@ export default function AccesibilidadPage() {
             <li>No hay reloj. Puedes parar y volver cuando quieras.</li>
             <li>Arriba, en todas las pantallas, el botón «Aa» cambia el tamaño del texto.</li>
             <li>A su lado, el botón de la luna activa el modo oscuro. Cuando está activo, el botón muestra un sol.</li>
-            <li>El botón del altavoz activa la lectura en voz alta de las situaciones y las opciones.</li>
+            <li>El botón del altavoz activa la lectura en voz alta: lee cada pantalla al llegar y puedes volver a oírla o pararla. En las actividades también puedes escuchar cada opción por separado.</li>
             <li>Todo se puede usar solo con el teclado. El primer enlace de cada pantalla salta al contenido.</li>
             <li>Puedes cambiar tu respuesta antes de guardarla.</li>
             <li>La aplicación respeta el ajuste de «reducir movimiento» de tu dispositivo.</li>
@@ -64,7 +64,7 @@ export default function AccesibilidadPage() {
           <p>
             Si encuentras una barrera o necesitas el contenido en otro formato, escríbenos a{' '}
             <a href="mailto:hola@teamworkz.co">hola@teamworkz.co</a>. Dinos en qué pantalla estabas
-            y qué ayuda técnica usas. Te responderemos y lo arreglaremos.
+            y qué ayuda técnica usas. Te responderemos y lo arreglaremos. Si no quedas conforme con la respuesta, puedes acudir a la oficina de consumo de tu ayuntamiento o de tu comunidad autónoma.
           </p>
         </section>
       </div>

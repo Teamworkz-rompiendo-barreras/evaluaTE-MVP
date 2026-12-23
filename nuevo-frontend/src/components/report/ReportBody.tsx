@@ -1,3 +1,4 @@
+import { BreakableText } from '../BreakableText';
 import { Fragment, type ReactNode } from 'react';
 import { FileUp } from 'lucide-react';
 import { GAME_NAME_MAP } from '../../config/gameNames';
@@ -53,7 +54,7 @@ function Stars({ value }: { value: unknown }) {
     <span className="inline-flex items-center gap-2 whitespace-nowrap">
       <span aria-hidden="true" className="text-xl leading-none">
         <span className="text-brand-700">{'★'.repeat(n)}</span>
-        <span className="text-gray-500">{'☆'.repeat(5 - n)}</span>
+        <span className="text-gray-600">{'☆'.repeat(5 - n)}</span>
       </span>
       <span className="text-base font-semibold text-gray-900">{n} de 5</span>
     </span>
@@ -244,18 +245,18 @@ export default function ReportBody({ report, candidateName, email, generatedAt, 
               <Rich value={resumen} />
             </p>
           )}
-          <p className="text-sm text-gray-600">
+          <p className="text-sm text-gray-700">
             Cada competencia se lee por separado. No hay una nota global: son competencias distintas.
           </p>
         </div>
       </Section>
 
       <Section id="tus-datos" title="2. Tus datos">
-        <dl className="grid gap-3 sm:grid-cols-2">
+        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {personalData.map(([label, value]) => (
-            <div key={label} className={BOX}>
-              <dt className="text-sm font-semibold text-gray-600">{label}</dt>
-              <dd className="m-0 break-words text-base text-gray-900">{value}</dd>
+            <div key={label} className={`${BOX} min-w-0`}>
+              <dt className="text-sm font-semibold text-gray-700">{label}</dt>
+              <dd className="m-0 text-base text-gray-900"><BreakableText value={String(value)} /></dd>
             </div>
           ))}
         </dl>
@@ -385,7 +386,7 @@ export default function ReportBody({ report, candidateName, email, generatedAt, 
 
             <div>
               <h3 className="mb-2 text-gray-900">Valoración de tu CV</h3>
-              <p className="mb-3 text-sm text-gray-600">
+              <p className="mb-3 text-sm text-gray-700">
                 De 1 a 5 estrellas. Es una comprobación automática de tu documento: sirve para saber qué mejorar
                 primero, no es una nota oficial.
               </p>
@@ -402,7 +403,7 @@ export default function ReportBody({ report, candidateName, email, generatedAt, 
             <div className={BOX}>
               <h3 className="mb-1 text-gray-900">Lectura automática de tu CV</h3>
               <p className="mb-2 text-lg font-bold text-brand-700">{cvReading}</p>
-              <p className="text-sm text-gray-600">
+              <p className="text-sm text-gray-700">
                 Algunas empresas usan programas que leen los CV antes que una persona. Esto estima lo fácil que
                 les resulta leer el tuyo. Es orientativo: cada empresa usa criterios distintos.
               </p>
@@ -462,7 +463,7 @@ export default function ReportBody({ report, candidateName, email, generatedAt, 
             return (
               <li key={idx} className={BOX}>
                 <h3 className="mb-1 text-gray-900">{toText(rol?.titulo)}</h3>
-                {details.length > 0 && <p className="mb-2 text-sm text-gray-600">{details.join(' · ')}</p>}
+                {details.length > 0 && <p className="mb-2 text-sm text-gray-700">{details.join(' · ')}</p>}
                 {why && (
                   <p className="mb-2 text-base text-gray-800">
                     <strong>Por qué encaja.</strong> <Rich value={why} />
@@ -509,7 +510,7 @@ export default function ReportBody({ report, candidateName, email, generatedAt, 
             <li key={idx} className={BOX}>
               <p className="mb-1 text-base font-bold text-gray-900">
                 {item.nombre}
-                {item.tipo && <span className="font-normal text-gray-600"> · {item.tipo}</span>}
+                {item.tipo && <span className="font-normal text-gray-700"> · {item.tipo}</span>}
               </p>
               {item.texto && (
                 <p className="text-base text-gray-800">

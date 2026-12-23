@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { RecoveryCodeSave } from '../components/RecoveryCodePanel';
+import { BreakableText } from '../components/BreakableText';
+import { WaitNotice } from '../components/WaitNotice';
+import { retryAfter, useCountdown } from '../hooks/useCountdown';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { apiFetch } from '../utils/api';
 import { clearFlashNotice, readFlashNotice } from '../utils/flashNotice';
@@ -11,6 +14,7 @@ type Field = 'email' | 'code' | 'recovery_code';
 type Errors = Partial<Record<Field | 'contact', string>>;
 type Step = 'contact' | 'code' | 'recovery' | 'recovery-saved';
 
+const TOO_SOON = 'Has pedido un código hace muy poco.';
 const NO_CONNECTION = 'No hemos podido conectar. Revisa tu conexión a internet e inténtalo de nuevo.';
 const FIELD_LABELS: Record<Field, string> = {
   email: 'Correo electrónico',
@@ -41,7 +45,9 @@ export default function LoginPage() {
   const [serverError, setServerError] = useState('');
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [resendIn, setResendIn] = useState(0);
+  // Espera entre códigos y espera por demasiados intentos, con cuenta atrás.
+  const resend = useCountdown();
+  const blocked = useCountdown();
   const summaryRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
@@ -55,11 +61,10 @@ export default function LoginPage() {
   const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
   const destination = from && from !== '/acceso' ? from : '/games';
 
+  // Terminada la espera, el aviso de «hace muy poco» ya no es verdad.
   useEffect(() => {
-    if (resendIn <= 0) return;
-    const timer = window.setTimeout(() => setResendIn((seconds) => seconds - 1), 1000);
-    return () => window.clearTimeout(timer);
-  }, [resendIn]);
+    if (resend.left === 0) setServerError((text) => (text === TOO_SOON ? '' : text));
+  }, [resend.left]);
 
   // Al cambiar de paso, el foco va al campo del código o al título:
   // el botón que se acaba de pulsar ya no está en pantalla.
@@ -110,6 +115,12 @@ export default function LoginPage() {
     try {
       const resp = await postJson('/api/auth/request-code', { email: email.trim() });
       const payload = await resp.json().catch(() => ({}));
+      const wait = retryAfter(resp);
+      if (wait) {
+        resend.start(wait);
+        fail({}, TOO_SOON);
+        return;
+      }
       if (!resp.ok) {
         fail(
           serverFieldErrors(payload) ?? {},
@@ -119,7 +130,7 @@ export default function LoginPage() {
       }
       setCode('');
       setStep('code');
-      setResendIn(60);
+      resend.start(60);
       setNotice('Te hemos enviado un código de 6 cifras. Si no lo ves, mira en la carpeta de correo no deseado.');
       codeRef.current?.focus();
     } catch {
@@ -153,6 +164,11 @@ export default function LoginPage() {
     try {
       const resp = await postJson('/api/auth/verify-code', { email: email.trim(), code });
       const payload = await resp.json().catch(() => ({}));
+      if (retryAfter(resp)) {
+        blocked.start(retryAfter(resp));
+        fail({}, 'Has hecho demasiados intentos.');
+        return;
+      }
       if (!resp.ok) {
         fail(serverFieldErrors(payload) ?? { code: typeof payload?.detail === 'string' ? payload.detail : 'El código no es correcto o ha caducado. Pide uno nuevo.' });
         return;
@@ -178,6 +194,11 @@ export default function LoginPage() {
     try {
       const resp = await postJson('/api/auth/recovery-login', { email: email.trim(), recovery_code: recoveryCode.trim() });
       const payload = await resp.json().catch(() => ({}));
+      if (retryAfter(resp)) {
+        blocked.start(retryAfter(resp));
+        fail({}, 'Has hecho demasiados intentos.');
+        return;
+      }
       if (!resp.ok) {
         fail(serverFieldErrors(payload) ?? { recovery_code: typeof payload?.detail === 'string' ? payload.detail : 'El código de recuperación no es correcto. Revisa que lo has escrito bien.' });
         return;
@@ -223,7 +244,7 @@ export default function LoginPage() {
             {step === 'recovery-saved' ? 'Guarda tu código nuevo' : 'Entra en tu evaluación'}
           </h1>
           {step === 'contact' && <p>No necesitas contraseña. Te enviamos un código de 6 cifras a tu correo y sigues donde lo dejaste.</p>}
-          {step === 'code' && <p>Escribe el código que hemos enviado a <strong className="break-all">{email.trim()}</strong>.</p>}
+          {step === 'code' && <p>Escribe el código que hemos enviado a <strong><BreakableText value={email.trim()} /></strong>.</p>}
           {step === 'recovery' && <p>Si no te llega el correo, entra con el código de recuperación que guardaste.</p>}
           {step === 'recovery-saved' && <p>{recoveryNotice}</p>}
         </div>
@@ -259,6 +280,9 @@ export default function LoginPage() {
         {/* Siempre montado: así el lector de pantalla anuncia el aviso al llegar. */}
         <div role="status">{notice && <p className="alert alert-ok">{notice}</p>}</div>
 
+        <WaitNotice left={blocked.left} action="volver a probar" />
+        {step !== 'code' && <WaitNotice left={resend.left} />}
+
         {step === 'recovery-saved' && (
           <RecoveryCodeSave
             code={newRecoveryCode}
@@ -291,7 +315,6 @@ export default function LoginPage() {
                 autoCapitalize="characters"
                 spellCheck={false}
                 required
-                placeholder="EVR-XXXX-XXXX-XXXX"
                 value={recoveryCode}
                 onChange={(event) => setRecoveryCode(event.target.value)}
                 className="font-bold tracking-wider"
@@ -300,7 +323,7 @@ export default function LoginPage() {
               />
               {errors.recovery_code && <p id="recovery_code-error" className="field-error">{errors.recovery_code}</p>}
               <p id="recovery_code-help" className="field-help">
-                Empieza por EVR. Puedes pegarlo. Al usarlo te daremos uno nuevo.
+                Tiene esta forma: EVR-XXXX-XXXX-XXXX. Puedes pegarlo. Al usarlo te daremos uno nuevo.
               </p>
             </div>
             <button type="submit" className="btn btn-primary w-full" disabled={submitting} aria-busy={submitting}>
@@ -336,10 +359,10 @@ export default function LoginPage() {
               {submitting ? 'Comprobando…' : 'Entrar'}
             </button>
             <div className="flex flex-col items-center gap-1">
-              <button type="button" className="btn-link" disabled={resendIn > 0 || submitting} onClick={() => void requestCode()}>
+              <button type="button" className="btn-link" disabled={resend.left > 0 || submitting} onClick={() => void requestCode()}>
                 Enviarme otro código
               </button>
-              {resendIn > 0 && <p className="field-help">Podrás pedir otro dentro de un minuto.</p>}
+              <WaitNotice left={resend.left} />
               <button type="button" className="btn-link" onClick={() => goTo('contact')}>Usar otro correo</button>
               <button type="button" className="btn-link" onClick={() => goTo('recovery')}>
                 No me llega el correo. Usar mi código de recuperación

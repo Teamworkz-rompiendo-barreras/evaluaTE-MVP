@@ -1,3 +1,4 @@
+import { BreakableText } from '../components/BreakableText';
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, FileUp } from 'lucide-react';
@@ -157,7 +158,7 @@ export default function UploadCVPage() {
           )}
           {file && !error && (
             <p className="mt-2 break-words text-base text-gray-800">
-              Archivo elegido: <strong>{file.name}</strong>
+              Archivo elegido: <strong><BreakableText value={file.name} /></strong>
             </p>
           )}
 

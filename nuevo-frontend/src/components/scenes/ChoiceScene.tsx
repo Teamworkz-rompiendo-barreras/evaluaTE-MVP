@@ -112,7 +112,7 @@ const ChoiceScene: React.FC<ChoiceSceneProps> = ({
         <button type="button" onClick={handleSave} className="btn btn-primary w-full sm:w-auto">
           Guardar y seguir
         </button>
-        <p className="mt-3 text-sm text-gray-600">
+        <p className="mt-3 text-sm text-gray-700">
           Puedes cambiar tu elección antes de guardar. No hay tiempo límite.
         </p>
       </div>

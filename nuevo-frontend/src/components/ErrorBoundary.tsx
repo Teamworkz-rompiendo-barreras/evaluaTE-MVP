@@ -32,7 +32,7 @@ const isChunkLoadError = (error?: Error): boolean =>
 
 function ErrorScreen({ outdated }: { outdated: boolean }) {
   return (
-    <div className="mx-auto w-full max-w-xl px-4 py-8">
+    <main className="mx-auto w-full max-w-xl px-4 py-8">
       <div className="card space-y-4" role="alert">
         <h1>{outdated ? 'Hay una versión nueva' : 'Algo ha fallado'}</h1>
         <p>
@@ -49,7 +49,7 @@ function ErrorScreen({ outdated }: { outdated: boolean }) {
           </p>
         )}
       </div>
-    </div>
+    </main>
   );
 }
 

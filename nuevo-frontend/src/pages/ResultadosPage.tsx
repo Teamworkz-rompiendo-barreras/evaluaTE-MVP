@@ -431,12 +431,12 @@ export default function ResultadosPage() {
                 {pdfError}
               </p>
             )}
-            <p className="mt-2 text-sm text-gray-600">
+            <p className="mt-2 text-sm text-gray-700">
               Si usas lector de pantalla, lee el informe en esta página: el PDF todavía no se ha probado con ninguno.
             </p>
 
             <div className="mt-6 border-t border-gray-200 pt-4">
-              <p className="mb-1 text-sm text-gray-600">
+              <p className="mb-1 text-sm text-gray-700">
                 ¿Has cambiado tus respuestas o tu CV? Puedes volver a preparar el informe.
               </p>
               <button
@@ -517,6 +517,7 @@ export default function ResultadosPage() {
                 </label>
                 <textarea
                   id="opinion-comentario"
+                  onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest' })}
                   rows={4}
                   value={comment}
                   onChange={(event) => setComment(event.target.value)}
