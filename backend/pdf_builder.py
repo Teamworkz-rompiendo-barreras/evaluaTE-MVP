@@ -415,6 +415,12 @@ def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona cand
     personal = _personal_table(b, report.get("datos_personales"))
     if personal:
         story.extend([personal, Spacer(1, 12)])
+    easy = _dicts(report.get("en_pocas_palabras"))
+    if easy:
+        _section(b, story, "En pocas palabras")
+        for block in easy:
+            story.append(b.p(block.get("titulo", ""), "SubSection", "H3"))
+            story.extend(b.bullets(block.get("frases")))
     if _text_of(report.get("interpretacion_global")):
         story.append(b.p(report["interpretacion_global"]))
     if _text_of(report.get("resumen_ejecutivo")):

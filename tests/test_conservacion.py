@@ -66,3 +66,18 @@ def test_el_informe_lleva_un_resumen_en_lectura_facil():
     assert "Busca 2 ofertas de trabajo de almacén." in blocks["Qué puedes hacer esta semana"]
     # Frases cortas: ninguna pasa de 15 palabras.
     assert all(len(line.split()) <= 15 for lines in blocks.values() for line in lines)
+
+
+def test_el_resumen_facil_sale_en_el_pdf():
+    from io import BytesIO
+
+    from pypdf import PdfReader
+
+    from backend.deterministic_report import generate_deterministic_report
+    from backend.pdf_builder import build_report_pdf
+
+    games = {"softSkills": [{"skill": "Empatía", "score": 90}]}
+    report = generate_deterministic_report(None, games, {"areas": ["Almacén"]}, 90, "Ana")
+    texto = " ".join(page.extract_text() for page in PdfReader(BytesIO(build_report_pdf(report, "Ana"))).pages)
+    assert "En pocas palabras" in texto
+    assert "Este informe no es un examen." in texto
