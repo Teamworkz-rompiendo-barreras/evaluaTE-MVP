@@ -48,7 +48,7 @@
  * el estado local ajeno se descarta antes de sincronizar
  * (dropForeignLocalState), las guardas exigen coherencia de
  * contacto además de sessionId exacto, y las pantallas esperan
- * a la sincronización (isSyncPendingFor) en vez de mostrar
+ * a la sincronización (isHydratedFor) en vez de mostrar
  * estado sin verificar.
  *
  * EV-30 (bucle de recuperación, E2E 2026-12-21): la cuenta C
@@ -191,11 +191,10 @@ export interface AccountSync {
   uploadIfAllowed: (token: string, accountId: string) => Promise<UploadOutcome>;
   isHydratedFor: (accountId: string) => boolean;
   /**
-   * EV-29: hay sesión de cuenta pero su sincronización aún no ha
-   * completado (GET sin resolver o fallido). Mientras dure, las
-   * pantallas no deben mostrar estado local sin verificar.
+   * Hay datos de esta cuenta en el dispositivo que el servidor aún
+   * no ha confirmado. Cerrar la sesión en ese momento los perdería.
    */
-  isSyncPendingFor: (accountId: string) => boolean;
+  hasUnsyncedChanges: (accountId: string) => boolean;
   /**
    * EV-34: la identidad del estado local está probada para esta
    * cuenta (sincronización completada y estado vacío, propio
@@ -228,7 +227,6 @@ export interface AccountSync {
 
 export function createAccountSync(deps: AccountSyncDeps): AccountSync {
   const logIncident = deps.logIncident ?? ((message: string) => {
-    // eslint-disable-next-line no-console
     console.error(`[EvaluaTE] Incidente de aislamiento: ${message}`);
   });
   let hydratedFor: string | null = null;
@@ -356,9 +354,9 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
       hasMeaningfulLocalData(state) ||
       p.lastName || p.email || p.whatsapp || p.contactKey ||
       p.jobPreferences || p.cvFile || p.cvAnalysis ||
-      (p.softSkills?.length ?? 0) > 0 || (p.logs?.length ?? 0) > 0 ||
+      p.cvSkipped || (p.softSkills?.length ?? 0) > 0 ||
       state.game.currentGameId || Object.keys(state.game.gameLogs ?? {}).length > 0 ||
-      (state.game.softSkills?.length ?? 0) > 0 || (state.game.adaptations?.length ?? 0) > 0 ||
+      (state.game.softSkills?.length ?? 0) > 0 ||
       state.progress.completedGames.length > 0,
     );
   }
@@ -497,6 +495,25 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
       // en la próxima sincronización o subida programada.
       return;
     }
+    // Resincronización de una sesión ya cargada (al volver a la
+    // pestaña, o cuando otra pestaña guarda): si aquí hay cambios
+    // propios que aún no han subido, mandan ellos y se suben ahora.
+    // Sustituirlos por lo del servidor borraba la respuesta dada
+    // mientras el GET estaba en vuelo. No depende del reloj del
+    // dispositivo. Si la subida falla, se conservan y la subida con
+    // reintentos de AuthContext insiste.
+    if (hydratedFor === accountId && recoveryFor !== accountId && lastSynced !== '' &&
+        localStateProvenOwn(accountId, contactKey, contacts) &&
+        serializeCurrent() !== lastSynced) {
+      const snapshot = buildSnapshot(deps.getState());
+      const ok = await deps.putProgress(token, snapshot);
+      if (gen !== generation) return;
+      if (ok) {
+        lastSynced = JSON.stringify(snapshot);
+        verifiedFor = accountId;
+      }
+      return;
+    }
     if (data.progress) {
       // Cambios locales sin guardar y más recientes que el snapshot
       // del servidor: se suben en vez de perderse. Solo con estado
@@ -525,6 +542,9 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
         accountContactKey: contactKey,
         accountContacts: contacts,
         localPersonal: deps.getState().personal,
+        localCvFile: deps.getState().personal.sessionId === accountId
+          ? deps.getState().personal.cvFile
+          : null,
       });
       if (result.status === 'empty') {
         // EV-32: snapshot sin identidad (p. ej. el estado
@@ -720,7 +740,10 @@ export function createAccountSync(deps: AccountSyncDeps): AccountSync {
     sync,
     uploadIfAllowed,
     isHydratedFor: (accountId: string) => hydratedFor === accountId,
-    isSyncPendingFor: (accountId: string) => hydratedFor !== accountId,
+    hasUnsyncedChanges: (accountId: string) =>
+      deps.getState().personal.sessionId === accountId &&
+      hasEvaluationData() &&
+      (hydratedFor !== accountId || serializeCurrent() !== lastSynced),
     dropForeignLocalState: (accountId: string, accountContactKey?: string, accountContacts?: AccountContacts) => {
       rememberContacts(accountId, accountContactKey, accountContacts);
       if (activeAccountId !== null && activeAccountId !== accountId) {

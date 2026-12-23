@@ -1,37 +1,19 @@
-# backend/ and api/ ARE needed now (Python serverless functions) - do not exclude them.
+# Lo que Vercel no necesita para compilar la web ni para la API.
+# backend/ y api/ sí hacen falta: son la función de Python.
 tests/
-
-# Exclude ALL virtual environments everywhere
-**/venv*/
-**/venv311*/
-**/env*/
-**/bin/
-**/include/
-**/lib/
-**/share/
-
-# Exclude ALL cache
-**/__pycache__/
-**/.pytest_cache/
-**/.cache/
-
-# Exclude IDE and Git
-.vscode/
-.git/
-.idea/
-
-# Exclude Local Env
-.env*
-**/.env*
-
-# Exclude documentation and samples
-backend/cv_samples/
-scripts/
+e2e/
+docs/
+.github/
 *.md
 !README.md
 
-# Exclude large binary/temp files
-*.pdf
-cv_output.json
-*.zip
-*.tar.gz
+# Entornos y cachés locales
+.env*
+**/.env*
+**/venv/
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/node_modules/
+.vscode/
+.idea/

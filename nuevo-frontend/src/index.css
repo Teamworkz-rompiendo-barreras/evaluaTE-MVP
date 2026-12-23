@@ -1,277 +1,225 @@
-/* Importar fuentes accesibles (se elimina import remoto por CSP). Usar fuentes locales/fallbacks. */
-
-/* src/index.css */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* Estilos globales personalizados para accesibilidad cognitiva */
+/* Base. Va en la capa `base` para que las utilidades de Tailwind
+   siempre puedan con ella (antes la pisaban reglas sueltas). */
+@layer base {
+  /* El tamaño de letra sale de `html`: el control «Aa» lo cambia en
+     porcentaje y todo lo demás va en rem. */
+  html {
+    font-size: 100%;
+    -webkit-text-size-adjust: 100%;
+  }
 
-html,
-body {
-  @apply font-sans text-neutral-dark bg-neutral-light antialiased dark:bg-gray-900 dark:text-gray-100;
-  /* Mejoras para accesibilidad cognitiva */
-  font-size: 16px; /* Tamaño base accesible */
-  line-height: 1.6; /* Espaciado de línea cómodo */
-  letter-spacing: 0.01em; /* Espaciado de letras ligeramente aumentado */
-}
+  body {
+    @apply font-sans antialiased bg-gray-50 text-gray-900;
+    font-size: 1rem;
+    line-height: 1.6;
+    letter-spacing: 0.01em;
+  }
+  .dark body {
+    @apply bg-slate-900 text-slate-100;
+  }
 
-* {
-  @apply box-border;
-}
+  h1, h2, h3, h4 {
+    @apply font-heading font-bold;
+    line-height: 1.3;
+    letter-spacing: 0.01em;
+  }
+  h1 { font-size: clamp(1.6rem, 4vw, 2.25rem); }
+  h2 { font-size: clamp(1.3rem, 3vw, 1.6rem); }
+  h3 { font-size: 1.125rem; }
 
-/* Encabezados con mejor accesibilidad */
-h1,
-h2,
-h3,
-h4,
-h5,
-h6 {
-  @apply font-bold;
-  font-family: 'Epilogue', 'Atkinson Hyperlegible', system-ui, sans-serif;
-  /* Mejoras específicas para accesibilidad cognitiva */
-  line-height: 1.4; /* Espaciado más amplio para encabezados */
-  letter-spacing: 0.02em; /* Mayor espaciado de letras */
-  margin-bottom: 1rem; /* Espaciado consistente */
-}
+  p { line-height: 1.7; }
 
-h1 {
-  @apply text-3xl md:text-4xl;
-  font-size: clamp(1.75rem, 4vw, 2.5rem); /* Tamaño responsivo */
-}
+  /* Enlaces: siempre subrayados (no dependen solo del color).
+     :where() no sube la especificidad, así que cualquier clase manda. */
+  :where(a) {
+    color: #3a24b8;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    text-decoration-thickness: 2px;
+  }
+  :where(a:hover) { color: #2f1d96; }
+  :where(.dark a) { color: #c4b8ff; }
+  :where(.dark a:hover) { color: #ece9fd; }
 
-h2 {
-  @apply text-2xl md:text-3xl;
-  font-size: clamp(1.5rem, 3vw, 2rem);
-}
+  /* Objetivo táctil mínimo de 44 px en todos los botones. */
+  button {
+    min-height: 44px;
+    min-width: 44px;
+    font-weight: 600;
+  }
 
-/* Párrafos con mejor legibilidad */
-p {
-  @apply mb-4;
-  /* Mejoras para accesibilidad cognitiva */
-  line-height: 1.7; /* Espaciado de línea más amplio */
-  /* Quitar límite global para evitar "cajones" con huecos. Aplicar límites solo en contenedores específicos */
-  text-align: left; /* Sin justificar: el justificado abre huecos entre palabras y dificulta la lectura */
-}
+  /* Campos. El borde llega a 3:1 con el fondo (WCAG 1.4.11). */
+  input:not([type='radio']):not([type='checkbox']):not([type='file']),
+  select,
+  textarea {
+    @apply w-full rounded-lg bg-white text-gray-900;
+    border: 1px solid #6b7280;
+    font-size: 1rem;
+    line-height: 1.5;
+    min-height: 48px;
+    padding: 0.7rem 0.9rem;
+  }
+  .dark input:not([type='radio']):not([type='checkbox']):not([type='file']),
+  .dark select,
+  .dark textarea {
+    background-color: #0f172a;
+    border-color: #94a3b8;
+    color: #f1f5f9;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: #6b7280;
+    opacity: 1;
+  }
+  .dark input::placeholder,
+  .dark textarea::placeholder {
+    color: #94a3b8;
+  }
+  input[aria-invalid='true'],
+  select[aria-invalid='true'],
+  textarea[aria-invalid='true'] {
+    border: 2px solid #b91c1c;
+  }
+  .dark input[aria-invalid='true'],
+  .dark select[aria-invalid='true'],
+  .dark textarea[aria-invalid='true'] {
+    border-color: #fca5a5;
+  }
 
-/* En contenedores del informe profesional y cajas informativas, los párrafos deben ocupar todo el ancho */
-.professional-report p,
-.no-max-width p,
-.print-report-section p,
-.card p,
-.bg-blue-50 p {
-  max-width: none;
-}
+  /* Radio y casilla: indicador nativo de 24 px. El área táctil de
+     44 px la da la etiqueta que los envuelve. */
+  input[type='radio'],
+  input[type='checkbox'] {
+    appearance: auto;
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
+    margin: 0;
+    accent-color: #5137e4;
+    cursor: pointer;
+  }
+  .dark input[type='radio'],
+  .dark input[type='checkbox'] {
+    accent-color: #a394f7;
+  }
+  label:has(> input[type='radio']),
+  label:has(> input[type='checkbox']) {
+    min-height: 44px;
+  }
 
-/* Enlaces con mejor accesibilidad */
-a {
-  @apply text-primary hover:text-secondary transition-colors;
-  cursor: pointer;
-  /* Mejoras para accesibilidad cognitiva */
-  text-decoration: underline; /* Subrayado siempre visible */
-  text-underline-offset: 0.2em; /* Espaciado del subrayado */
-  text-decoration-thickness: 2px; /* Subrayado más grueso */
-}
-
-/* En modo oscuro el azul de marca no llega al contraste mínimo sobre
-   fondos oscuros. :where() no sube la especificidad: las clases de
-   color de cada enlace siguen mandando. */
-:where(.dark) a {
-  color: #c4b8ff;
-}
-:where(.dark) a:hover {
-  color: #ece9fd;
-}
-
-/* Botones con mejor accesibilidad */
-button {
-  @apply rounded font-semibold focus:outline-none focus:ring-2 focus:ring-primary focus:ring-opacity-50;
-  /* Mejoras para accesibilidad cognitiva */
-  min-height: 44px; /* Tamaño mínimo para toque */
-  min-width: 44px; /* Tamaño mínimo para toque */
-  padding: 0.75rem 1.5rem; /* Padding más generoso */
-  font-size: 1rem; /* Tamaño de fuente accesible */
-}
-
-button:hover {
-  @apply shadow-md;
-  transform: translateY(-1px); /* Feedback visual sutil */
-}
-
-/* Campos de entrada con mejor accesibilidad.
-   Radio y checkbox quedan fuera: la regla global (altura 44px,
-   padding y borde) deformaba el indicador y creaba un doble
-   anillo al seleccionarlo (feedback 2026-12-22). */
-input:not([type='radio']):not([type='checkbox']),
-select,
-textarea {
-  @apply border border-gray-300 rounded px-3 py-2 w-full focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100;
-  /* Mejoras para accesibilidad cognitiva */
-  font-size: 1rem; /* Tamaño de fuente accesible */
-  line-height: 1.5; /* Espaciado de línea cómodo */
-  min-height: 44px; /* Altura mínima para toque */
-  padding: 0.75rem 1rem; /* Padding más generoso */
-}
-
-/* Radio y checkbox: indicador nativo claro de 24px, foco visible.
-   El área táctil de 44px la da la etiqueta que los acompaña.
-   Feedback 2026-12-22: seguía viéndose un sobrecírculo ovalado
-   azul alrededor del radio marcado. Era el contorno de foco
-   siguiendo una caja estirada en vertical por la etiqueta
-   flexible. La caja se fija cuadrada y sin estirar, sin sombra
-   ni contorno al marcar con ratón o dedo: ya se ve la opción
-   marcada por el propio indicador y la tarjeta. El foco solo
-   aparece al navegar con teclado (focus-visible) y redondo. */
-input[type='radio'],
-input[type='checkbox'] {
-  appearance: auto;
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  min-height: 24px;
-  max-width: 24px;
-  max-height: 24px;
-  aspect-ratio: 1 / 1;
-  padding: 0;
-  margin: 0;
-  border: none;
-  box-shadow: none;
-  outline: none;
-  flex: 0 0 24px;
-  align-self: center;
-  accent-color: #5137e4;
-  cursor: pointer;
-}
-input[type='radio']:focus:not(:focus-visible),
-input[type='checkbox']:focus:not(:focus-visible) {
-  outline: none;
-  box-shadow: none;
-}
-input[type='radio']:focus-visible,
-input[type='checkbox']:focus-visible {
-  outline: 3px solid #5137e4;
-  outline-offset: 2px;
-  border-radius: 50%;
-}
-input[type='checkbox']:focus-visible {
-  border-radius: 4px;
-}
-label:has(> input[type='radio']),
-label:has(> input[type='checkbox']) {
-  min-height: 44px;
+  /* Foco: un solo indicador de dos tonos, visible sobre cualquier
+     fondo (WCAG 2.4.7 y 2.4.13). Solo al navegar con teclado. */
+  :focus { outline: none; }
+  :focus-visible {
+    outline: 3px solid #1c2340;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px #ffffff;
+  }
+  .dark :focus-visible {
+    outline-color: #ffffff;
+    box-shadow: 0 0 0 6px #1c2340;
+  }
+  /* Los encabezados que reciben el foco al cambiar de pantalla no
+     necesitan marco: nadie los ha enfocado a mano. */
+  [tabindex='-1']:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
 }
 
-/* Contenedores con mejor accesibilidad */
-.container {
-  @apply max-w-5xl mx-auto px-4;
-  /* Mejoras para accesibilidad cognitiva */
-  max-width: 1200px; /* Ancho máximo para evitar líneas muy largas */
+@layer components {
+  /* Botones: tres hechuras para toda la aplicación. */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-6 py-3 text-base font-bold text-center no-underline transition-colors;
+    min-height: 48px;
+    cursor: pointer;
+  }
+  .btn:disabled,
+  .btn[aria-disabled='true'] {
+    @apply cursor-not-allowed opacity-60;
+  }
+  .btn-primary {
+    @apply bg-brand-600 text-white;
+  }
+  .btn-primary:hover:not(:disabled) {
+    @apply bg-brand-700 text-white;
+  }
+  .btn-secondary {
+    @apply bg-white text-brand-700;
+    border: 2px solid #5137e4;
+  }
+  .btn-secondary:hover:not(:disabled) {
+    @apply bg-brand-50 text-brand-800;
+  }
+  .dark .btn-secondary {
+    @apply bg-transparent text-brand-200;
+    border-color: #c4b8ff;
+  }
+  .dark .btn-secondary:hover:not(:disabled) {
+    @apply bg-slate-800 text-white;
+  }
+  .btn-danger { @apply bg-red-700 text-white; }
+  .btn-danger:hover:not(:disabled) { @apply bg-red-800 text-white; }
+  /* Acción discreta con aspecto de enlace. */
+  .btn-link {
+    @apply inline-flex items-center justify-center gap-2 rounded px-2 text-base font-semibold text-brand-700 underline underline-offset-4 decoration-2;
+    min-height: 44px;
+    background: none;
+    cursor: pointer;
+  }
+  .btn-link:disabled { @apply cursor-not-allowed opacity-60; }
+  .btn-link:hover:not(:disabled) { @apply text-brand-900; }
+  .dark .btn-link { @apply text-brand-300; }
+  .dark .btn-link:hover { @apply text-white; }
+  .btn-link.is-danger { @apply text-red-700; }
+  .dark .btn-link.is-danger { @apply text-red-300; }
+
+  /* Tarjeta: borde completo y fino, sin bordes de color a un lado. */
+  .card {
+    @apply rounded-xl border border-gray-200 bg-white p-5 shadow-sm sm:p-8;
+  }
+  .dark .card {
+    @apply border-slate-600 bg-slate-800;
+  }
+
+  /* Avisos. El color nunca va solo: cada aviso lleva su texto. */
+  .alert {
+    @apply rounded-lg border p-4 text-base;
+  }
+  .alert-error { @apply border-red-300 bg-red-50 text-red-900; }
+  .alert-warn { @apply border-amber-300 bg-amber-50 text-amber-950; }
+  .alert-info { @apply border-brand-200 bg-brand-50 text-brand-950; }
+  .alert-ok { @apply border-green-300 bg-green-50 text-green-900; }
+  .dark .alert-error { @apply border-red-400 bg-slate-800 text-red-100; }
+  .dark .alert-warn { @apply border-amber-400 bg-slate-800 text-amber-100; }
+  .dark .alert-info { @apply border-brand-300 bg-slate-800 text-slate-100; }
+  .dark .alert-ok { @apply border-green-400 bg-slate-800 text-green-100; }
+  .alert :where(a) { color: inherit; }
+
+  .field-label { @apply mb-1 block text-base font-semibold text-gray-900; }
+  .dark .field-label { @apply text-slate-100; }
+  .field-help { @apply mt-1 text-sm text-gray-600; }
+  .dark .field-help { @apply text-slate-300; }
+  .field-error { @apply mt-1 text-sm font-semibold text-red-700; }
+  .dark .field-error { @apply text-red-300; }
+
+  .spinner {
+    @apply inline-block h-8 w-8 animate-spin rounded-full border-4 border-brand-600 border-t-transparent;
+  }
+  .dark .spinner { @apply border-brand-300 border-t-transparent; }
+
+  /* Enlace «Saltar al contenido»: oculto hasta que recibe el foco. */
+  .skip-link {
+    @apply absolute left-2 top-2 z-[100] -translate-y-20 rounded-lg bg-white px-4 py-3 font-bold text-brand-800;
+  }
+  .skip-link:focus { @apply translate-y-0; }
 }
 
-.card {
-  @apply bg-white p-6 rounded-lg shadow-md dark:bg-gray-800 dark:border-gray-600;
-  /* Mejoras para accesibilidad cognitiva */
-  border: 2px solid transparent; /* Borde para mejor definición */
-  transition: border-color 0.2s ease; /* Transición suave */
-}
-
-.card:hover {
-  border-color: #e5e7eb; /* Borde visible al hacer hover */
-}
-
-.card-header {
-  @apply text-xl font-semibold mb-4;
-  /* Mejoras para accesibilidad cognitiva */
-  color: #1f2937; /* Color más oscuro para mejor contraste */
-  border-bottom: 2px solid #e5e7eb; /* Separador visual */
-  padding-bottom: 0.5rem; /* Espaciado adicional */
-}
-
-.card-body {
-  @apply space-y-4;
-  /* Mejoras para accesibilidad cognitiva */
-  line-height: 1.7; /* Espaciado de línea más amplio */
-}
-
-/* Clases de utilidad para accesibilidad -- MISMOS valores que
-   primary/secondary en tailwind.config.js (verde de marca, auditado para
-   accesibilidad). Antes definían un azul/dorado que no correspondía a
-   ninguna marca y pisaba las utilidades bg-primary/text-primary que
-   Tailwind genera a partir del theme, dando lugar a colores inconsistentes
-   según qué regla ganara la cascada. */
-.bg-primary {
-  background-color: #5137E4;
-}
-
-.text-primary {
-  color: #5137E4;
-}
-
-.bg-secondary {
-  background-color: #F2D680;
-}
-
-.text-secondary {
-  color: #F2D680;
-}
-
-.btn-primary {
-  @apply bg-primary text-white hover:bg-[#3a24b8] active:bg-[#2f1d96];
-  /* Mejoras para accesibilidad cognitiva */
-  font-weight: 600; /* Peso de fuente más visible */
-  text-transform: none; /* Sin transformación de texto */
-}
-
-.btn-secondary {
-  @apply bg-secondary text-black hover:bg-[#eac65a] active:bg-[#dbc74d];
-  /* Mejoras para accesibilidad cognitiva */
-  font-weight: 600; /* Peso de fuente más visible */
-  text-transform: none; /* Sin transformación de texto */
-}
-
-.rounded {
-  @apply rounded-lg;
-}
-
-.shadow {
-  @apply shadow-lg;
-}
-
-/* Estilos específicos para accesibilidad cognitiva */
-.text-accessible {
-  font-family: 'OpenDyslexic', 'Verdana', 'Arial', 'Helvetica', system-ui, sans-serif;
-  font-size: 1.125rem; /* Tamaño ligeramente mayor */
-  line-height: 1.8; /* Espaciado de línea más amplio */
-  letter-spacing: 0.02em; /* Espaciado de letras aumentado */
-}
-
-.text-dyslexic-friendly {
-  font-family: 'OpenDyslexic', 'Comic Sans MS', 'Verdana', 'Arial', sans-serif;
-  font-size: 1.125rem;
-  line-height: 1.8;
-  letter-spacing: 0.03em; /* Espaciado de letras más amplio */
-}
-
-/* Scrollbar personalizado para accesibilidad */
-::-webkit-scrollbar {
-  width: 12px; /* Scrollbar más ancho */
-}
-
-::-webkit-scrollbar-track {
-  @apply bg-gray-100;
-  border-radius: 6px; /* Bordes redondeados */
-}
-
-::-webkit-scrollbar-thumb {
-  @apply bg-primary rounded-full;
-  border: 2px solid #f3f4f6; /* Borde para mejor definición */
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background-color: #3a24b8; /* Color más oscuro al hacer hover */
-}
-
-/* Estilos para reducir movimiento (prefers-reduced-motion) */
+/* Sin animaciones para quien las tiene desactivadas. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -279,65 +227,52 @@ label:has(> input[type='checkbox']) {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
-/* Reglas globales para modo oscuro — garantizan contraste mínimo WCAG AA */
-.dark .bg-white        { background-color: #1e293b !important; } /* slate-800 */
-.dark .bg-gray-50      { background-color: #0f172a !important; } /* slate-900 */
-.dark .bg-gray-100     { background-color: #1e293b !important; }
-.dark .bg-gray-200     { background-color: #334155 !important; } /* slate-700 */
-.dark .text-gray-900   { color: #f1f5f9 !important; } /* slate-100 — ratio 15:1 */
-.dark .text-gray-800   { color: #e2e8f0 !important; } /* slate-200 — ratio 12:1 */
-.dark .text-gray-700   { color: #cbd5e1 !important; } /* slate-300 — ratio 9.3:1 */
-.dark .text-gray-600   { color: #94a3b8 !important; } /* slate-400 — ratio 5.9:1 ✓ */
-.dark .text-gray-500   { color: #94a3b8 !important; } /* slate-400 — evita texto gris muy oscuro */
-.dark .border-gray-200 { border-color: #334155 !important; }
-.dark .border-gray-300 { border-color: #475569 !important; } /* slate-600 */
-.dark .hover\:bg-gray-50:hover  { background-color: #334155 !important; }
-.dark .hover\:bg-gray-100:hover { background-color: #334155 !important; }
+/* Modo oscuro: los grises claros de Tailwind se traducen aquí una
+   sola vez, para no repetir `dark:` en cada elemento. */
+.dark .bg-white        { background-color: #1e293b; }
+.dark .bg-gray-50      { background-color: #0f172a; }
+.dark .bg-gray-100     { background-color: #1e293b; }
+.dark .bg-gray-200     { background-color: #334155; }
+.dark .text-gray-900   { color: #f1f5f9; }
+.dark .text-gray-800   { color: #e2e8f0; }
+.dark .text-gray-700   { color: #cbd5e1; }
+.dark .text-gray-600   { color: #cbd5e1; }
+.dark .text-gray-500   { color: #94a3b8; }
+.dark .border-gray-200 { border-color: #475569; }
+.dark .border-gray-300 { border-color: #64748b; }
+.dark .text-brand-700,
+.dark .text-brand-800,
+.dark .text-brand-900,
+.dark .text-teamworkz-navy { color: #ddd6ff; }
+.dark .bg-brand-50     { background-color: #241a6b; }
+.dark .bg-brand-100    { background-color: #2f1d96; }
+.dark .border-brand-200 { border-color: #6a52ea; }
+.dark .text-green-800  { color: #86efac; }
+.dark .bg-green-100    { background-color: #14532d; }
+.dark .text-red-700,
+.dark .text-red-800    { color: #fca5a5; }
 
-/* Inputs en modo oscuro con fondo visible y texto legible */
-.dark input:not([type='radio']):not([type='checkbox']),
-.dark select,
-.dark textarea {
-  background-color: #1e293b !important;
-  border-color: #475569 !important;
-  color: #f1f5f9 !important;
-}
-.dark input::placeholder,
-.dark textarea::placeholder {
-  color: #94a3b8 !important; /* slate-400, ratio 5.9:1 sobre slate-800 */
-}
-
-/* Badges / chips con fondo claro en modo oscuro */
-.dark .bg-green-100 { background-color: #14532d !important; }
-.dark .text-green-800 { color: #86efac !important; } /* green-300, ratio 7.2:1 sobre green-950 */
-.dark .bg-blue-100  { background-color: #2a2466 !important; }
-.dark .text-blue-800 { color: #c4b8ff !important; }
-.dark .bg-yellow-100 { background-color: #451a03 !important; }
-.dark .text-yellow-800 { color: #fde68a !important; }
-.dark .bg-red-100   { background-color: #450a0a !important; }
-.dark .text-red-800  { color: #fca5a5 !important; }
-
-/* Estilos para modo oscuro con accesibilidad */
-@media (prefers-color-scheme: dark) {
-  html,
-  body {
-    background-color: #1f2937;
-    color: #f9fafb;
+/* Impresión del informe: siempre en claro y sin controles. */
+@media print {
+  @page { margin: 14mm; }
+  html { font-size: 11pt !important; }
+  body,
+  .dark body { background: #fff !important; color: #111 !important; }
+  .dark * {
+    background-color: transparent !important;
+    color: #111 !important;
+    border-color: #999 !important;
   }
-  
-  .card {
-    background-color: #374151;
-    border-color: #4b5563;
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    box-shadow: none !important;
   }
-  
-  input:not([type='radio']):not([type='checkbox']),
-  select,
-  textarea {
-    background-color: #374151;
-    border-color: #4b5563;
-    color: #f9fafb;
-  }
+  a { color: #111 !important; }
+  section, li, tr { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
 }

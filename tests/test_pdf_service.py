@@ -1,12 +1,5 @@
-"""Regresion del PDF exportable (backend/pdf_service.py).
-
-Bug real detectado en sesion: build_report_pdf() insertaba <b>, <font ...>
-y <br/> a proposito para dar formato, pero _p() escapaba TODAS las
-etiquetas del texto -- salian como texto literal ("<font color=...>...")
-en vez de negrita/color/salto de linea real. Estos tests fijan que el
-marcado permitido se interpreta y que cualquier otro '<'/'>' de texto de
-terceros se sigue escapando (sin romper el parser de reportlab).
-"""
+"""PDF del informe (backend/pdf_service.py y pdf_builder.py): el formato propio
+se aplica y el texto de terceros nunca se interpreta como marcado."""
 from io import BytesIO
 
 from pypdf import PdfReader

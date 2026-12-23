@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { createAccountSync } from './accountSync.ts';
 import type { ServerProgress } from './progressSync.ts';
 import {
-  personalSlice, saveContact, savePreferences, startSession, hydratePersonalState, resetPersonalState,
+  personalSlice, saveContact, saveCV, savePreferences, startSession, hydratePersonalState, resetPersonalState,
 } from '../features/personal/personalSlice.ts';
 import gameReducer, { resetGameState } from '../features/games/gameSlice.ts';
-import progressReducer, { markGameComplete, resetProgressState } from '../features/progress/progressSlice.ts';
+import progressReducer, { hydrateProgressState, resetProgressState } from '../features/progress/progressSlice.ts';
 
 // EV-27: secuencias de aislamiento entre cuentas con los reducers
 // reales y un servidor falso por cuenta. Reproduce el agujero de la
@@ -150,7 +150,7 @@ function registerLocal(
     jobPreferences: 'Administración', workMode: 'remoto', availability: 'completa',
     startDate: 'inmediata', willingToRelocate: false, hasDisabilityCert: false,
   }));
-  for (const game of completedGames) h.dispatch(markGameComplete(game));
+  for (const game of completedGames) h.dispatch(hydrateProgressState({ completedGames: [...h.state.progress.completedGames, game] }));
 }
 
 function logout(h: Harness): void {
@@ -295,7 +295,7 @@ test('EV-27 snapshot legacy de la misma cuenta (caso B) se normaliza y completa'
   assert.equal(h.state.personal.completed, true, 'completed recalculado: sin bucle');
   assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones']);
   // Un cambio posterior sube con la identidad propia.
-  h.dispatch(markGameComplete('pensamiento-analitico'));
+  h.dispatch(hydrateProgressState({ completedGames: [...h.state.progress.completedGames, 'pensamiento-analitico'] }));
   const outcome = await h.sync.uploadIfAllowed(tokenFor(B.id), B.id);
   assert.equal(outcome, 'uploaded');
   assert.equal(h.puts[h.puts.length - 1]?.personal['sessionId'], B.id);
@@ -518,13 +518,13 @@ test('EV-29 GET sin resolver deja la sincronización pendiente y el reintento hi
   // GET fallido (función en frío): pendiente, sin datos de A.
   h.setFetchFails(true);
   await h.sync.sync(tokenFor(C.id), C.id, C.contactKey);
-  assert.equal(h.sync.isSyncPendingFor(C.id), true, 'sin GET resuelto la sincronización sigue pendiente');
+  assert.equal(h.sync.isHydratedFor(C.id), false, 'sin GET resuelto la sincronización sigue pendiente');
   assert.equal(h.state.personal.firstName, '', 'ningún dato de A visible mientras sincroniza');
   assert.equal(h.puts.length, 0);
   // Reintento con el servicio ya respondiendo: hidrata C.
   h.setFetchFails(false);
   await h.sync.sync(tokenFor(C.id), C.id, C.contactKey);
-  assert.equal(h.sync.isSyncPendingFor(C.id), false);
+  assert.equal(h.sync.isHydratedFor(C.id), true);
   assert.equal(h.state.personal.firstName, C.firstName);
 });
 
@@ -559,9 +559,9 @@ test('EV-29 secuencia A→logout→C con GET fallido: pendiente sin datos de A y
   registerLocal(h, A.id, A.firstName, A.whatsapp);
   h.sync.dropForeignLocalState(C.id, C.contactKey);
   assert.equal(h.state.personal.firstName, '');
-  assert.equal(h.sync.isSyncPendingFor(C.id), true, 'pendiente hasta que la sincronización complete');
+  assert.equal(h.sync.isHydratedFor(C.id), false, 'pendiente hasta que la sincronización complete');
   await h.sync.sync(tokenFor(C.id), C.id, C.contactKey);
-  assert.equal(h.sync.isSyncPendingFor(C.id), false);
+  assert.equal(h.sync.isHydratedFor(C.id), true);
   assert.equal(h.state.personal.firstName, C.firstName);
   assert.equal(h.state.personal.whatsapp, C.whatsapp);
   assert.equal(h.puts.length, 0);
@@ -881,7 +881,7 @@ test('EV-34 snapshot sellado de A en la fila de C no se hidrata sin canales cono
   assert.equal(h.state.personal.firstName, '', 'ningún dato de A entra en la sesión de C');
   assert.deepEqual(h.state.progress.completedGames, []);
   assert.equal(h.sync.isIdentityVerifiedFor(C.id), false, 'sin canales conocidos la identidad sigue pendiente');
-  assert.equal(h.sync.isSyncPendingFor(C.id), true);
+  assert.equal(h.sync.isHydratedFor(C.id), false);
   // Al conocerse los canales, el snapshot se reconoce ajeno y la
   // cuenta entra en recuperación sin mostrar datos de A.
   await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
@@ -1048,14 +1048,14 @@ test('EV-35 GET sin resolver dos veces: pendiente sin datos y resuelve al tercer
   seedSealedASnapshotForC(h);
   h.setFetchFails(true);
   await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
-  assert.equal(h.sync.isSyncPendingFor(C.id), true, 'sin GET la barrera sigue cerrada');
+  assert.equal(h.sync.isHydratedFor(C.id), false, 'sin GET la barrera sigue cerrada');
   assert.equal(h.sync.isIdentityVerifiedFor(C.id), false, 'nada se muestra sin verificar');
   assert.equal(h.state.personal.firstName, '');
   await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
-  assert.equal(h.sync.isSyncPendingFor(C.id), true);
+  assert.equal(h.sync.isHydratedFor(C.id), false);
   h.setFetchFails(false);
   await h.sync.sync(tokenFor(C.id), C.id, C_DUAL.contactKey, C_DUAL.contacts);
-  assert.equal(h.sync.isSyncPendingFor(C.id), false, 'al responder el servidor la sesión resuelve');
+  assert.equal(h.sync.isHydratedFor(C.id), true, 'al responder el servidor la sesión resuelve');
   assert.equal(h.sync.isRecoveryFor(C.id), true, 'el snapshot sellado se reconoce ajeno');
   assert.equal(h.state.personal.firstName, '', 'ningún dato de A se mostró durante la espera');
 });
@@ -1178,4 +1178,90 @@ test('sin marca de cambios sin guardar: el comportamiento no cambia', async () =
   registerLocal(h, A.id, A.firstName, A.whatsapp, ['toma-decisiones', 'creatividad']);
   await h.sync.sync(tokenFor(A.id), A.id, A.contactKey);
   assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones']);
+});
+
+// Resincronización de una sesión ya cargada: al volver a la pestaña
+// (o cuando otra pestaña guarda) se vuelve a pedir el progreso.
+
+test('resincronizar sin cambios locales trae lo guardado desde otra pestaña o dispositivo', async () => {
+  const h = makeHarness();
+  serverSnapshotOfA(h, ['toma-decisiones'], '2026-12-22 10:00:00');
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, A_CONTACTS);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones']);
+  // Otra pestaña termina otra actividad y la guarda en la cuenta.
+  serverSnapshotOfA(h, ['toma-decisiones', 'creatividad'], '2026-12-22 10:10:00');
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, A_CONTACTS);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones', 'creatividad']);
+  assert.equal(h.puts.length, 0, 'sin cambios propios no se sube nada');
+  assert.equal(h.sync.hasUnsyncedChanges(A.id), false);
+});
+
+test('resincronizar con cambios locales sin subir: mandan los locales y se suben, sin depender del reloj', async () => {
+  const h = makeHarness();
+  serverSnapshotOfA(h, ['toma-decisiones'], '2026-12-22 10:00:00');
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, A_CONTACTS);
+  // La persona responde mientras el GET de la resincronización está
+  // en vuelo. Sin marca de reloj (o con el reloj del dispositivo
+  // atrasado), antes ganaba el servidor y la respuesta se perdía.
+  let release: () => void = () => {};
+  h.setFetchDelay(new Promise<void>((resolve) => { release = resolve; }));
+  const pending = h.sync.sync(tokenFor(A.id), A.id, A.contactKey, A_CONTACTS);
+  h.dispatch(hydrateProgressState({ completedGames: ['toma-decisiones', 'empatia'] }));
+  assert.equal(h.sync.hasUnsyncedChanges(A.id), true);
+  release();
+  await pending;
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones', 'empatia'], 'la respuesta nueva no se pierde');
+  assert.deepEqual(h.server.get(A.id)?.progress?.completedGames, ['toma-decisiones', 'empatia']);
+  assert.equal(h.sync.hasUnsyncedChanges(A.id), false);
+  assert.equal(h.sync.isIdentityVerifiedFor(A.id), true);
+});
+
+test('resincronizar con cambios locales y el servidor caído: se conservan para el reintento', async () => {
+  const h = makeHarness();
+  serverSnapshotOfA(h, ['toma-decisiones'], '2026-12-22 10:00:00');
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, A_CONTACTS);
+  h.dispatch(hydrateProgressState({ completedGames: ['toma-decisiones', 'empatia'] }));
+  h.failNextPuts(1);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, A_CONTACTS);
+  assert.deepEqual(h.state.progress.completedGames, ['toma-decisiones', 'empatia']);
+  assert.equal(h.sync.hasUnsyncedChanges(A.id), true);
+  assert.equal(await h.sync.uploadIfAllowed(tokenFor(A.id), A.id), 'uploaded');
+  assert.equal(h.sync.hasUnsyncedChanges(A.id), false);
+});
+
+test('hasUnsyncedChanges: nada que perder sin datos propios o con todo guardado', async () => {
+  const h = makeHarness();
+  assert.equal(h.sync.hasUnsyncedChanges(A.id), false, 'sin datos no hay nada sin guardar');
+  // Datos propios en el dispositivo y sesión aún sin sincronizar.
+  registerLocal(h, A.id, A.firstName, A.whatsapp);
+  assert.equal(h.sync.hasUnsyncedChanges(A.id), true);
+  // Datos de otra persona: no son cambios de esta cuenta.
+  assert.equal(h.sync.hasUnsyncedChanges(C.id), false);
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, A_CONTACTS);
+  assert.equal(h.sync.hasUnsyncedChanges(A.id), false);
+});
+
+// El contenido del currículum vive en el dispositivo cuando no cabe
+// en la cuenta (que entonces guarda solo el nombre).
+
+test('sincronizar no vacía el currículum del dispositivo cuando la cuenta solo guarda su nombre', async () => {
+  const h = makeHarness();
+  serverSnapshotOfA(h, [], '2026-12-22 10:00:00');
+  (h.server.get(A.id) as ServerProgress).cv = { cvFile: { fileName: 'cv.pdf', fileContent: '' }, cvAnalysis: null };
+  registerLocal(h, A.id, A.firstName, A.whatsapp);
+  h.dispatch(saveCV({ fileName: 'cv.pdf', fileContent: 'data:application/pdf;base64,AAAA' }));
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, A_CONTACTS);
+  assert.equal(h.state.personal.cvFile?.fileContent, 'data:application/pdf;base64,AAAA');
+});
+
+test('el currículum de otra sesión en el dispositivo nunca rellena el de esta cuenta', async () => {
+  const h = makeHarness();
+  serverSnapshotOfA(h, [], '2026-12-22 10:00:00');
+  (h.server.get(A.id) as ServerProgress).cv = { cvFile: { fileName: 'cv.pdf', fileContent: '' }, cvAnalysis: null };
+  // Mismo nombre de archivo, pero el estado local es de C.
+  registerLocal(h, C.id, C.firstName, C.whatsapp);
+  h.dispatch(saveCV({ fileName: 'cv.pdf', fileContent: 'data:application/pdf;base64,DE-C' }));
+  await h.sync.sync(tokenFor(A.id), A.id, A.contactKey, A_CONTACTS);
+  assert.equal(h.state.personal.firstName, A.firstName);
+  assert.equal(h.state.personal.cvFile?.fileContent, '');
 });

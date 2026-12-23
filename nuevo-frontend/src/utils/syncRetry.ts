@@ -60,26 +60,10 @@ export function emptyStreak(): SyncStreak {
 }
 
 /**
- * EV-36: ¿la sesión de cuenta sigue sin resolver? Es el estado
- * que bloquea la puerta de ProtectedRoute: sin identidad
- * verificada con la cuenta del token cargada no se renderiza
- * nada de la evaluación, y ese estado debe entrar siempre en la
- * maquinaria de reintentos/terminal, también cuando syncPending
- * vale false.
- */
-export function isSessionUnresolved(input: {
-  isAccountSession: boolean;
-  identityVerified: boolean;
-  accountMatches: boolean;
-}): boolean {
-  return input.isAccountSession && !(input.identityVerified && input.accountMatches);
-}
-
-/**
  * EV-37 (segunda cuenta colgada, E2E 2026-12-22): la puerta de
- * ProtectedRoute bloquea por más estados de los que cubría
- * isSessionUnresolved: también con authLoading o syncPending en
- * true aunque la identidad esté verificada y la cuenta coincida.
+ * ProtectedRoute bloquea con identidad sin verificar o cuenta sin
+ * cargar, y también con authLoading o syncPending en true aunque
+ * la identidad esté verificada y la cuenta coincida.
  * Esos estados quedaban fuera de la maquinaria de
  * reintentos/terminal: spinner sin salida por construcción. La
  * maquinaria se gobierna ahora por «puerta bloqueada», la unión
@@ -207,4 +191,19 @@ export function resetStreakForRetry(sub: string, now: number): SyncStreak {
 /** ¿Debe programarse otro reintento automático? */
 export function shouldScheduleSyncRetry(streak: SyncStreak, unresolved: boolean): boolean {
   return unresolved && !streak.failed;
+}
+
+/**
+ * Espera antes de reintentar un guardado que falló: 5 s, 10 s, 20 s,
+ * 40 s y, desde ahí, un minuto. Crece para no insistir contra un
+ * servidor caído y nunca deja de intentarlo mientras la página siga
+ * abierta. Al recuperar la conexión o volver a la pestaña se
+ * reintenta al momento, sin esperar.
+ */
+export const UPLOAD_RETRY_BASE_MS = 5000;
+export const UPLOAD_RETRY_MAX_MS = 60000;
+
+export function uploadRetryDelay(failures: number): number {
+  const attempt = Math.max(1, Math.floor(failures));
+  return Math.min(UPLOAD_RETRY_MAX_MS, UPLOAD_RETRY_BASE_MS * 2 ** Math.min(attempt - 1, 10));
 }

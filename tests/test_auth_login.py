@@ -5,8 +5,6 @@ from datetime import datetime, timedelta, timezone
 
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-local-tests-only")
 os.environ["APP_ENV"] = "development"
-os.environ["ADMIN_TOKEN"] = "test-admin-token"
-os.environ["VITE_TEAMWORKZ_WHATSAPP"] = "34600000000"
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 
@@ -373,7 +371,7 @@ def test_codigo_recuperacion_incorrecto_y_limite_intentos():
         assert resp.status_code == 401
     # Con el límite alcanzado ni el código bueno entra esta hora.
     engine = acc.get_engine()
-    account = acc.find_account_by_contact(engine, "ana@correo.com", "")
+    account = acc.find_account_by_email(engine, "ana@correo.com")
     assert account["recovery_attempts"] >= 10
 
 
@@ -432,31 +430,17 @@ def test_sin_smtp_en_produccion_503(monkeypatch):
 def test_ddl_compatible_mysql_tidb():
     """MySQL/TiDB rechaza TEXT en claves sin longitud: el DDL debe usar
     VARCHAR en columnas indexadas y LONGTEXT para JSON en MySQL."""
-    executed = []
-
-    class FakeConn:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def execute(self, stmt):
-            executed.append(str(stmt))
-
-    class FakeEngine:
-        class dialect:
-            name = "mysql"
-
-        def begin(self):
-            return FakeConn()
-
-    acc._ensure_tables(FakeEngine())
-    ddl = " ".join(executed)
+    ddl = " ".join(acc.table_statements("mysql"))
     assert "TEXT PRIMARY KEY" not in ddl
     assert "TEXT UNIQUE" not in ddl
     assert "VARCHAR(64) PRIMARY KEY" in ddl
     assert "LONGTEXT" in ddl
+    assert "INSERT IGNORE" not in ddl
+    # Todas las tablas que usa la API se crean solas, también las de informes.
+    for table in ("accounts", "login_codes", "account_progress", "users",
+                  "employability_reports", "user_consents", "feedback_ia"):
+        assert f"CREATE TABLE IF NOT EXISTS {table} " in ddl
+    assert "LONGTEXT" not in " ".join(acc.table_statements("sqlite"))
 
 
 # EV-27: defensa en servidor contra snapshots de otra cuenta y
@@ -593,15 +577,16 @@ def test_analyze_con_preferencias_ajenas_422():
                                           "fullName": "Luis Prueba"})},
     )
     assert foreign.status_code == 422, foreign.text
-    # Con las preferencias propias pasa la identidad (falla después
-    # por falta de PDF, no por identidad).
+    # Con las preferencias propias pasa la identidad; el CV es
+    # opcional, así que el informe se genera sin él.
     own = client.post(
         "/api/analyze", headers=auth_headers(ana["access_token"]),
         data={"game_results": "{}",
               "preferences": _json.dumps({"email": "ana@correo.com", "whatsapp": "",
                                           "fullName": "Ana Prueba"})},
     )
-    assert own.status_code == 400, own.text
+    assert own.status_code == 200, own.text
+    assert own.json()["report"]["analisis_cv"] is None
 
 
 def test_export_pdf_exige_sesion_e_informe_de_la_cuenta():
@@ -657,12 +642,12 @@ def _engine():
 def test_limite_codigos_retry_after_real_decrece():
     register("ana@correo.com")
     engine = _engine()
-    contact_key = acc.contact_key_for("ana@correo.com", "")
+    contact_key = acc.contact_key_for("ana@correo.com")
     # 5 códigos en la ventana; el más antiguo hace 50 minutos.
     _seed_login_codes(engine, contact_key, [50, 40, 30, 20, 10])
     blocked = request_code({"email": "ana@correo.com"})
     assert blocked.status_code == 429
-    message = blocked.json()["detail"]["errors"]["contact"]
+    message = blocked.json()["errors"]["contact"]
     assert message == "Espera 10 minutos antes de pedir otro código."
     # Al envejecer el más antiguo a 58 minutos, la espera baja a 2.
     with engine.begin() as conn:
@@ -672,14 +657,14 @@ def test_limite_codigos_retry_after_real_decrece():
         )
     blocked2 = request_code({"email": "ana@correo.com"})
     assert blocked2.status_code == 429
-    message2 = blocked2.json()["detail"]["errors"]["contact"]
+    message2 = blocked2.json()["errors"]["contact"]
     assert message2 == "Espera 2 minutos antes de pedir otro código."
 
 
 def test_limite_codigos_retry_after_directo():
     register("ana@correo.com")
     engine = _engine()
-    contact_key = acc.contact_key_for("ana@correo.com", "")
+    contact_key = acc.contact_key_for("ana@correo.com")
     _seed_login_codes(engine, contact_key, [45, 35, 25, 15, 5])
     retry_after = None
     try:

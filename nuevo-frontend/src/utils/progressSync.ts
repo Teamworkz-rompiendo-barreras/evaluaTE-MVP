@@ -6,7 +6,7 @@
  * con PUT /api/progress (debounce en AuthContext).
  */
 import type { AppDispatch, RootState } from '../app/store';
-import { hydratePersonalState } from '../features/personal/personalSlice';
+import { hasJobPreferences, hydratePersonalState } from '../features/personal/personalSlice';
 import type { PersonalState } from '../features/personal/personalSlice';
 import { hydrateGameState } from '../features/games/gameSlice';
 import { hydrateProgressState } from '../features/progress/progressSlice';
@@ -77,6 +77,14 @@ export interface HydrateOptions {
     PersonalState,
     'sessionId' | 'contactKey' | 'firstName' | 'lastName' | 'email' | 'whatsapp' | 'dataConsent'
   > & Partial<Pick<PersonalState, 'jobPreferences' | 'workMode' | 'availability' | 'startDate'>>;
+  /**
+   * Currículum que hay en este dispositivo, solo si el estado local
+   * es de esta misma cuenta. La cuenta no guarda el contenido de los
+   * documentos que no caben (solo el nombre): al sincronizar, ese
+   * nombre sin contenido sustituía al documento recién elegido y el
+   * informe se generaba sin CV.
+   */
+  localCvFile?: PersonalState['cvFile'];
 }
 
 const CONTACT_FIELDS = ['firstName', 'lastName', 'email', 'whatsapp'] as const;
@@ -188,6 +196,22 @@ export function assessSnapshotIdentity(
   // los canales de la cuenta.
   if (snapSessionId.startsWith('acc_') && snapSessionId !== accountId) return 'foreign';
   return 'unverified';
+}
+
+/**
+ * El currículum que queda tras sincronizar. Manda el de la cuenta,
+ * salvo cuando solo trae el nombre y este dispositivo tiene el
+ * contenido de ese mismo documento: entonces se conserva el local.
+ */
+export function mergeCvFile(
+  serverCv: PersonalState['cvFile'],
+  localCv: PersonalState['cvFile'],
+): PersonalState['cvFile'] {
+  if (!serverCv || typeof serverCv.fileName !== 'string') return null;
+  if (!serverCv.fileContent && localCv?.fileContent && localCv.fileName === serverCv.fileName) {
+    return localCv;
+  }
+  return serverCv;
 }
 
 export interface HydrateResult {
@@ -306,17 +330,8 @@ export function hydrateFromServer(
       // campo estaba vacío. Como con el contacto, las
       // preferencias propias rellenan huecos del snapshot; nunca
       // sustituyen unas preferencias que el servidor ya trae.
-      const serverPrefs = personal['jobPreferences'];
-      const serverPrefsEmpty = typeof serverPrefs === 'string'
-        ? serverPrefs.trim() === ''
-        : !(serverPrefs && typeof serverPrefs === 'object' &&
-            Array.isArray((serverPrefs as { areas?: unknown }).areas) &&
-            ((serverPrefs as { areas: unknown[] }).areas[0] as string | undefined)?.trim());
       const localPrefs = localPersonal.jobPreferences;
-      const localPrefsFilled = typeof localPrefs === 'string'
-        ? localPrefs.trim() !== ''
-        : Boolean(localPrefs?.areas?.[0]?.trim());
-      if (serverPrefsEmpty && localPrefsFilled) {
+      if (!hasJobPreferences(personal['jobPreferences']) && hasJobPreferences(localPrefs)) {
         personal['jobPreferences'] = localPrefs;
         // Modalidad, disponibilidad e incorporación viajan con el
         // tipo de trabajo del mismo envío del paso 2.
@@ -341,7 +356,7 @@ export function hydrateFromServer(
 
   dispatch(hydratePersonalState({
     ...personal,
-    cvFile: data.cv?.cvFile ?? null,
+    cvFile: mergeCvFile(data.cv?.cvFile ?? null, options.localCvFile ?? null),
     cvAnalysis: (data.cv?.cvAnalysis as never) ?? undefined,
     report: (data.report as never) ?? undefined,
   } as never));

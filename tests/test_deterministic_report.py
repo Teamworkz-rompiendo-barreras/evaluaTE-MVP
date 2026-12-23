@@ -1,11 +1,5 @@
-"""Regresión del motor de informes SIN IA (backend/deterministic_report.py).
-
-Este motor es el que genera el informe por defecto (ENABLE_AI_REPORT no
-está activado): debe funcionar siempre, sin red, sin claves de API y sin
-lanzar excepciones, produciendo una estructura compatible con
-backend/new_report_schema.py (Chunk1Base + Chunk2Competencias + Chunk3Accion)
-y con lo que consume backend/pdf_service.py para el PDF exportable.
-"""
+"""Informe de empleabilidad con reglas fijas (backend/deterministic_report.py):
+se genera siempre, sin red ni claves, y con textos coherentes con cada banda."""
 from io import BytesIO
 
 from reportlab.pdfgen import canvas
@@ -194,8 +188,8 @@ def test_competencias_get_rich_specific_content_and_categories():
         candidate_name="Test",
     )
     categorias = {cat["categoria"] for cat in report["perfil_competencias"]}
-    assert "Competencias Interpersonales y Sociales" in categorias
-    assert "Competencias Intrapersonales y Adaptativas" in categorias
+    assert "Competencias interpersonales y sociales" in categorias
+    assert "Competencias intrapersonales y adaptativas" in categorias
     empatia = next(
         c for cat in report["perfil_competencias"] for c in cat["competencias"] if c["nombre"] == "Empatía"
     )
@@ -244,7 +238,7 @@ def test_pivot_roles_and_tools_are_specific_to_the_sector():
         candidate_name="Test",
     )
     titulos = [r["titulo"] for r in report["roles_recomendados"]]
-    assert any("Belleza" in t or "Beauty" in t or "Cosmética" in t or "Estética" in t for t in titulos)
+    assert any("belleza" in t.lower() or "cosmética" in t.lower() or "estética" in t.lower() for t in titulos)
     herramientas = [h["nombre"] for h in report["herramientas_recomendadas"]]
     assert any("Perfect Corp" in h or "YouCam" in h for h in herramientas)
 
@@ -341,10 +335,8 @@ def test_entrevista_uses_star_structure_and_real_cv_anchor_when_available():
     top = next(r for r in report["resultados_juegos"] if r["juego"] == "Liderazgo")
     assert "STAR" in top["aplicacion_entrevista"]
     assert "Barco Aberto" in top["aplicacion_entrevista"] or "gerente" in top["aplicacion_entrevista"].lower()
-    # Todo el cuerpo del informe va en 3a persona/impersonal (el tuteo se
-    # reserva solo para el veredicto final) -- regresion real: el anclaje
-    # de CV se escribio en tuteo ("tu etapa") rompiendo esa consistencia.
-    assert "tu etapa" not in top["aplicacion_entrevista"]
+    # Todo el informe habla de tú, también el dato tomado del CV.
+    assert "tu etapa" in top["aplicacion_entrevista"]
 
 
 def test_does_not_overclaim_strength_when_all_skills_are_mediocre():

@@ -2,39 +2,34 @@ import {
   createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode,
 } from 'react';
 import { useDispatch, useStore } from 'react-redux';
+import type { UnknownAction } from '@reduxjs/toolkit';
 import type { AppDispatch, RootState } from '../app/store';
-import { persistor } from '../app/store';
-import { resetPersonalState, saveContact, startSession } from '../features/personal/personalSlice';
-import { resetGameState } from '../features/games/gameSlice';
-import { resetProgressState } from '../features/progress/progressSlice';
+import { saveContact, startSession } from '../features/personal/personalSlice';
 import {
-  AUTH_CHANGED_EVENT, TOKEN_KEY, clearDeviceEvaluationData, clearToken,
-  clearWhatsAppVerification, contactKeyFor, getStoredToken, getTokenInfo, storeToken,
+  AUTH_CHANGED_EVENT, TOKEN_KEY, clearToken, contactKeyFor, getStoredToken, getTokenInfo, storeToken,
 } from '../utils/session';
+import { apiFetch } from '../utils/api';
+import { resetEvaluationState, wipeLocalEvaluation } from '../utils/evaluationReset';
 import { createAccountSync } from '../utils/accountSync';
-import type { AccountSync } from '../utils/accountSync';
+import type { AccountSync, UploadOutcome } from '../utils/accountSync';
 import type { ServerProgress } from '../utils/progressSync';
 import {
   SYNC_RETRY_DELAY_MS, checkStreakDeadline, emptyStreak, isGateBlocked,
   parsePersistedStreak, recordUnresolvedPass, recordVerified,
-  resetStreakForRetry, restoreStreak, serializeStreak, shouldScheduleSyncRetry,
+  resetStreakForRetry, restoreStreak, serializeStreak, shouldScheduleSyncRetry, uploadRetryDelay,
 } from '../utils/syncRetry';
 import type { SyncStreak } from '../utils/syncRetry';
 import {
   ACCOUNT_STORAGE_KEY, knownAccountForToken, parseKnownAccount, serializeKnownAccount,
 } from '../utils/accountSession';
+import type { KnownAccount } from '../utils/accountSession';
 import { accountContactToSeed } from '../utils/registrationResume';
 
-export interface Account {
-  id: string;
-  email: string | null;
-  whatsapp: string | null;
-  firstName: string | null;
-  lastName: string | null;
-  /** Cuenta antigua solo-WhatsApp: debe añadir su correo. */
-  needsEmailMigration?: boolean;
-  hasRecoveryCode?: boolean;
-}
+/** Cuenta de la sesión, tal como la confirma el servidor. */
+export type Account = KnownAccount;
+
+/** Estado del guardado del progreso en la cuenta. */
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
 interface AuthState {
   account: Account | null;
@@ -80,6 +75,12 @@ interface AuthState {
    */
   saveError: boolean;
   /**
+   * Estado del guardado en la cuenta: sin cambios todavía, guardando,
+   * guardado o con error (se reintenta solo, cada vez más espaciado,
+   * y al recuperar la conexión).
+   */
+  saveStatus: SaveStatus;
+  /**
    * EV-33: sincroniza ahora con la cuenta (refresca /me para
    * conocer sus canales) y devuelve true si la recuperación
    * quedó completada (el servidor ya guarda el estado propio).
@@ -96,15 +97,18 @@ interface AuthState {
    */
   adoptAccount: (account: Account) => void;
   signIn: (token: string, account: Account) => Promise<void>;
-  signOut: () => Promise<void>;
+  /**
+   * Cierra la sesión y borra la evaluación de este dispositivo. Antes
+   * intenta un último guardado: si quedan cambios que la cuenta no ha
+   * recibido, no borra nada y devuelve false, salvo con `force`.
+   */
+  signOut: (opts?: { force?: boolean }) => Promise<boolean>;
   /**
    * EV-32: invalida la sincronización del token indicado tras
    * borrar los datos de su cuenta: ningún PUT tardío recrea el
    * snapshot borrado y la cuenta renace limpia al volver.
    */
   invalidateSyncToken: (token: string) => void;
-  // Compatibilidad con código anterior.
-  session: { user: { email: string } } | null;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -137,37 +141,23 @@ function readUnsavedMark(accountId: string): number | null {
   }
 }
 
-async function apiFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
-  // EV-35: ninguna petición de sesión espera para siempre. Una
-  // función en frío que no responde dejaba la sincronización
-  // pendiente sin salida; con límite de tiempo, el fallo entra
-  // en el bucle acotado de reintentos y, si persiste, en el
-  // estado terminal con reintento manual.
-  const controller = new AbortController();
-  // EV-38: 12 s, no 20. Una invocación serverless colgada (BD
-  // saturada) retenía el pase y, con el single-flight de load(),
-  // también todos los reintentos: abortar antes deja que el
-  // siguiente pase caiga en una instancia sana.
-  const timer = window.setTimeout(() => controller.abort(), 12000);
-  try {
-    return await fetch(path, {
-      ...init,
-      // EV-40: las respuestas de sesión nunca salen de la caché
-      // del navegador. La cabecera pública de vercel.json hacía
-      // que GET /api/progress de una cuenta se sirviera a la
-      // siguiente sesión en el mismo dispositivo (la clave de
-      // caché es la URL, no el token): tras recuperarse C, A
-      // recibió el snapshot cacheado de C y cayó en falsa
-      // recuperación. Servidor y vercel.json ya dicen no-store;
-      // esto lo garantiza también desde el cliente.
-      cache: 'no-store',
-      signal: init.signal ?? controller.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
-    });
-  } finally {
-    window.clearTimeout(timer);
-  }
+// EV-35/EV-38: ninguna petición de sesión espera para siempre, y el
+// límite es de 12 s (no los 20 generales): una invocación colgada
+// retenía el pase y, con el single-flight de load(), también los
+// reintentos; abortar antes deja que el siguiente caiga en una
+// instancia sana. EV-40: nunca desde la caché (lo garantiza apiFetch).
+const SESSION_TIMEOUT_MS = 12000;
+
+function sessionFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
+  return apiFetch(path, { ...init, token, timeoutMs: SESSION_TIMEOUT_MS });
 }
+
+// Con la pestaña a la vista, no se vuelve a pedir el progreso a la
+// cuenta más de una vez cada medio minuto.
+const RESYNC_MIN_GAP_MS = 30000;
+// Margen para que la otra pestaña termine de guardar en la cuenta
+// (espera 2 s de calma antes de subir).
+const RESYNC_AFTER_OTHER_TAB_MS = 4000;
 
 /** contactKey de la cuenta según /api/auth/me; undefined sin contacto. */
 function accountContactKeyOf(acc: Account | null | undefined): string | undefined {
@@ -212,35 +202,6 @@ function readKnownAccount(sub: string): Account | null {
   }
 }
 
-/**
- * EV-27: ¿queda datos de la evaluación en persist:root? Tras el
- * logout se comprueba antes de navegar: redux-persist puede
- * reescribir la clave entre el borrado y el purge si un dispatch
- * llega tarde, y otra pestaña podría rehidratarlos.
- */
-function persistedEvaluationDataRemains(): boolean {
-  try {
-    const raw = localStorage.getItem('persist:root');
-    if (!raw) return false;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const parseSlice = (value: unknown): Record<string, unknown> => {
-      if (typeof value !== 'string') return {};
-      try { return JSON.parse(value) as Record<string, unknown>; } catch { return {}; }
-    };
-    const personal = parseSlice(parsed['personal']);
-    const progress = parseSlice(parsed['progress']);
-    const completed = progress['completedGames'];
-    return Boolean(
-      personal['firstName'] ||
-      personal['sessionId'] ||
-      personal['report'] ||
-      (Array.isArray(completed) && completed.length > 0),
-    );
-  } catch {
-    return true;
-  }
-}
-
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const dispatch = useDispatch<AppDispatch>();
   const store = useStore<RootState>();
@@ -253,6 +214,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [syncPending, setSyncPending] = useState(false);
   const [identityVerified, setIdentityVerified] = useState(false);
   const [saveError, setSaveError] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   // EV-35/EV-36: estado terminal de la sincronización. La racha
   // de sesión sin resolver vive en un ref (los pases async la
   // actualizan sin depender de closures) y una versión en estado
@@ -314,14 +276,35 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // hidratación, una sola sync por token y guardas estrictas de
   // identidad (ver utils/accountSync).
   const accountSyncRef = useRef<AccountSync | null>(null);
+  // Cambios de estado que hace la propia sincronización (cargar lo de
+  // la cuenta, descartar lo ajeno): no son trabajo nuevo de la persona
+  // y no deben anunciarse como «guardando».
+  const syncDispatchDepthRef = useRef(0);
+  // Pide un guardado inmediato al efecto de subida, si está montado.
+  const flushNowRef = useRef<(() => void) | null>(null);
+  // Última vez que se pidió el progreso a la cuenta, y si otra pestaña
+  // de este navegador ha guardado desde entonces.
+  const lastResyncRef = useRef(0);
+  const otherTabSavedRef = useRef(false);
   if (!accountSyncRef.current) {
+    const asSync = <T,>(run: () => T): T => {
+      syncDispatchDepthRef.current += 1;
+      try { return run(); } finally { syncDispatchDepthRef.current -= 1; }
+    };
+    // EV-38: un 401 no es un fallo que reintentar hasta agotar los
+    // intentos: la sesión caducó o ya no vale. Se retira el token y
+    // load() deja la sesión cerrada con el aviso de caducada. Lo
+    // guardado en el dispositivo se conserva y sube al volver a entrar.
+    const expireSession = (tok: string) => {
+      if (getStoredToken() !== tok) return;
+      setExpired(true);
+      clearToken();
+    };
     accountSyncRef.current = createAccountSync({
       fetchProgress: async (tok) => {
         try {
-          const resp = await apiFetch('/api/progress', tok);
-          // EV-38: un 401 no es un fallo transitorio que reintentar
-          // hasta el terminal: la sesión caducó o no es válida.
-          if (resp.status === 401) setExpired(true);
+          const resp = await sessionFetch('/api/progress', tok);
+          if (resp.status === 401) expireSession(tok);
           if (!resp.ok) return null;
           return (await resp.json()) as ServerProgress;
         } catch {
@@ -331,48 +314,37 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       putProgress: async (tok, snapshot) => {
         try {
           const body = JSON.stringify(snapshot);
-          const resp = await apiFetch('/api/progress', tok, {
+          const resp = await sessionFetch('/api/progress', tok, {
             method: 'PUT', body,
             // keepalive deja terminar el guardado aunque la página se
             // cierre o recargue. El navegador lo limita a 64 KB.
             keepalive: body.length < 60_000,
           });
-          if (resp.status === 401) setExpired(true);
+          if (resp.status === 401) expireSession(tok);
           return resp.ok;
         } catch {
           return false;
         }
       },
-      dispatch,
+      dispatch: ((action: UnknownAction) => asSync(() => dispatch(action))) as AppDispatch,
       getState: () => store.getState(),
-      resetLocalEvaluation: () => {
-        dispatch(resetPersonalState());
-        dispatch(resetGameState());
-        dispatch(resetProgressState());
-        clearWhatsAppVerification();
-      },
+      resetLocalEvaluation: () => asSync(() => resetEvaluationState(dispatch)),
       unsavedLocalSince: readUnsavedMark,
       // EV-30: adopta el estado local como de la cuenta cuando
       // su contacto coincide con ella (recuperación: el paso 1
       // recién enviado puede traer un sessionId aún no adoptado).
       adoptLocalIdentity: (accountId: string) => {
         const p = store.getState().personal;
-        dispatch(startSession({
+        asSync(() => dispatch(startSession({
           sessionId: accountId,
           contactKey: contactKeyFor(p.email ?? '', p.whatsapp ?? ''),
-        }));
+        })));
       },
     });
   }
   const accountSync = accountSyncRef.current;
 
   const syncFromServer = useCallback(async (tok: string, acc?: Account | null) => {
-    // EV-34: la página del equipo (/equipo/confirmar) no es una
-    // sesión de candidatura: su pestaña no sincroniza ni
-    // hidrata estado de ninguna cuenta. En la E2E esa pestaña
-    // permanecía abierta con su propio AuthContext y podía
-    // reescribir persist:root con una hidratación tardía.
-    if (window.location.pathname.startsWith('/equipo/')) return;
     const accountId = getTokenInfo(tok)?.sub || acc?.id;
     if (!accountId) return;
     // EV-36: solo el pase más reciente aplica su resultado. Un
@@ -395,6 +367,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // persist:root tras un logout cuya limpieza otra pestaña
     // deshizo): nunca debe verse bajo esta sesión.
     accountSync.dropForeignLocalState(accountId, accountContactKeyOf(ownAccount), accountContactsOf(ownAccount));
+    lastResyncRef.current = Date.now();
     await accountSync.sync(tok, accountId, accountContactKeyOf(ownAccount), accountContactsOf(ownAccount));
     if (run !== syncRunRef.current) return;
     // EV-37: un pase de un token que ya no es el de la sesión
@@ -454,11 +427,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
     const loadSeq = ++loadSeqRef.current;
     const promise = (async () => {
-      // EV-34: la pestaña del equipo no carga sesión de candidatura.
-      if (window.location.pathname.startsWith('/equipo/')) {
-        setSyncPending(false); setIdentityVerified(false); setLoading(false);
-        return;
-      }
       const tok = getStoredToken();
       const info = getTokenInfo(tok);
       if (!tok || !info) {
@@ -524,7 +492,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         // obsoletos): se refresca /me como antes de EV-39.
       }
       try {
-        const resp = await apiFetch('/api/auth/me', tok);
+        const resp = await sessionFetch('/api/auth/me', tok);
         if (resp.status === 401) {
           clearToken();
           accountSync.reset();
@@ -590,17 +558,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // error honesto con reintento manual, nunca espera eterna ni
   // datos sin verificar.
   const tokenInfo = getTokenInfo(token);
+  const tokenSub = tokenInfo?.sub ?? null;
+  const isAccountSession = Boolean(tokenInfo?.isAccount && !tokenInfo.expired);
   // EV-37: la maquinaria se gobierna por la puerta bloqueada
   // completa (loading, syncPending, identidad, cuenta), no solo
   // por identidad sin verificar: todo estado que pinta
   // «Comprobando tu sesión…» entra en la racha y llega al
   // terminal por plazo de reloj.
   const sessionUnresolved = isGateBlocked({
-    isAccountSession: Boolean(tokenInfo?.isAccount && !tokenInfo.expired),
+    isAccountSession,
     loading,
     syncPending,
     identityVerified,
-    accountMatches: Boolean(account && tokenInfo && account.id === tokenInfo.sub),
+    accountMatches: Boolean(account && tokenSub && account.id === tokenSub),
   });
   useEffect(() => {
     if (!sessionUnresolved) {
@@ -610,7 +580,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // parcial. Sin token en estado (primer render tras
       // recargar, antes de load) no se toca la racha persistida:
       // borrarla ahí reiniciaba el plazo en cada recarga.
-      const isAccountSession = Boolean(tokenInfo?.isAccount && !tokenInfo.expired);
       if (isAccountSession &&
           (streakRef.current.unresolvedSince !== null || streakRef.current.failed)) {
         bumpStreak(recordVerified(streakRef.current, streakRef.current.sub ?? ''));
@@ -620,8 +589,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // Puerta bloqueada sin racha marcada (p. ej. syncPending
     // quedó en true con identidad verificada): la racha arranca
     // ahora, restaurando el inicio persistido si lo hay.
-    if (streakRef.current.unresolvedSince === null && !streakRef.current.failed && tokenInfo?.sub) {
-      bumpStreak(restoredStreakFor(tokenInfo.sub));
+    if (streakRef.current.unresolvedSince === null && !streakRef.current.failed && tokenSub) {
+      bumpStreak(restoredStreakFor(tokenSub));
       return;
     }
     if (!shouldScheduleSyncRetry(streakRef.current, sessionUnresolved)) return;
@@ -654,7 +623,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       void load();
     }, SYNC_RETRY_DELAY_MS);
     return () => { window.clearTimeout(t); window.clearInterval(watchdog); };
-  }, [sessionUnresolved, syncFailed, streakVersion, token, tokenInfo?.sub, load, bumpStreak, restoredStreakFor]);
+  }, [sessionUnresolved, isAccountSession, syncFailed, streakVersion, token, tokenSub, load, bumpStreak, restoredStreakFor]);
 
   // EV-36: al volver la pestaña a visible o recuperar el foco, el
   // plazo se comprueba y se reintenta al momento: la persona que
@@ -710,22 +679,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // y puede reescribirla tras el logout.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      // EV-34: la pestaña del equipo no reacciona a la sesión de
-      // candidatura (ni navega a /acceso ni toca su estado).
-      if (window.location.pathname.startsWith('/equipo/')) return;
       if (e.key !== TOKEN_KEY) return;
       if (!e.newValue) {
         // EV-32: el token retirado (cierre o borrado en otra
         // pestaña) no vuelve a sincronizar desde esta pestaña.
         if (e.oldValue) accountSync.invalidateToken(e.oldValue);
         accountSync.reset();
-        dispatch(resetPersonalState());
-        dispatch(resetGameState());
-        dispatch(resetProgressState());
-        clearWhatsAppVerification();
+        resetEvaluationState(dispatch);
         loadedSubRef.current = null;
         knownAccountRef.current = null;
-        persistKnownAccount(null);
         bumpStreak(emptyStreak());
         setAccount(null);
         setToken(null);
@@ -733,19 +695,21 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setRecoveryNeeded(false);
         setSyncPending(false);
         setIdentityVerified(false);
+        setSaveError(false);
+        setSaveStatus('idle');
         void (async () => {
-          try {
-            await persistor.flush();
-            await persistor.purge();
-            // EV-29: sin más escrituras de persistencia en esta
-            // pestaña hasta la recarga (una hidratación tardía no
-            // debe reescribir persist:root tras el purge).
-            persistor.pause();
-          } catch { /* ignore */ }
-          clearDeviceEvaluationData();
-          if (persistedEvaluationDataRemains()) {
-            try { localStorage.removeItem('persist:root'); } catch { /* ignore */ }
+          // Si entretanto la otra pestaña ha abierto otra sesión, lo
+          // guardado ya es suyo: no se borra, se carga. Se mira solo
+          // el almacenamiento compartido: la copia del token que
+          // guarda esta pestaña es justo la de la sesión cerrada.
+          let reopened = false;
+          try { reopened = Boolean(localStorage.getItem(TOKEN_KEY)); } catch { /* sin almacenamiento */ }
+          if (reopened) {
+            void load();
+            return;
           }
+          persistKnownAccount(null);
+          await wipeLocalEvaluation();
           if (window.location.pathname !== '/acceso') {
             window.location.assign('/acceso');
           }
@@ -767,72 +731,186 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // Guardado con debounce de los cambios locales en la cuenta.
   // EV-27: el coordinador aplica la barrera de hidratación y la
   // guarda estricta de identidad antes de cualquier PUT.
+  const accountId = account?.id ?? null;
   useEffect(() => {
-    if (!token || !account) return;
+    if (!token || !accountId) return;
     // EV-34: token y cuenta deben ser de la misma cuenta; un
     // emparejamiento transitorio (token nuevo, cuenta vieja)
     // nunca programa subidas.
-    if (getTokenInfo(token)?.sub !== account.id) return;
+    if (getTokenInfo(token)?.sub !== accountId) return;
     let timer: number | undefined;
+    let retryTimer: number | undefined;
     let pendingSince = 0;
+    let failures = 0;
+    let uploading = false;
+    let uploadAgain = false;
+    let disposed = false;
+    const hasPending = () => timer !== undefined || retryTimer !== undefined;
     const flush = () => {
-        window.clearTimeout(timer);
-        timer = undefined;
-        pendingSince = 0;
-        // EV-37: una subida programada por la cuenta anterior no
-        // se ejecuta ni aplica estados sobre la sesión actual:
-        // su uploadIfAllowed cambiaría la cuenta activa del
-        // coordinador e invalidaría la sincronización en vuelo
-        // de la segunda cuenta.
-        if (getStoredToken() !== token) return;
-        void accountSync.uploadIfAllowed(token, account.id).then((outcome) => {
-          if (getStoredToken() !== token) return;
-          setRecoveryNeeded(accountSync.isRecoveryFor(account.id));
-          const verified = accountSync.isIdentityVerifiedFor(account.id);
-          setIdentityVerified(verified);
-          if (!verified) setSyncPending(true);
-          // EV-37: la racha se cierra cuando la puerta se abre
-          // (efecto de puerta bloqueada), no por una subida
-          // parcial que podría reiniciar el plazo en bucle.
-          // EV-33: un fallo de subida se muestra; antes quedaba
-          // en silencio y la persona solo lo descubría al volver
-          // y encontrar su evaluación sin guardar.
-          if (outcome === 'failed') setSaveError(true);
-          else if (outcome === 'uploaded' || outcome === 'unchanged') {
-            setSaveError(false);
-            // Guardado confirmado y sin cambios nuevos esperando.
-            if (timer === undefined) clearUnsavedMark();
-          }
-        });
-    };
-    const unsubscribe = store.subscribe(() => {
       window.clearTimeout(timer);
+      window.clearTimeout(retryTimer);
+      timer = undefined;
+      retryTimer = undefined;
+      pendingSince = 0;
+      // EV-37: una subida programada por la cuenta anterior no
+      // se ejecuta ni aplica estados sobre la sesión actual:
+      // su uploadIfAllowed cambiaría la cuenta activa del
+      // coordinador e invalidaría la sincronización en vuelo
+      // de la segunda cuenta.
+      if (getStoredToken() !== token) return;
+      // Una sola subida a la vez: dos en vuelo pueden llegar al
+      // servidor en orden inverso y dejar guardado el estado viejo.
+      if (uploading) {
+        uploadAgain = true;
+        return;
+      }
+      uploading = true;
+      void accountSync.uploadIfAllowed(token, accountId).catch((): UploadOutcome => 'failed').then((outcome) => {
+        uploading = false;
+        if (getStoredToken() !== token) return;
+        setRecoveryNeeded(accountSync.isRecoveryFor(accountId));
+        const verified = accountSync.isIdentityVerifiedFor(accountId);
+        setIdentityVerified(verified);
+        if (!verified) setSyncPending(true);
+        // EV-37: la racha se cierra cuando la puerta se abre
+        // (efecto de puerta bloqueada), no por una subida
+        // parcial que podría reiniciar el plazo en bucle.
+        if (outcome === 'failed') {
+          // EV-33: un fallo de subida se muestra. Y se reintenta
+          // solo, cada vez más espaciado: antes no se volvía a
+          // intentar hasta el siguiente cambio, y quien terminaba
+          // su última actividad sin conexión se quedaba sin guardar.
+          failures += 1;
+          setSaveError(true);
+          setSaveStatus('error');
+          if (!disposed && timer === undefined) {
+            retryTimer = window.setTimeout(flush, uploadRetryDelay(failures));
+          }
+        } else if (outcome === 'uploaded' || outcome === 'unchanged') {
+          failures = 0;
+          setSaveError(false);
+          // Guardado confirmado y sin cambios nuevos esperando.
+          if (timer === undefined && !uploadAgain) {
+            clearUnsavedMark();
+            setSaveStatus((current) => (current === 'idle' ? 'idle' : 'saved'));
+          }
+        }
+        if (uploadAgain && !disposed) {
+          uploadAgain = false;
+          flush();
+        }
+      });
+    };
+    flushNowRef.current = flush;
+    let seen = store.getState();
+    const unsubscribe = store.subscribe(() => {
+      const state = store.getState();
+      // Solo cuenta lo que cambia en la evaluación; la lectura en voz
+      // alta o una acción que no altera nada no son cambios que subir.
+      const changed = state.personal !== seen.personal || state.game !== seen.game ||
+        state.progress !== seen.progress;
+      seen = state;
+      if (!changed) return;
+      // Lo que mueve la propia sincronización (cargar lo de la cuenta,
+      // descartar lo ajeno) no es trabajo nuevo de la persona.
+      if (syncDispatchDepthRef.current > 0) return;
+      window.clearTimeout(timer);
+      window.clearTimeout(retryTimer);
+      retryTimer = undefined;
       // Espera 2 s de calma, pero nunca más de 10 s desde el primer
       // cambio sin guardar: quien respondía seguido (cada cambio
       // reiniciaba la espera) no llegaba a guardar nada en su cuenta.
       const now = Date.now();
       // Solo cuenta lo que cambia después de sincronizar: lo que el
-      // propio arranque o la carga desde el servidor mueven no es
-      // trabajo nuevo de la persona.
-      if (accountSync.isHydratedFor(account.id)) markUnsaved(account.id);
+      // propio arranque mueve no es trabajo nuevo de la persona.
+      if (accountSync.isHydratedFor(accountId)) {
+        markUnsaved(accountId);
+        setSaveStatus('saving');
+      }
       if (!pendingSince) pendingSince = now;
       timer = window.setTimeout(flush, Math.max(0, Math.min(2000, pendingSince + 10000 - now)));
     });
+    // Un cambio que quedó sin subir de antes (el efecto se rearmó con
+    // un token nuevo, o la página se recargó a medias) se sube ahora.
+    if (accountSync.isHydratedFor(accountId) && readUnsavedMark(accountId) !== null) {
+      timer = window.setTimeout(flush, 2000);
+    }
     // Al ocultar o cerrar la pestaña se guarda al momento lo que
     // estuviera esperando. Sin esto, recargar o cerrar justo después
     // de responder dejaba la cuenta con el estado anterior y, al
     // volver, ese estado sustituía al del dispositivo.
-    const flushIfPending = () => { if (timer !== undefined) flush(); };
-    const onHidden = () => { if (document.visibilityState === 'hidden') flushIfPending(); };
-    document.addEventListener('visibilitychange', onHidden);
+    const flushIfPending = () => { if (hasPending()) flush(); };
+    const onVisibility = () => {
+      // Al ocultar: no esperar. Al volver: no esperar al reintento.
+      if (document.visibilityState === 'hidden') flushIfPending();
+      else if (retryTimer !== undefined) flush();
+    };
+    // Al recuperar la conexión, lo que falló se reintenta ya.
+    const onOnline = () => { if (retryTimer !== undefined) flush(); };
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', flushIfPending);
+    window.addEventListener('online', onOnline);
+    return () => {
+      disposed = true;
+      const pending = hasPending();
+      window.clearTimeout(timer);
+      window.clearTimeout(retryTimer);
+      timer = undefined;
+      retryTimer = undefined;
+      unsubscribe();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flushIfPending);
+      window.removeEventListener('online', onOnline);
+      if (flushNowRef.current === flush) flushNowRef.current = null;
+      // Lo que estaba esperando no se pierde al rearmar el efecto: se
+      // sube ahora si la sesión sigue siendo la misma (tras cerrar
+      // sesión o cambiar de cuenta el token ya es otro y no sube).
+      if (pending) flush();
+    };
+  }, [accountSync, token, accountId, store]);
+
+  // Dos pestañas o dos dispositivos con la misma cuenta: cada guardado
+  // sustituye entero lo que hay en la cuenta, así que una pestaña que
+  // se quedó atrás podía borrar lo hecho en la otra. Al volver a esta
+  // pestaña (o cuando otra guarda en este mismo navegador) se vuelve a
+  // pedir el progreso a la cuenta antes de seguir. Si aquí hay cambios
+  // sin subir, mandan ellos (ver accountSync) y se suben.
+  const resync = useCallback(() => {
+    const tok = getStoredToken();
+    const info = getTokenInfo(tok);
+    if (!tok || !info?.isAccount || info.expired) return;
+    if (!account || account.id !== info.sub) return;
+    // Con la puerta cerrada ya trabaja la maquinaria de reintentos.
+    if (sessionUnresolved || !accountSync.isHydratedFor(info.sub)) return;
+    if (document.visibilityState !== 'visible') return;
+    const now = Date.now();
+    if (!otherTabSavedRef.current && now - lastResyncRef.current < RESYNC_MIN_GAP_MS) return;
+    otherTabSavedRef.current = false;
+    void syncFromServer(tok, account).then(() => {
+      if (getStoredToken() === tok && accountSync.hasUnsyncedChanges(info.sub)) flushNowRef.current?.();
+    });
+  }, [account, accountSync, sessionUnresolved, syncFromServer]);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const onVisibility = () => { if (document.visibilityState === 'visible') resync(); };
+    const onStorage = (e: StorageEvent) => {
+      // Otra pestaña de este navegador ha guardado estado.
+      if (e.key !== 'persist:root' || !e.newValue) return;
+      otherTabSavedRef.current = true;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(resync, RESYNC_AFTER_OTHER_TAB_MS);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', resync);
+    window.addEventListener('storage', onStorage);
     return () => {
       window.clearTimeout(timer);
-      unsubscribe();
-      document.removeEventListener('visibilitychange', onHidden);
-      window.removeEventListener('pagehide', flushIfPending);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', resync);
+      window.removeEventListener('storage', onStorage);
     };
-  }, [accountSync, bumpStreak, token, account, store]);
+  }, [resync]);
 
   // EV-33: sincronización verificada para el paso 1 en
   // recuperación. Refresca /me (los canales de la cuenta deben
@@ -858,7 +936,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       persistKnownAccount(acc);
     } else {
       try {
-        const resp = await apiFetch('/api/auth/me', tok);
+        const resp = await sessionFetch('/api/auth/me', tok);
         if (resp.ok) {
           const data = await resp.json();
           const fresh = data.account as Account;
@@ -899,6 +977,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           // EV-37: la racha se cierra al abrirse la puerta.
           setSyncPending(false);
           setSaveError(false);
+          setSaveStatus('saved');
           return true;
         }
       }
@@ -914,8 +993,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // con la puerta bloqueada y sin maquinaria activa).
     if (!accountSync.isIdentityVerifiedFor(info.sub)) setSyncPending(true);
     setSaveError(true);
+    setSaveStatus('error');
     return false;
-  }, [account, accountSync, bumpStreak, syncFromServer]);
+  }, [account, accountSync, syncFromServer]);
 
   // EV-39: la respuesta del registro (paso 1) ya trae la cuenta
   // confirmada por el servidor. Adoptarla antes de guardar el
@@ -949,7 +1029,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // usa sin duplicar la ráfaga con un /me concurrente.
     knownAccountRef.current = acc;
     persistKnownAccount(acc);
-    storeToken(tok, acc.id);
+    storeToken(tok);
     setToken(tok);
     setAccount(acc);
     setLegacy(false);
@@ -963,21 +1043,33 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     void syncFromServer(tok, acc);
   }, [accountSync, bumpStreak, restoredStreakFor, syncFromServer]);
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (opts?: { force?: boolean }): Promise<boolean> => {
+    // Antes de borrar nada, un último guardado. Cerrar sesión borra la
+    // evaluación de este dispositivo: si la cuenta no ha recibido los
+    // últimos cambios (sin conexión, servidor caído), se perderían sin
+    // aviso. En ese caso no se borra y quien llama decide (`force`).
+    const tok = getStoredToken();
+    const info = getTokenInfo(tok);
+    if (!opts?.force && tok && info?.isAccount && !info.expired) {
+      const outcome = await accountSync.uploadIfAllowed(tok, info.sub).catch((): UploadOutcome => 'failed');
+      const unsynced = outcome === 'failed' ||
+        (outcome === 'blocked-barrier' && accountSync.hasUnsyncedChanges(info.sub));
+      if (unsynced) {
+        setSaveError(true);
+        setSaveStatus('error');
+        return false;
+      }
+    }
     // Cerrar sesión en un dispositivo compartido no debe dejar datos
     // de la evaluación: se borra todo lo local (EV-01). EV-27: se
-    // reinician las refs de sincronización, se vuelca el estado
-    // reiniciado (flush) antes del purge y se comprueba que
-    // persist:root ya no contiene datos de la evaluación.
+    // reinician las refs de sincronización y se vuelca el estado
+    // reiniciado antes de borrar lo persistido.
     accountSync.reset();
     loadedSubRef.current = null;
     knownAccountRef.current = null;
     persistKnownAccount(null);
     clearToken();
-    dispatch(resetPersonalState());
-    dispatch(resetGameState());
-    dispatch(resetProgressState());
-    clearWhatsAppVerification();
+    resetEvaluationState(dispatch);
     setAccount(null);
     setToken(null);
     setLegacy(false);
@@ -985,17 +1077,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setSyncPending(false);
     setIdentityVerified(false);
     setSaveError(false);
+    setSaveStatus('idle');
     bumpStreak(emptyStreak());
-    try {
-      await persistor.flush();
-      await persistor.purge();
-      persistor.pause();
-    } catch { /* ignore */ }
-    clearDeviceEvaluationData();
-    if (persistedEvaluationDataRemains()) {
-      try { localStorage.removeItem('persist:root'); } catch { /* ignore */ }
-    }
+    await wipeLocalEvaluation();
     window.location.assign('/acceso');
+    return true;
   }, [accountSync, bumpStreak, dispatch]);
 
   const invalidateSyncToken = useCallback((tok: string) => {
@@ -1019,12 +1105,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     retrySync,
     identityVerified,
     saveError,
+    saveStatus,
     syncNow,
     adoptAccount,
     signIn,
     signOut,
     invalidateSyncToken,
-    session: account ? { user: { email: account.email ?? account.whatsapp ?? '' } } : null,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

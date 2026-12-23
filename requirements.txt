@@ -1,16 +1,5 @@
-# Mismas dependencias que api/requirements.txt, que son las que se prueban en
-# cada pull request. Mantener los dos archivos iguales.
-fastapi>=0.110.0
-pydantic>=2.6.0
-python-dotenv>=1.2.2
-python-multipart>=0.0.31
-requests>=2.31.0
-sqlalchemy>=2.0.25
-pymysql>=1.1.0
-PyJWT>=2.8.0
-cryptography>=42.0.0
-google-genai>=1.0.0
-reportlab>=4.0.0
-json-repair>=0.25.0
-pypdf>=4.0.0
-pyspellchecker>=0.8.1
+# Desarrollo y pruebas. Las dependencias de la API están en api/requirements.txt.
+-r api/requirements.txt
+uvicorn>=0.30,<1
+pytest>=8,<10
+httpx>=0.27,<1

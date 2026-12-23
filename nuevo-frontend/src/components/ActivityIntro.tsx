@@ -1,115 +1,53 @@
-import { useState } from 'react';
+import React from 'react';
 
 interface ActivityIntroProps {
-  activityTitle: string;
-  activityNumber: number;
-  totalActivities: number;
+  /** De qué trata la actividad (campo `scenario`). */
+  scenario: string;
   totalScenes: number;
-  /** La actividad empieza con su propia escena de práctica: la intro
-   * no muestra el ejemplo genérico (sería otro ejemplo distinto). */
-  hasPracticeScene?: boolean;
+  /** Explicación completa: solo en la primera actividad. */
+  full: boolean;
+  /** La página mueve aquí el foco cuando esta pantalla aparece. */
+  headingRef: React.RefObject<HTMLHeadingElement>;
   onStart: () => void;
-  onPause: () => void;
 }
 
 /**
- * EV-06: pantalla previa a cada actividad.
- * Explica qué va a pasar, incluye un ejemplo no puntuado y deja claro
- * que no hay temporizadores, que se puede pausar y que la respuesta
- * puede cambiarse antes de guardarla (y también después).
+ * Pantalla previa a cada actividad. En la primera explica cómo funciona
+ * todo; en las demás bastan dos líneas y el botón.
  */
 export default function ActivityIntro({
-  activityTitle,
-  activityNumber,
-  totalActivities,
+  scenario,
   totalScenes,
-  hasPracticeScene = false,
+  full,
+  headingRef,
   onStart,
-  onPause,
 }: ActivityIntroProps) {
-  const [exampleChoice, setExampleChoice] = useState('');
-
   return (
-    <div className="bg-white dark:bg-slate-800 rounded-lg shadow-lg p-6 sm:p-8">
-      <p className="text-sm font-semibold text-blue-800 dark:text-blue-200 mb-1">
-        Actividad {activityNumber} de {totalActivities}
-      </p>
-      <h2 className="text-2xl font-bold dark:text-gray-100 mb-3">{activityTitle}</h2>
+    <section className="card" aria-labelledby="intro-actividad">
+      <h2 id="intro-actividad" ref={headingRef} tabIndex={-1} className="mb-3 text-gray-900">
+        {full ? 'Antes de empezar' : 'Nueva actividad'}
+      </h2>
 
-      <div className="space-y-3 text-gray-700 dark:text-gray-200 mb-6">
+      <div className="mb-6 space-y-3 text-gray-700">
         <p>
-          {hasPracticeScene ? (
-            <>Primero verás <strong>un ejemplo de práctica que no puntúa</strong> y después{' '}
-            <strong>{totalScenes} situaciones breves</strong> de trabajo. En cada una,
-            elige la opción que mejor se parezca a lo que harías tú.</>
-          ) : (
-            <>Te presentaremos <strong>{totalScenes} situaciones breves</strong> de trabajo. En cada una,
-            elige la opción que mejor se parezca a lo que harías tú.</>
-          )}
+          Verás <strong>un ejemplo de práctica</strong> (no cuenta) y después{' '}
+          <strong>{totalScenes} situaciones</strong> de trabajo. En cada una, elige la opción
+          que más se parezca a lo que harías tú.
         </p>
-        <ul className="list-disc list-inside space-y-1">
-          <li>No hay respuestas incorrectas ni temporizadores.</li>
-          <li>Todas las actividades juntas llevan entre 30 y 45 minutos. Puedes repartirlas en varios días.</li>
-          <li>Puedes pausar y volver cuando quieras: tu progreso se guarda en este dispositivo.</li>
-          <li>Puedes cambiar tu respuesta antes de guardarla, y también volver atrás después.</li>
-        </ul>
-        <p className="text-sm text-gray-600 dark:text-gray-300">
-          Gratis para ti: tu evaluación y tu informe no tienen coste.
-        </p>
-      </div>
-
-      {!hasPracticeScene && (
-      <div className="border border-dashed border-gray-400 dark:border-gray-500 rounded-lg p-4 mb-6">
-        <h3 className="font-semibold dark:text-gray-100 mb-2">Ejemplo (no cuenta para tu informe)</h3>
-        <fieldset>
-          <legend className="text-gray-700 dark:text-gray-200 mb-3">
-            Tu equipo cambia la hora de una reunión y te avisa con poco margen. ¿Qué harías?
-          </legend>
-          <div className="space-y-2">
-            {[
-              { id: 'ej-1', text: 'Confirmo si puedo asistir y, si no, propongo otra hora.' },
-              { id: 'ej-2', text: 'No digo nada y espero a ver qué pasa.' },
-              { id: 'ej-3', text: 'Pido que me lo expliquen por escrito para organizarme.' },
-            ].map((opt) => (
-              <label key={opt.id} htmlFor={opt.id} className="flex items-center gap-3 p-3 border border-gray-300 dark:border-gray-600 rounded cursor-pointer min-h-[44px] hover:bg-gray-50 dark:hover:bg-slate-700">
-                <input
-                  id={opt.id}
-                  type="radio"
-                  name="ejemplo"
-                  value={opt.id}
-                  checked={exampleChoice === opt.id}
-                  onChange={() => setExampleChoice(opt.id)}
-                  className="w-6 h-6 min-w-6 shrink-0"
-                />
-                <span className="dark:text-gray-100">{opt.text}</span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        {exampleChoice && (
-          <p role="status" className="mt-3 text-sm text-emerald-800 dark:text-emerald-200">
-            Así de fácil. Esto era solo un ejemplo: no se guarda ni puntúa.
-          </p>
+        <p>Trata de esto: {scenario}</p>
+        {full && (
+          <ul className="list-disc space-y-1 pl-6">
+            <li>No hay respuestas incorrectas ni tiempo límite.</li>
+            <li>Puedes pausar y seguir otro día: tus respuestas se guardan.</li>
+            <li>Puedes cambiar tu elección antes de guardarla y volver a la situación anterior.</li>
+            <li>Las 10 actividades juntas llevan entre 30 y 45 minutos.</li>
+          </ul>
         )}
       </div>
-      )}
 
-      <div className="flex flex-col sm:flex-row gap-3">
-        <button
-          type="button"
-          onClick={onStart}
-          className="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
-        >
-          Empezar la actividad
-        </button>
-        <button
-          type="button"
-          onClick={onPause}
-          className="border border-gray-300 dark:border-gray-500 font-semibold py-3 px-6 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100 min-h-[44px]"
-        >
-          Pausar y volver luego
-        </button>
-      </div>
-    </div>
+      <button type="button" onClick={onStart} className="btn btn-primary w-full sm:w-auto">
+        Empezar la actividad
+      </button>
+    </section>
   );
 }

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assessSnapshotIdentity, buildSnapshot, hydrateFromServer } from './progressSync.ts';
+import { assessSnapshotIdentity, buildSnapshot, hydrateFromServer, mergeCvFile } from './progressSync.ts';
 import type { ServerProgress } from './progressSync.ts';
-import { personalSlice, saveContact, startSession } from '../features/personal/personalSlice.ts';
+import { personalSlice, saveContact, saveReport, skipCV, startSession } from '../features/personal/personalSlice.ts';
 
 interface CapturedAction { type: string; payload?: Record<string, unknown> }
 
@@ -402,4 +402,52 @@ test('feedback 2026-12-22 las preferencias del servidor no se sustituyen por las
   const payload = personalPayload(actions);
   assert.deepEqual(payload['jobPreferences'], { areas: ['Administración'], needs: [] });
   assert.equal(payload['workMode'], 'remoto');
+});
+
+// El contenido del currículum que no cabe en la cuenta se queda en el
+// dispositivo: la cuenta guarda solo el nombre.
+
+const LOCAL_CV = { fileName: 'cv.pdf', fileContent: 'data:application/pdf;base64,AAAA' };
+
+test('mergeCvFile conserva el contenido local cuando la cuenta solo trae el nombre del mismo documento', () => {
+  assert.deepEqual(mergeCvFile({ fileName: 'cv.pdf', fileContent: '' }, LOCAL_CV), LOCAL_CV);
+});
+
+test('mergeCvFile: manda la cuenta si trae contenido, otro documento o ninguno', () => {
+  const server = { fileName: 'cv.pdf', fileContent: 'data:application/pdf;base64,BBBB' };
+  assert.deepEqual(mergeCvFile(server, LOCAL_CV), server);
+  const other = { fileName: 'otro.pdf', fileContent: '' };
+  assert.deepEqual(mergeCvFile(other, LOCAL_CV), other);
+  assert.equal(mergeCvFile(null, LOCAL_CV), null, 'sin currículum en la cuenta no se resucita el local');
+  assert.deepEqual(mergeCvFile({ fileName: 'cv.pdf', fileContent: '' }, null), { fileName: 'cv.pdf', fileContent: '' });
+});
+
+test('hydrateFromServer usa el currículum local solo si se le pasa (estado de la misma cuenta)', () => {
+  const data: ServerProgress = {
+    ...serverData({
+      sessionId: 'acc_b', firstName: 'Prueba', lastName: 'Dos', email: '', whatsapp: '+34600000003',
+    }),
+    cv: { cvFile: { fileName: 'cv.pdf', fileContent: '' }, cvAnalysis: null },
+  };
+  const options = { accountId: 'acc_b', accountContacts: { email: '', whatsapp: '+34600000003' } };
+  const withLocal = captureDispatch();
+  hydrateFromServer(withLocal.dispatch, data, { ...options, localCvFile: LOCAL_CV });
+  assert.deepEqual(personalPayload(withLocal.actions)['cvFile'], LOCAL_CV);
+  const withoutLocal = captureDispatch();
+  hydrateFromServer(withoutLocal.dispatch, data, options);
+  assert.deepEqual(personalPayload(withoutLocal.actions)['cvFile'], { fileName: 'cv.pdf', fileContent: '' });
+});
+
+test('buildSnapshot lleva cvSkipped y el informe guardado', () => {
+  let personal = personalSlice.getInitialState();
+  personal = personalSlice.reducer(personal, skipCV());
+  personal = personalSlice.reducer(personal, saveReport({ resumen: 'ok' }));
+  const snapshot = buildSnapshot({
+    personal,
+    game: { currentGameId: null, completedGames: [], gameLogs: {}, softSkills: [] },
+    progress: { completedGames: [] },
+  } as never);
+  assert.equal((snapshot.progress.personal as Record<string, unknown>)['cvSkipped'], true);
+  assert.equal((snapshot.report as { status?: string } | null)?.status, 'completado');
+  assert.equal('report' in snapshot.progress.personal, false, 'el informe va en su propia clave');
 });

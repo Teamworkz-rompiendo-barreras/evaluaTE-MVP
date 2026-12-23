@@ -1,42 +1,52 @@
 # backend/auth_login.py
 """
-EV-15: login sin contraseña por código de 6 dígitos.
+Acceso sin contraseña, cuenta y progreso.
 
-Canal único: correo, código enviado por SMTP (STARTTLS). Sin SMTP
-configurado, 503 honesto; el código nunca se devuelve en la
-respuesta (salvo APP_ENV=development, para pruebas locales).
-WhatsApp se retiró como canal de acceso/confirmación tras la
-auditoría de protección de datos del 2026-12-22: sus endpoints
-responden 410 y no verifican nada. Alternativa: código de
-recuperación personal guardado por la persona.
+Canal único: correo, con un código de 6 dígitos enviado por SMTP. El
+correo solo se usa para enviar ese código. Alternativa: el código de
+recuperación personal que guarda la persona. El código de acceso nunca
+va en la respuesta (salvo APP_ENV=development, para pruebas locales).
 
-Anti-enumeración: request-code responde siempre igual exista o no la
-cuenta.
+La petición de código responde siempre igual, exista o no la cuenta.
 """
+import json
 import logging
 import os
 import re
 import smtplib
 import ssl
-from datetime import timedelta
 from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid, parseaddr
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 
 try:
-    from backend.auth import create_access_token, get_current_user
+    from backend.auth import account_token, get_current_account
     from backend import accounts as acc
+    from backend.errors import ApiError, INVALID_BODY, UNAVAILABLE, field_errors
 except ImportError:  # pragma: no cover
-    from auth import create_access_token, get_current_user
+    from auth import account_token, get_current_account
     import accounts as acc
+    from errors import ApiError, INVALID_BODY, UNAVAILABLE, field_errors
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 GENERIC_SENT = "Si existe una cuenta con ese contacto, te hemos enviado un código de acceso."
-UNAVAILABLE = "El acceso no está disponible temporalmente. Inténtalo de nuevo más tarde."
 GENERIC_CODE_ERROR = "El código no es válido o ha caducado. Pide uno nuevo e inténtalo otra vez."
+RECOVERY_CODE_ERROR = (
+    "El código de recuperación no es válido. Revisa que lo has escrito bien "
+    "o pide un código por correo."
+)
+WHATSAPP_RETIRED = (
+    "Ya no usamos WhatsApp para acceder ni confirmar tu cuenta. "
+    "Entra con tu correo o con tu código de recuperación; si tu "
+    "cuenta se creó solo con WhatsApp, escríbenos a "
+    "hola@teamworkz.co y te ayudamos a pasarla a correo sin perder "
+    "tu evaluación."
+)
+NOT_YOUR_DATA = "Los datos no pertenecen a esta cuenta."
 
 MAX_PROGRESS_BYTES = 1_000_000
 
@@ -44,36 +54,26 @@ MAX_PROGRESS_BYTES = 1_000_000
 def _engine_or_503():
     engine = acc.get_engine()
     if engine is None:
-        raise HTTPException(status_code=503, detail=UNAVAILABLE)
+        raise ApiError(503, UNAVAILABLE)
     return engine
 
 
 def _client_ip(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-for", "")
     if forwarded:
-        return forwarded.split(",")[0].strip()
+        return forwarded.split(",")[0].strip()[:64]
     return request.client.host if request.client else ""
 
 
-async def _json_body(request: Request) -> Dict[str, Any]:
+async def json_object(request: Request) -> Dict[str, Any]:
+    """Cuerpo JSON como objeto. Cualquier otra cosa es un 400, nunca un 500."""
     try:
         body = await request.json()
-        return body if isinstance(body, dict) else {}
     except Exception:
-        return {}
-
-
-def _account_token(account: Dict[str, Any]) -> str:
-    return create_access_token(
-        data={"sub": account["id"], "type": "account", "sv": acc.session_version(account)},
-        expires_delta=timedelta(days=acc.ACCOUNT_TOKEN_DAYS),
-    )
-
-
-def _require_account(user_id: str = Depends(get_current_user)) -> str:
-    if not user_id.startswith("acc_"):
-        raise HTTPException(status_code=401, detail="Sesión no válida. Accede con tu código.")
-    return user_id
+        raise ApiError(400, INVALID_BODY)
+    if not isinstance(body, dict):
+        raise ApiError(400, INVALID_BODY)
+    return body
 
 
 def _bearer_token(request: Request) -> str:
@@ -89,47 +89,65 @@ def smtp_configured() -> bool:
     return bool(os.getenv("SMTP_SERVER") and os.getenv("EMAIL_USER") and os.getenv("EMAIL_PASSWORD"))
 
 
-def send_login_code_email(to_email: str, code: str) -> None:
-    """Envía el código por SMTP con STARTTLS. Los tests lo mockean."""
-    server = os.getenv("SMTP_SERVER", "")
-    port = int(os.getenv("SMTP_PORT", "587"))
-    user = os.getenv("EMAIL_USER", "")
-    password = os.getenv("EMAIL_PASSWORD", "")
+def build_login_code_email(to_email: str, code: str) -> EmailMessage:
+    """Mensaje con el código. Remitente: EMAIL_FROM o, si falta, EMAIL_USER."""
+    sender = (os.getenv("EMAIL_FROM") or os.getenv("EMAIL_USER") or "").strip()
+    address = parseaddr(sender)[1] or sender
     msg = EmailMessage()
-    msg["Subject"] = "Tu código de acceso a EvaluaTE"
-    msg["From"] = user
+    msg["Subject"] = "Tu código de acceso a EvalúaTE"
+    msg["From"] = formataddr(("EvalúaTE · Teamworkz", address))
     msg["To"] = to_email
+    msg["Date"] = formatdate(localtime=False)
+    domain = address.rsplit("@", 1)[1] if "@" in address else None
+    msg["Message-ID"] = make_msgid(domain=domain)
     msg.set_content(
         "Hola,\n\n"
-        f"Tu código de acceso a EvaluaTE es: {code}\n\n"
+        f"Tu código de acceso a EvalúaTE es: {code}\n\n"
         "El código caduca en 10 minutos. Si no has pedido este acceso, "
         "ignora este mensaje: nadie podrá entrar en tu cuenta sin el código.\n\n"
-        "Teamworkz · EvaluaTE\n"
+        "Teamworkz · EvalúaTE\n"
     )
     msg.add_alternative(
+        '<div lang="es">'
         "<p>Hola,</p>"
-        f"<p>Tu código de acceso a EvaluaTE es: <strong>{code}</strong></p>"
+        f"<p>Tu código de acceso a EvalúaTE es: <strong>{code}</strong></p>"
         "<p>El código caduca en 10 minutos. Si no has pedido este acceso, "
         "ignora este mensaje: nadie podrá entrar en tu cuenta sin el código.</p>"
-        "<p>Teamworkz · EvaluaTE</p>",
+        "<p>Teamworkz · EvalúaTE</p>"
+        "</div>",
         subtype="html",
     )
+    return msg
+
+
+def send_login_code_email(to_email: str, code: str) -> None:
+    """Envía el código por SMTP: SSL directo en el puerto 465 y STARTTLS en el resto."""
+    server = os.getenv("SMTP_SERVER", "")
+    try:
+        port = int(os.getenv("SMTP_PORT") or 587)
+    except ValueError:
+        port = 587
+    msg = build_login_code_email(to_email, code)
     context = ssl.create_default_context()
-    with smtplib.SMTP(server, port, timeout=20) as smtp:
-        smtp.starttls(context=context)
-        smtp.login(user, password)
+    if port == 465:
+        smtp = smtplib.SMTP_SSL(server, port, timeout=20, context=context)
+    else:
+        smtp = smtplib.SMTP(server, port, timeout=20)
+    with smtp:
+        if port != 465:
+            smtp.starttls(context=context)
+        smtp.login(os.getenv("EMAIL_USER", ""), os.getenv("EMAIL_PASSWORD", ""))
         smtp.send_message(msg)
 
 
 def _rate_limit_message(retry_after: int) -> str:
-    """EV-27: mensaje con el tiempo real de espera (minutos si >= 60 s)."""
+    """Mensaje con el tiempo real de espera (minutos a partir de 60 s)."""
     if retry_after < 60:
         noun = "segundo" if retry_after == 1 else "segundos"
         return f"Espera {retry_after} {noun} antes de pedir otro código."
     minutes = -(-retry_after // 60)
     noun = "minuto" if minutes == 1 else "minutos"
     return f"Espera {minutes} {noun} antes de pedir otro código."
-
 
 
 # ---------------------------------------------------------------------------
@@ -139,31 +157,34 @@ def _rate_limit_message(retry_after: int) -> str:
 @router.post("/api/auth/request-code")
 async def request_code(request: Request):
     engine = _engine_or_503()
-    body = await _json_body(request)
-    email = str(body.get("email", ""))
-    whatsapp = str(body.get("whatsapp", ""))
-    errors = acc.validate_login_contact(email, whatsapp)
+    body = await json_object(request)
+    email = str(body.get("email") or "")
+    errors = acc.validate_login_contact(email, str(body.get("whatsapp") or ""))
     if errors:
-        raise HTTPException(status_code=422, detail={"errors": errors})
-    contact_key = acc.contact_key_for(email, "")
+        raise field_errors(422, errors)
     if not smtp_configured() and not acc.is_development():
-        raise HTTPException(status_code=503, detail=UNAVAILABLE)
-    account = acc.find_account_by_contact(engine, email, "")
+        raise ApiError(503, UNAVAILABLE)
+    try:
+        acc.purge_old_codes(engine)
+    except Exception as exc:
+        logger.warning("No se pudieron purgar los códigos antiguos: %s", type(exc).__name__)
+    account = acc.find_account_by_email(engine, email)
+    try:
+        # La espera y los límites son los mismos con cuenta o sin ella.
+        code = acc.create_login_code(
+            engine, account["id"] if account else None,
+            acc.contact_key_for(email), "email", _client_ip(request),
+        )
+    except acc.RateLimitError as rl:
+        raise field_errors(429, {"contact": _rate_limit_message(rl.retry_after)})
     response: Dict[str, Any] = {"status": "ok", "message": GENERIC_SENT, "method": "email"}
-    if account:
-        try:
-            code = acc.create_login_code(engine, account["id"], contact_key, "email", _client_ip(request))
-        except acc.RateLimitError as rl:
-            raise HTTPException(
-                status_code=429,
-                detail={"errors": {"contact": _rate_limit_message(rl.retry_after)}},
-            )
+    if account and code:
         if smtp_configured():
             try:
                 send_login_code_email(account["email"], code)
             except Exception as exc:
-                logger.error("Fallo enviando código por correo: %s", exc)
-                raise HTTPException(status_code=503, detail=UNAVAILABLE)
+                # Misma respuesta que sin cuenta; el fallo queda en el registro.
+                logger.error("Fallo al enviar el código por correo: %s", type(exc).__name__)
         if acc.is_development():
             response["dev_code"] = code
     return response
@@ -172,36 +193,32 @@ async def request_code(request: Request):
 @router.post("/api/auth/verify-code")
 async def verify_code(request: Request):
     engine = _engine_or_503()
-    body = await _json_body(request)
-    email = str(body.get("email", ""))
-    whatsapp = str(body.get("whatsapp", ""))
-    code = str(body.get("code", "")).strip()
-    errors = acc.validate_login_contact(email, whatsapp)
+    body = await json_object(request)
+    email = str(body.get("email") or "")
+    code = re.sub(r"[\s-]", "", str(body.get("code") or ""))
+    errors = acc.validate_login_contact(email, str(body.get("whatsapp") or ""))
     if not re.fullmatch(r"\d{6}", code):
         errors["code"] = "Escribe el código de 6 dígitos que te hemos enviado."
     if errors:
-        raise HTTPException(status_code=422, detail={"errors": errors})
+        raise field_errors(422, errors)
 
-    contact_key = acc.contact_key_for(email, "")
-    row = acc.check_code(engine, contact_key, code)
-    if not row:
-        raise HTTPException(status_code=401, detail={"errors": {"code": GENERIC_CODE_ERROR}})
-    acc.consume_code(engine, row["id"])
+    invalid = field_errors(401, {"code": GENERIC_CODE_ERROR})
+    row = acc.check_code(engine, acc.contact_key_for(email), code)
+    if not row or not row.get("account_id") or not acc.consume_code(engine, row["id"]):
+        raise invalid
     account = acc.find_account_by_id(engine, row["account_id"])
     if not account:
-        raise HTTPException(status_code=401, detail={"errors": {"code": GENERIC_CODE_ERROR}})
-    # Primera vez que alguien prueba que el correo es suyo: se
-    # cierran las sesiones anteriores y se rota el código de
-    # recuperación. El registro entrega sesión y código sin probar
-    # el correo, así que hasta aquí podían estar en manos de quien
-    # registró un correo ajeno. El código nuevo se devuelve para que
-    # la persona lo guarde.
+        raise invalid
+    # Primera vez que alguien prueba que el correo es suyo: se cierran
+    # las sesiones anteriores y se rota el código de recuperación. El
+    # registro entrega sesión y código sin probar el correo, así que
+    # hasta aquí podían estar en manos de quien registró un correo ajeno.
     new_recovery_code = None
     if acc.mark_email_verified(engine, account["id"]):
         new_recovery_code = acc.issue_recovery_code(engine, account["id"])
         account = acc.find_account_by_id(engine, account["id"]) or account
     response: Dict[str, Any] = {
-        "access_token": _account_token(account),
+        "access_token": account_token(account),
         "token_type": "bearer",
         "account": acc.public_account(account),
     }
@@ -210,94 +227,41 @@ async def verify_code(request: Request):
     return response
 
 
+@router.api_route("/api/auth/whatsapp-{rest:path}", methods=["GET", "POST"], include_in_schema=False)
+async def whatsapp_retired(rest: str):
+    """WhatsApp se retiró como canal: cualquier ruta antigua responde 410."""
+    raise field_errors(410, {"contact": WHATSAPP_RETIRED})
+
+
 # ---------------------------------------------------------------------------
-# WhatsApp retirado (auditoría 2026-12-22) y código de recuperación
+# Código de recuperación
 # ---------------------------------------------------------------------------
-
-WHATSAPP_RETIRED = (
-    "Ya no usamos WhatsApp para acceder ni confirmar tu cuenta. "
-    "Entra con tu correo o con tu código de recuperación; si tu "
-    "cuenta se creó solo con WhatsApp, escríbenos a "
-    "hola@teamworkz.co y te ayudamos a pasarla a correo sin perder "
-    "tu evaluación."
-)
-
-
-def _whatsapp_retired():
-    raise HTTPException(status_code=410, detail={"errors": {"contact": WHATSAPP_RETIRED}})
-
-
-@router.get("/api/auth/whatsapp-webhook")
-async def whatsapp_webhook_verify(request: Request):
-    _whatsapp_retired()
-
-
-@router.post("/api/auth/whatsapp-webhook")
-async def whatsapp_webhook(request: Request):
-    _whatsapp_retired()
-
-
-@router.post("/api/auth/whatsapp-confirm")
-async def whatsapp_confirm(request: Request):
-    _whatsapp_retired()
-
-
-@router.post("/api/auth/whatsapp-registration-code")
-async def whatsapp_registration_code(request: Request):
-    _whatsapp_retired()
-
-
-@router.post("/api/auth/whatsapp-status")
-async def whatsapp_status(request: Request):
-    _whatsapp_retired()
-
-
-@router.get("/api/auth/whatsapp-verification")
-async def whatsapp_verification(request: Request):
-    _whatsapp_retired()
-
 
 @router.post("/api/auth/recovery-code")
-async def recovery_code(request: Request, account_id: str = Depends(_require_account)):
-    """Crea o regenera el código de recuperación de la cuenta.
-
-    El código solo se muestra esta vez; en servidor queda su HMAC.
-    Regenerar invalida el anterior.
-    """
-    engine = _engine_or_503()
-    account = acc.find_account_by_id(engine, account_id)
-    if not account:
-        raise HTTPException(status_code=401, detail="Sesión no válida. Accede con tu código.")
-    code = acc.issue_recovery_code(engine, account_id)
-    return {"recovery_code": code}
+async def recovery_code(account: Dict[str, Any] = Depends(get_current_account)):
+    """Crea o regenera el código de recuperación. Solo se muestra esta vez."""
+    return {"recovery_code": acc.issue_recovery_code(_engine_or_503(), account["id"])}
 
 
 @router.post("/api/auth/recovery-login")
 async def recovery_login(request: Request):
-    """Acceso con correo + código de recuperación (un solo uso).
-
-    Al entrar, el código se rota: se devuelve uno nuevo que la
-    persona debe guardar; el usado deja de servir.
-    """
+    """Acceso con correo y código de recuperación. Al entrar, el código se rota."""
     engine = _engine_or_503()
-    body = await _json_body(request)
-    email = str(body.get("email", ""))
-    code = str(body.get("recovery_code", "") or body.get("recoveryCode", ""))
-    errors = acc.validate_login_contact(email, "")
+    body = await json_object(request)
+    email = str(body.get("email") or "")
+    code = str(body.get("recovery_code") or body.get("recoveryCode") or "")
+    errors = acc.validate_login_contact(email)
     if not code.strip():
         errors["recovery_code"] = "Escribe tu código de recuperación."
     if errors:
-        raise HTTPException(status_code=422, detail={"errors": errors})
+        raise field_errors(422, errors)
     account = acc.verify_recovery_code(engine, email, code)
     if not account:
-        raise HTTPException(
-            status_code=401,
-            detail={"errors": {"recovery_code": "El código de recuperación no es válido. Revisa que lo has escrito bien o pide un código por correo."}},
-        )
+        raise field_errors(401, {"recovery_code": RECOVERY_CODE_ERROR})
     new_code = acc.issue_recovery_code(engine, account["id"])
     account = acc.find_account_by_id(engine, account["id"]) or account
     return {
-        "access_token": _account_token(account),
+        "access_token": account_token(account),
         "token_type": "bearer",
         "account": acc.public_account(account),
         "recovery_code": new_code,
@@ -309,142 +273,89 @@ async def recovery_login(request: Request):
 # ---------------------------------------------------------------------------
 
 @router.get("/api/auth/me")
-async def me(account_id: str = Depends(_require_account)):
-    engine = _engine_or_503()
-    account = acc.find_account_by_id(engine, account_id)
-    if not account:
-        raise HTTPException(status_code=401, detail="Sesión no válida. Accede con tu código.")
+async def me(account: Dict[str, Any] = Depends(get_current_account)):
     return {"account": acc.public_account(account)}
 
 
 @router.get("/api/progress")
-async def get_progress(account_id: str = Depends(_require_account)):
-    engine = _engine_or_503()
-    return acc.get_progress(engine, account_id)
+async def get_progress(account: Dict[str, Any] = Depends(get_current_account)):
+    return acc.get_progress(_engine_or_503(), account["id"])
+
+
+def _meaningful(value: Any) -> bool:
+    return len(value) > 0 if isinstance(value, (dict, list)) else bool(value)
+
+
+def _has_evaluation_data(updates: Dict[str, Any]) -> bool:
+    """¿El guardado trae datos de persona, actividades, CV o informe?"""
+    progress = updates.get("progress") or {}
+    personal = progress.get("personal")
+    game = progress.get("game")
+    if isinstance(personal, dict) and (
+        any(str(personal.get(k) or "").strip()
+            for k in ("firstName", "lastName", "email", "whatsapp", "contactKey"))
+        or any(_meaningful(personal.get(k)) for k in ("jobPreferences", "softSkills", "logs"))
+    ):
+        return True
+    if _meaningful(progress.get("completedGames")):
+        return True
+    if isinstance(game, dict) and (
+        any(_meaningful(game.get(k)) for k in ("completedGames", "gameLogs", "softSkills"))
+        or game.get("currentGameId")
+    ):
+        return True
+    cv = updates.get("cv") or {}
+    return bool(cv.get("cvFile") or cv.get("cvAnalysis") or _meaningful(updates.get("report")))
 
 
 @router.put("/api/progress")
-async def put_progress(request: Request, account_id: str = Depends(_require_account)):
+async def put_progress(request: Request, account: Dict[str, Any] = Depends(get_current_account)):
     engine = _engine_or_503()
-    # EV-32: el token que borró los datos de la cuenta ya no puede
-    # guardar: un PUT tardío (debounce o pestaña que aún no procesó
-    # el cierre) recreaba el snapshot borrado y la cuenta renacía
-    # en falsa recuperación. Un acceso nuevo emite otro token.
-    if acc.is_deleted_token(engine, account_id, _bearer_token(request)):
-        raise HTTPException(
-            status_code=409,
-            detail={"errors": {"progress": "Esta sesión ya no puede guardar datos tras el borrado. Accede de nuevo con tu código."}},
-        )
-    body = await _json_body(request)
-    import json as _json
-
-    if len(_json.dumps(body)) > MAX_PROGRESS_BYTES:
-        raise HTTPException(status_code=413, detail="Los datos superan el tamaño máximo permitido.")
+    # El token que borró los datos ya no puede guardar: un guardado
+    # tardío (otra pestaña, envío retrasado) recrearía lo borrado.
+    if acc.is_deleted_token(account, _bearer_token(request)):
+        raise field_errors(409, {"progress": "Esta sesión ya no puede guardar datos tras el borrado. Accede de nuevo con tu código."})
+    raw = await request.body()
+    if len(raw) > MAX_PROGRESS_BYTES:
+        raise ApiError(413, "Los datos superan el tamaño máximo permitido.")
+    try:
+        body = json.loads(raw or b"{}")
+    except ValueError:
+        raise ApiError(400, INVALID_BODY)
+    if not isinstance(body, dict):
+        raise ApiError(400, INVALID_BODY)
     updates: Dict[str, Any] = {}
     for key in ("progress", "cv", "report"):
         if key in body:
-            if body[key] is not None and not isinstance(body[key], (dict, list)):
-                raise HTTPException(
-                    status_code=422,
-                    detail={"errors": {key: "Formato de datos no válido."}},
-                )
+            if body[key] is not None and not isinstance(body[key], dict):
+                raise field_errors(422, {key: "Formato de datos no válido."})
             updates[key] = body[key]
-    # EV-27/EV-33/EV-34 (defensa en profundidad): ningún dato de
-    # evaluación se guarda en esta cuenta sin identidad probada.
-    # Un PUT con datos (persona, actividades, CV o informe)
-    # exige personal.sessionId exactamente igual a la cuenta y
-    # un contacto que coincida con un canal de la cuenta sin
-    # contradecir ninguno. El sessionId sellado sobre campos de
-    # otra persona, la ausencia de sessionId o de contacto, y
-    # los datos sin personal (solo CV/informe/juegos) se
-    # rechazan: eran las vías por las que un snapshot ajeno
-    # podía cementarse en la fila de otra cuenta. Un canal que
-    # la cuenta aún no tiene no contradice si otro canal
-    # coincide (el registro puede añadirlo).
-    def _digits(value: str) -> str:
-        digits = "".join(ch for ch in (value or "") if ch.isdigit())
-        return digits[2:] if digits.startswith("00") else digits
-
-    def _meaningful(value: Any) -> bool:
-        if isinstance(value, dict):
-            return len(value) > 0
-        if isinstance(value, list):
-            return len(value) > 0
-        return bool(value)
-
-    progress = updates.get("progress")
-    personal = progress.get("personal") if isinstance(progress, dict) else None
-    game = progress.get("game") if isinstance(progress, dict) else None
-    has_data = False
-    if isinstance(personal, dict):
-        has_data = bool(
-            str(personal.get("firstName") or "").strip()
-            or str(personal.get("lastName") or "").strip()
-            or str(personal.get("email") or "").strip()
-            or str(personal.get("whatsapp") or "").strip()
-            or str(personal.get("contactKey") or "").strip()
-            or _meaningful(personal.get("jobPreferences"))
-            or _meaningful(personal.get("softSkills"))
-            or _meaningful(personal.get("logs"))
-        )
-    if isinstance(progress, dict) and _meaningful(progress.get("completedGames")):
-        has_data = True
-    if isinstance(game, dict) and (
-        _meaningful(game.get("completedGames"))
-        or _meaningful(game.get("gameLogs"))
-        or _meaningful(game.get("softSkills"))
-        or game.get("currentGameId")
-    ):
-        has_data = True
-    cv = updates.get("cv")
-    if isinstance(cv, dict) and (cv.get("cvFile") or cv.get("cvAnalysis")):
-        has_data = True
-    if _meaningful(updates.get("report")):
-        has_data = True
-    if has_data:
-        def _reject() -> None:
-            raise HTTPException(
-                status_code=422,
-                detail={"errors": {"progress": "Los datos no pertenecen a esta cuenta."}},
-            )
-
-        if not isinstance(personal, dict):
-            _reject()
-        if personal.get("sessionId") != account_id:
-            _reject()
-        snap_email = acc.normalize_email(str(personal.get("email") or ""))
-        snap_phone_raw = str(personal.get("whatsapp") or "")
-        if not snap_email and not snap_phone_raw.strip():
+    # Ningún dato de evaluación se guarda sin identidad probada: el
+    # guardado debe traer personal.sessionId igual a la cuenta y un
+    # contacto que coincida con ella sin contradecirla. Así los datos
+    # de otra persona en el mismo dispositivo no acaban en esta cuenta.
+    if _has_evaluation_data(updates):
+        personal = (updates.get("progress") or {}).get("personal")
+        if not isinstance(personal, dict) or personal.get("sessionId") != account["id"]:
+            raise field_errors(422, {"progress": NOT_YOUR_DATA})
+        email = str(personal.get("email") or "")
+        phone = str(personal.get("whatsapp") or "")
+        if not email.strip() and not phone.strip():
             contact_key = str(personal.get("contactKey") or "")
             if contact_key.startswith("email:"):
-                snap_email = acc.normalize_email(contact_key[len("email:"):])
+                email = contact_key[len("email:"):]
             elif contact_key.startswith("whatsapp:"):
-                snap_phone_raw = contact_key[len("whatsapp:"):]
-        snap_phone = _digits(snap_phone_raw)
-        account = acc.find_account_by_id(engine, account_id)
-        if not account:
-            raise HTTPException(status_code=401, detail="Sesión no válida. Accede con tu código.")
-        account_email = acc.normalize_email(str(account.get("email") or ""))
-        account_phone = _digits(str(account.get("phone") or ""))
-        contradicts = (snap_email and account_email and snap_email != account_email) or (
-            snap_phone and account_phone and snap_phone != account_phone
-        )
-        matches = (snap_email and account_email and snap_email == account_email) or (
-            snap_phone and account_phone and snap_phone == account_phone
-        )
-        if contradicts or not matches:
-            _reject()
-    # EV-39: solo se pasan las claves presentes en el cuerpo.
-    # Un PUT completo con report nulo limpia el informe guardado
-    # (p. ej. el de un snapshot ajeno sustituido en recuperación);
-    # una clave ausente no toca lo guardado.
-    acc.save_progress(engine, account_id, **updates)
+                phone = contact_key[len("whatsapp:"):]
+        if not acc.contact_belongs(account, email, phone):
+            raise field_errors(422, {"progress": NOT_YOUR_DATA})
+    # Solo se guardan las claves presentes: una clave nula borra lo
+    # guardado y una clave ausente no lo toca.
+    acc.save_progress(engine, account["id"], **updates)
     return {"status": "guardado"}
 
 
 @router.delete("/api/account/data")
-async def delete_account_data(request: Request, account_id: str = Depends(_require_account)):
+async def delete_account_data(request: Request, account: Dict[str, Any] = Depends(get_current_account)):
     """Borra progreso, CV e informe de la cuenta. La cuenta queda vacía."""
-    engine = _engine_or_503()
-    acc.delete_account_data(engine, account_id, deleted_token=_bearer_token(request))
+    acc.delete_account_data(_engine_or_503(), account["id"], deleted_token=_bearer_token(request))
     return {"status": "datos_borrados"}

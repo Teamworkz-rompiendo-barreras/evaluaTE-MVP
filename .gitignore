@@ -1,86 +1,45 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-/lib/
-/lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
-
-# Virtual environments
-venv/
-.venv/
-env/
-.env/
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Logs
-*.log
-*.pid
-
-# Dependencies
-.python_packages/
-node_modules/
-
-# Build artifacts
-*.zip
-*.tar.gz
-*.rar
-
-# Azure
-.azure/
-backend/uploads/
-nuevo-frontend/.env
-backend/*.pdf
-.env.production
-
-.vercel
-.env*.local
-
-# Env backups - never commit these
-backend/.env*
-backend/*.env
-*.env.backup
-*.env.save
-
-.vercel
-
-# Secretos: nunca versionar archivos de entorno con valores reales
+# Secretos: nunca se versionan archivos de entorno con valores reales
 .env
 .env.*
 !.env.example
-backend/.env
-backend/.env.*
-!backend/.env.example
+*.env
 *.env.backup
 *.env.save
 
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+.eslintcache
+
+# Vercel
+.vercel
+
 # Pruebas en navegador
-e2e/node_modules/
 e2e/test-results/
 e2e/playwright-report/
-e2e/package-lock.json
 e2e/cv-prueba.pdf
+e2e/server.log
+
+# Datos de personas: ni CV ni informes de prueba en el repositorio
+backend/uploads/
+backend/*.pdf
+*.docx
+
+# Editor y sistema
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+*.log

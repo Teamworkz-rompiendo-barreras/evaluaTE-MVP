@@ -8,6 +8,8 @@
  * bucle silencioso. Sin datos de contacto, el paso 1 es el inicio.
  */
 
+import { contactsContradict } from './session';
+
 export interface RegistrationContactLike {
   firstName?: string | null;
   lastName?: string | null;
@@ -54,9 +56,7 @@ export function accountContactToSeed(
     email: account.email?.trim() ?? '',
     whatsapp: account.whatsapp?.trim() ?? '',
   };
-  const digits = (value: string) => value.replace(/\D/g, '').replace(/^00/, '');
-  if (local.email && own.email && local.email.toLowerCase() !== own.email.toLowerCase()) return null;
-  if (local.whatsapp && own.whatsapp && digits(local.whatsapp) !== digits(own.whatsapp)) return null;
+  if (contactsContradict(local, own)) return null;
 
   // El nombre solo se completa si falta entero o si la parte
   // presente ya es la de la cuenta: no se mezcla el nombre de una

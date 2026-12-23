@@ -1,23 +1,22 @@
 // src/pages/DatosPersonalesPage.tsx
 import React, { useEffect, useRef, useState } from "react";
-import logo from "../assets/Logo_teamworkz.png";
+
 import { useForm, SubmitHandler } from 'react-hook-form';
 import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector } from '../app/hooks';
 import type { RootState } from '../app/store';
-import { saveContact, startSession, resetPersonalState } from '../features/personal/personalSlice';
-import { resetGameState } from '../features/games/gameSlice';
-import { resetProgressState } from '../features/progress/progressSlice';
+import { saveContact, startSession } from '../features/personal/personalSlice';
 import { useNavigate, Link } from 'react-router-dom';
-import ProgressBar from '../components/ProgressBar';
+import { LoadingScreen } from '../components/AppShell';
+import { EMAIL_PATTERN, cleanName } from '../utils/validation';
 import { API_CONFIG } from '../config/api';
-import { contactKeyFor, contactsContradict, contactsMatch, newSessionId, markSessionActive, storeToken, getStoredToken, getTokenInfo, clearDeviceEvaluationData, clearWhatsAppVerification, clearToken } from '../utils/session';
-import { persistor } from '../app/store';
+import { contactKeyFor, contactsContradict, contactsMatch, newSessionId, storeToken, getStoredToken, getTokenInfo, clearToken } from '../utils/session';
+import { resetEvaluationState, wipeLocalEvaluation } from '../utils/evaluationReset';
 import { buildSnapshot } from '../utils/progressSync';
 import { contactFormResetAction, isOwnSessionResubmit, shouldKeepLocalStateOnResubmit, shouldShowPreviousSessionBanner, latchPreviousSessionBanner } from '../utils/registrationIdentity';
 import { hasRegistrationContact } from '../utils/registrationResume';
 import { usePageTitle } from '../hooks/usePageTitle';
-import LoginLink from '../components/LoginLink';
+
 import DeleteDeviceDataButton from '../components/DeleteDeviceDataButton';
 import { useAuth } from '../context/AuthContext';
 import { RecoveryCodeSave } from '../components/RecoveryCodePanel';
@@ -30,12 +29,12 @@ type ContactForm = {
   dataConsent: boolean;
 };
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const CHANNEL_MSG = 'Escribe tu correo electrónico. Lo usaremos para enviarte tu código de acceso y tu informe.';
+
+const CHANNEL_MSG = 'Escribe tu correo electrónico. Lo usamos para enviarte el código con el que entras.';
 
 
 const DatosPersonalesPage: React.FC = () => {
-  usePageTitle('Registro · Paso 1 de 2 · EvaluaTE');
+  usePageTitle('Tus datos · Paso 1 de 2 · EvalúaTE');
   const dispatch = useAppDispatch();
   const store = useStore<RootState>();
   const navigate = useNavigate();
@@ -57,6 +56,7 @@ const DatosPersonalesPage: React.FC = () => {
   // no convierte esos campos en propios.
   const tokenInfo = getTokenInfo(getStoredToken());
   const { recoveryNeeded, syncPending, syncFailed, retrySync, identityVerified, loading: authLoading, saveError, syncNow, adoptAccount, account } = useAuth();
+  const signedIn = Boolean(tokenInfo && !tokenInfo.expired);
   // EV-30/EV-34: identidad válida para prerrellenar exige
   // prueba completa con sesión de cuenta: la cuenta cargada es
   // la del token, la sincronización probó la identidad y el
@@ -78,7 +78,7 @@ const DatosPersonalesPage: React.FC = () => {
   const hasPreviousSessionData =
     !hasValidIdentity &&
     (completedGames.length > 0 || Boolean(current.cvFile) || (current.softSkills?.length ?? 0) > 0 ||
-      (current.logs?.length ?? 0) > 0 || Boolean(current.report) ||
+      Boolean(current.report) ||
       Boolean(current.firstName || current.lastName || current.email || current.whatsapp ||
         current.contactKey || current.jobPreferences));
   const [previousSessionDismissed, setPreviousSessionDismissed] = useState(false);
@@ -121,13 +121,14 @@ const DatosPersonalesPage: React.FC = () => {
       // elección esperaba: continuar es quedarse en el formulario.
       return;
     }
-    markSessionActive();
     navigate(current.completed ? '/games' : '/register/preferences');
   };
   const [serverError, setServerError] = useState('');
   const summaryRef = useRef<HTMLDivElement>(null);
 
   const { register, handleSubmit, setError, reset, formState: { errors, isDirty } } = useForm<ContactForm>({
+    // El foco va al resumen de errores, que enlaza a cada campo.
+    shouldFocusError: false,
     // EV-23: sin identidad válida no se prerrellena con datos guardados.
     defaultValues: hasValidIdentity ? {
       firstName: current.firstName,
@@ -202,23 +203,19 @@ const DatosPersonalesPage: React.FC = () => {
   const showDeleteData = Boolean((tokenInfo && !tokenInfo.expired) || hasPreviousSessionData);
 
   const handleStartFresh = async () => {
-    dispatch(resetPersonalState());
-    dispatch(resetGameState());
-    dispatch(resetProgressState());
-    clearDeviceEvaluationData();
-    clearWhatsAppVerification();
+    resetEvaluationState(dispatch);
     // EV-29: empezar de nuevo también cierra la sesión de forma
     // explícita (antes el token se borraba en silencio y el
     // estado de autenticación quedaba obsoleto, con subidas y
     // avisos de una sesión que ya no existía).
     clearToken();
-    try { await persistor.purge(); persistor.pause(); } catch { /* ignore */ }
+    await wipeLocalEvaluation();
     reset({ firstName: '', lastName: '', email: '', whatsapp: '', dataConsent: false });
     setPreviousSessionDismissed(true);
   };
 
   const focusSummary = () => {
-    window.setTimeout(() => summaryRef.current?.focus(), 0);
+    window.setTimeout(() => summaryRef.current?.focus(), 50);
   };
 
   const onSubmit: SubmitHandler<ContactForm> = async (data) => {
@@ -255,8 +252,8 @@ const DatosPersonalesPage: React.FC = () => {
           ...(storedToken ? { Authorization: `Bearer ${storedToken}` } : {}),
         },
         body: JSON.stringify({
-          firstName: data.firstName.trim(),
-          lastName: data.lastName.trim(),
+          firstName: cleanName(data.firstName),
+          lastName: cleanName(data.lastName),
           email,
           dataConsent: data.dataConsent,
         }),
@@ -264,7 +261,7 @@ const DatosPersonalesPage: React.FC = () => {
 
       if (response.status === 422) {
         const payload = await response.json().catch(() => ({}));
-        const fieldErrors: Record<string, string> = payload?.detail?.errors ?? {};
+        const fieldErrors: Record<string, string> = payload?.errors ?? {};
         (Object.keys(fieldErrors) as Array<keyof ContactForm>).forEach((field) => {
           if (field in data) setError(field, { type: 'server', message: fieldErrors[field] });
         });
@@ -317,15 +314,12 @@ const DatosPersonalesPage: React.FC = () => {
         whatsapp,
       });
       if (!keepLocalState) {
-        dispatch(resetGameState());
-        dispatch(resetProgressState());
-        dispatch(resetPersonalState());
-        clearWhatsAppVerification();
+        resetEvaluationState(dispatch);
       }
 
       dispatch(saveContact({
-        firstName: data.firstName.trim(),
-        lastName: data.lastName.trim(),
+        firstName: cleanName(data.firstName),
+        lastName: cleanName(data.lastName),
         email,
         whatsapp,
         dataConsent: data.dataConsent,
@@ -360,8 +354,7 @@ const DatosPersonalesPage: React.FC = () => {
             body: JSON.stringify(buildSnapshot(snapshotState)),
           });
           if (!putResp.ok) {
-            // eslint-disable-next-line no-console
-            console.error('[EvaluaTE] La subida inmediata del paso 1 no se guardó; la sincronización verificada lo reintentará.');
+            console.error('[EvalúaTE] La subida inmediata del paso 1 no se guardó; la sincronización verificada lo reintentará.');
           }
         } catch {
           // Sin conexión en la subida inmediata: la verificación
@@ -377,7 +370,7 @@ const DatosPersonalesPage: React.FC = () => {
         if (result?.account?.id === result.user_id) {
           adoptAccount(result.account);
         }
-        storeToken(result.access_token, result.user_id ?? '');
+        storeToken(result.access_token);
         // EV-33: antes de avanzar se verifica que el servidor ya
         // guarda el estado propio (la subida inmediata o la
         // sustitución de la sincronización de recuperación). En
@@ -399,8 +392,8 @@ const DatosPersonalesPage: React.FC = () => {
         const digits = (value: string) => value.replace(/\D/g, '').replace(/^00/, '');
         const localMatchesSubmitted =
           local.sessionId === newUserId &&
-          local.firstName === data.firstName.trim() &&
-          local.lastName === data.lastName.trim() &&
+          local.firstName === cleanName(data.firstName) &&
+          local.lastName === cleanName(data.lastName) &&
           (!email || (local.email ?? '') === email) &&
           (!whatsapp || digits(local.whatsapp ?? '') === digits(whatsapp));
         if (!verified || !localMatchesSubmitted) {
@@ -412,7 +405,6 @@ const DatosPersonalesPage: React.FC = () => {
         // verificada sustituyó el snapshot, el fallo quedó
         // resuelto y no debe mostrarse como error.
       }
-      markSessionActive();
       if (result?.recovery_code) {
         setRecoveryCode(result.recovery_code);
         return;
@@ -432,325 +424,231 @@ const DatosPersonalesPage: React.FC = () => {
     lastName: 'Apellidos',
     email: 'Correo electrónico',
     whatsapp: 'Correo electrónico',
-    dataConsent: 'Política de privacidad',
+    dataConsent: 'Privacidad',
   };
 
-  // EV-29/EV-34: con sesión de cuenta y la identidad aún sin
-  // probar no se muestra el formulario ni avisos basados en
-  // estado sin verificar (tras recargar, el estado rehidratado
-  // podría ser de otra cuenta). Si la persona ya está
-  // escribiendo o enviando, el formulario se mantiene: sus
-  // valores son los que ella escribió y un fallo de guardado
-  // debe verse aquí con el formulario intacto (EV-33).
+  // Con sesión de cuenta y la identidad aún sin comprobar no se
+  // muestra el formulario (el estado guardado podría ser de otra
+  // cuenta). Si la persona ya está escribiendo, se mantiene.
   if (tokenInfo?.isAccount && !tokenInfo.expired &&
       (authLoading || syncPending || !identityVerified) &&
       !isDirty && !submitting) {
-    // EV-35/EV-36: agotada la racha de reintentos, la espera
-    // termina en error honesto con reintento manual (antes la
-    // sesión podía quedarse cargando para siempre). EV-36: el
-    // terminal no espera a authLoading.
     if (syncFailed) {
       return (
-        <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4 transition-colors">
-          <div className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 text-center" role="alert">
-            <div className="flex justify-center mb-6">
-              <img src={logo} alt="Teamworkz" className="h-16 bg-teamworkz-navy rounded px-3 py-2" />
-            </div>
-            <h1 className="text-xl font-bold dark:text-gray-100 mb-3">No hemos podido comprobar tu sesión</h1>
-            <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
-              Tu sesión sigue activa, pero no hemos podido recuperar tu evaluación
-              todavía. Revisa tu conexión e inténtalo de nuevo: tus datos guardados
-              no se han perdido.
+        <div className="mx-auto w-full max-w-xl px-4 py-8">
+          <div className="card space-y-4" role="alert">
+            <h1>No hemos podido comprobar tu sesión</h1>
+            <p>
+              Tu sesión sigue abierta y tus datos guardados no se han perdido, pero ahora no
+              podemos recuperar tu evaluación. Revisa tu conexión e inténtalo otra vez.
             </p>
-            <button
-              type="button"
-              onClick={retrySync}
-              className="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-6 rounded focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
-            >
-              Reintentar
+            <button type="button" onClick={retrySync} className="btn btn-primary">
+              Volver a intentarlo
             </button>
           </div>
         </div>
       );
     }
+    return <LoadingScreen label="Recuperando tu evaluación…" />;
+  }
+
+  // Recién registrada: solo se ve el código que hay que guardar.
+  if (recoveryCode) {
     return (
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4 transition-colors">
-        <div className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 text-center" role="status" aria-live="polite">
-          <div className="flex justify-center mb-6">
-            <img src={logo} alt="Teamworkz" className="h-16 bg-teamworkz-navy rounded px-3 py-2" />
-          </div>
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4" aria-hidden="true" />
-          <p className="text-gray-700 dark:text-gray-200 font-medium">Cargando tu evaluación…</p>
-          <p className="text-sm text-gray-600 dark:text-gray-400 mt-2">
-            Estamos recuperando tus datos guardados. Tardará unos segundos.
-          </p>
-        </div>
+      <div className="mx-auto w-full max-w-xl px-4 py-8">
+        <p className="mb-2 font-semibold text-brand-700">Paso 1 de 2</p>
+        <h1 className="mb-4">Tu cuenta está creada</h1>
+        <RecoveryCodeSave
+          code={recoveryCode}
+          onConfirmed={() => navigate('/register/preferences')}
+          confirmLabel="Ya lo he guardado, seguir al paso 2"
+        />
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4 transition-colors">
-      <form onSubmit={handleSubmit(onSubmit, focusSummary)} className="max-w-md w-full bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 space-y-6 relative z-10 transition-colors" noValidate>
+  const invalid = (field: keyof ContactForm) => Boolean(errors[field]);
+  const emailLocked = Boolean(hasValidIdentity && account?.email);
 
-        <div className="flex justify-center">
-          <img src={logo} alt="Teamworkz" className="h-16 bg-teamworkz-navy rounded px-3 py-2" />
+  return (
+    <div className="mx-auto w-full max-w-xl px-4 py-8">
+      <form onSubmit={handleSubmit(onSubmit, focusSummary)} className="card space-y-6" noValidate>
+        <div>
+          <p className="mb-2 font-semibold text-brand-700">Paso 1 de 2</p>
+          <h1 className="mb-2">Tus datos de contacto</h1>
+          <p>Es gratis. Todos los campos son obligatorios.</p>
+          {!signedIn && (
+            <p className="mt-2">
+              ¿Ya te registraste? <Link to="/acceso" className="font-semibold">Entra con tu correo</Link>
+            </p>
+          )}
         </div>
 
-        <ProgressBar current={1} total={2} />
-
-        {isResumingOwnRegistration && !recoveryCode && (
-          <div className="border border-blue-300 dark:border-blue-600 bg-blue-50 dark:bg-slate-900 rounded-lg p-4" role="status">
-            <p className="text-sm text-blue-900 dark:text-blue-100 mb-3">
-              <strong>Ya tienes cuenta: completa tu registro.</strong>{' '}
-              Tus datos de contacto ya están guardados. Revísalos si quieres cambiarlos
-              y continúa con el paso 2 para terminar tu registro y entrar en tu evaluación.
+        {isResumingOwnRegistration && (
+          <div className="alert alert-info space-y-3" role="status">
+            <p>
+              <strong>Ya tienes cuenta.</strong> Tus datos de contacto están guardados. Solo te falta el paso 2.
             </p>
             {hasRegistrationContact(current) && (
-              <button
-                type="button"
-                onClick={() => navigate('/register/preferences')}
-                className="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
-              >
-                Continuar al paso 2
+              <button type="button" onClick={() => navigate('/register/preferences')} className="btn btn-primary">
+                Seguir al paso 2
               </button>
             )}
           </div>
         )}
 
         {saveError && !serverError && (
-          <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
-            <p className="text-sm text-amber-900 dark:text-amber-100">
-              <strong>No hemos podido guardar tu progreso todavía.</strong>{' '}
-              Revisa tu conexión: seguiremos intentándolo y tus datos siguen en esta pantalla.
-            </p>
-          </div>
+          <p className="alert alert-warn" role="alert">
+            <strong>Todavía no hemos podido guardar tu progreso en tu cuenta.</strong> Sigue en este
+            dispositivo y lo reintentamos solos. Revisa tu conexión.
+          </p>
         )}
 
         {showRecoveryNotice && (
-          <div className="border border-blue-300 dark:border-blue-600 bg-blue-50 dark:bg-slate-900 rounded-lg p-4" role="status">
-            <p className="text-sm text-blue-900 dark:text-blue-100">
-              <strong>Tu cuenta necesita recuperación.</strong>{' '}
-              Hemos encontrado un problema en los datos guardados de tu evaluación
-              y los hemos apartado para protegerla. Tu sesión es correcta:
-              completa tus datos de contacto y tus preferencias para volver a
-              entrar en tu evaluación. Si tenías actividades completadas, es
-              posible que tengas que repetirlas.
-            </p>
-          </div>
+          <p className="alert alert-info" role="status">
+            <strong>Hemos tenido que apartar los datos guardados de tu evaluación.</strong> Tenían un
+            problema. Tu sesión es correcta: completa tus datos y tus preferencias para volver a
+            entrar. Puede que tengas que repetir alguna actividad.
+          </p>
         )}
 
         {previousSessionBannerShown && !previousSessionDismissed && (
-          <div
-            ref={bannerRef}
-            tabIndex={-1}
-            role="group"
-            aria-labelledby="previous-session-title"
-            className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4 focus:outline-none focus:ring-4 focus:ring-amber-300"
-          >
-            <p className="text-sm text-amber-900 dark:text-amber-100 mb-3">
+          <div ref={bannerRef} tabIndex={-1} role="group" aria-labelledby="previous-session-title" className="alert alert-warn space-y-3">
+            <p>
               <strong id="previous-session-title">En este dispositivo hay datos de una sesión anterior.</strong>{' '}
               Si eres otra persona, empieza de nuevo para no mezclar evaluaciones.
             </p>
-            <div className="flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={handleStartFresh}
-                className="bg-amber-700 hover:bg-amber-800 text-white font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-amber-300 min-h-[44px]"
-              >
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <button type="button" onClick={handleStartFresh} className="btn btn-primary">
                 Empezar de nuevo
               </button>
-              <button
-                type="button"
-                onClick={handleContinuePrevious}
-                className="border border-amber-700 dark:border-amber-300 text-amber-900 dark:text-amber-100 font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-amber-300 min-h-[44px]"
-              >
-                Continuar mi evaluación
+              <button type="button" onClick={handleContinuePrevious} className="btn btn-secondary">
+                Seguir con mi evaluación
               </button>
             </div>
           </div>
         )}
 
         {account?.needsEmailMigration && (
-          <div className="border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-slate-900 rounded-lg p-4" role="alert">
-            <p className="text-sm text-amber-900 dark:text-amber-100">
-              <strong>Añade tu correo para poder volver a tu evaluación.</strong>{' '}
-              Escríbelo aquí abajo y guarda el cambio: tu evaluación se conserva
-              y entrarás con un código por correo o con tu código de recuperación.
-            </p>
-          </div>
-        )}
-
-        {recoveryCode && (
-          <RecoveryCodeSave
-            code={recoveryCode}
-            onConfirmed={() => navigate('/register/preferences')}
-            confirmLabel="Ya lo he guardado, continuar al paso 2"
-          />
+          <p className="alert alert-warn" role="status">
+            <strong>Añade tu correo para poder volver a tu evaluación.</strong> Escríbelo abajo y
+            guarda. Tu evaluación se conserva y entrarás con un código que te enviamos por correo.
+          </p>
         )}
 
         {existingAccount && (
-          <div
-            ref={summaryRef}
-            tabIndex={-1}
-            role="alert"
-            className="border border-blue-300 dark:border-blue-600 bg-blue-50 dark:bg-slate-900 rounded-lg p-4 focus:outline-none focus:ring-2 focus:ring-blue-400"
-          >
-            <p className="text-sm text-blue-900 dark:text-blue-100 mb-3">
-              <strong>Este contacto ya tiene una evaluación.</strong>{' '}
-              Para protegerla, no la abrimos desde el registro: accede con el código que te enviamos a tu correo, o con tu código de recuperación, y la continuarás donde la dejaste.
+          <div ref={summaryRef} tabIndex={-1} role="alert" className="alert alert-info space-y-3">
+            <p>
+              <strong>Este correo ya tiene una evaluación.</strong> Para protegerla, se abre entrando
+              con el código que te enviamos por correo. Seguirás donde lo dejaste.
             </p>
-            <Link
-              to="/acceso"
-              className="inline-block bg-blue-700 hover:bg-blue-800 text-white font-semibold py-2 px-4 rounded focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
-            >
-              Acceder con mi código
-            </Link>
+            <Link to="/acceso" className="btn btn-primary">Entrar con mi correo</Link>
           </div>
         )}
 
-        <h1 className="text-2xl font-bold text-center dark:text-gray-100">
-          Paso 1 de 2 – Datos de contacto
-        </h1>
-        <p className="text-center text-sm text-gray-600 dark:text-gray-400">
-          Gratis para ti: tu evaluación y tu informe no tienen coste.
-        </p>
-        <div className="text-center">
-          <LoginLink />
-        </div>
-
         {(errorEntries.length > 0 || serverError) && (
-          <div
-            ref={summaryRef}
-            tabIndex={-1}
-            role="alert"
-            className="border-l-4 border-red-500 bg-red-50 dark:bg-slate-900 p-4 rounded focus:outline-none focus:ring-2 focus:ring-red-400"
-          >
-            <h2 className="font-bold text-red-800 dark:text-red-200 mb-2">Hay un problema</h2>
-            {serverError && <p className="text-sm text-red-700 dark:text-red-300 mb-2">{serverError}</p>}
-            <ul className="list-disc list-inside text-sm space-y-1">
-              {errorEntries
-                .filter(([, err], i, arr) => !(err.message === CHANNEL_MSG && arr.findIndex(([, e2]) => e2.message === CHANNEL_MSG) !== i))
-                .map(([field, err]) => (
-                <li key={field}>
-                  <a href={`#${field}`} className="text-red-700 dark:text-red-300 underline">
-                    {err.message === CHANNEL_MSG ? 'Medio de contacto' : fieldLabels[field]}: {err.message}
-                  </a>
-                </li>
-              ))}
-            </ul>
+          <div ref={summaryRef} tabIndex={-1} role="alert" className="alert alert-error">
+            <h2 className="mb-1 text-lg">Revisa esto</h2>
+            {serverError && <p>{serverError}</p>}
+            {errorEntries.length > 0 && (
+              <ul className="list-disc space-y-1 pl-5">
+                {errorEntries.map(([field, err]) => (
+                  <li key={field}>
+                    <a href={`#${field}`}>{fieldLabels[field]}: {err.message}</a>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
         <div>
-          <label htmlFor="firstName" className="block font-medium dark:text-gray-200">
-            Nombre
-          </label>
+          <label htmlFor="firstName" className="field-label">Nombre</label>
           <input
             id="firstName"
             type="text"
             autoComplete="given-name"
-            placeholder="Ej. Juan"
-            {...register('firstName', { required: 'El nombre es obligatorio' })}
-            className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.firstName ? 'border-red-500' : ''}`}
-            aria-invalid={errors.firstName ? "true" : "false"}
-            aria-describedby={errors.firstName ? "firstName-error" : undefined}
+            maxLength={100}
+            {...register('firstName', { validate: (value) => Boolean(value.trim()) || 'Escribe tu nombre.' })}
+            aria-required="true"
+            aria-invalid={invalid('firstName')}
+            aria-describedby={invalid('firstName') ? 'firstName-error' : undefined}
           />
-          {errors.firstName && (
-            <p id="firstName-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.firstName.message}</p>
-          )}
+          {errors.firstName && <p id="firstName-error" className="field-error">{errors.firstName.message}</p>}
         </div>
 
         <div>
-          <label htmlFor="lastName" className="block font-medium dark:text-gray-200">
-            Apellidos
-          </label>
+          <label htmlFor="lastName" className="field-label">Apellidos</label>
           <input
             id="lastName"
             type="text"
             autoComplete="family-name"
-            placeholder="Ej. García Pérez"
-            {...register('lastName', { required: 'Los apellidos son obligatorios' })}
-            className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.lastName ? 'border-red-500' : ''}`}
-            aria-invalid={errors.lastName ? "true" : "false"}
-            aria-describedby={errors.lastName ? "lastName-error" : undefined}
+            maxLength={100}
+            {...register('lastName', { validate: (value) => Boolean(value.trim()) || 'Escribe tus apellidos.' })}
+            aria-required="true"
+            aria-invalid={invalid('lastName')}
+            aria-describedby={invalid('lastName') ? 'lastName-error' : undefined}
           />
-          {errors.lastName && (
-            <p id="lastName-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.lastName.message}</p>
-          )}
+          {errors.lastName && <p id="lastName-error" className="field-error">{errors.lastName.message}</p>}
         </div>
 
-        <fieldset className="border border-gray-200 dark:border-gray-600 rounded-lg p-4 space-y-4">
-          <legend className="font-medium px-1 dark:text-gray-200">Tu correo para acceder y recibir tu informe</legend>
-          <p className="text-sm text-gray-600 dark:text-gray-400">
-            Usaremos tu correo solo para enviarte tu código de acceso y tu informe, y ayudarte a volver a tu evaluación. Al registrarte te daremos también un código de recuperación para guardar.
-          </p>
-
-          <div>
-            <label htmlFor="email" className="block font-medium dark:text-gray-200">
-              Correo electrónico
-            </label>
-            <input
-              id="email"
-              type="email"
-              autoComplete="email"
-              inputMode="email"
-              placeholder="nombre@correo.com"
-              {...register('email', {
-                validate: (v) => {
-                  if (!v.trim()) return CHANNEL_MSG;
-                  return EMAIL_PATTERN.test(v.trim()) || 'Escribe un correo válido, por ejemplo nombre@correo.com.';
-                },
-              })}
-              className={`input mt-1 w-full dark:bg-gray-700 dark:border-gray-600 dark:text-white ${errors.email ? 'border-red-500' : ''}`}
-              aria-invalid={errors.email ? "true" : "false"}
-              aria-describedby={errors.email ? "email-error" : "email-help"}
-            />
-            <p id="email-help" className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-              Te enviaremos a este correo tu código de acceso y tu informe.
-            </p>
-            {errors.email && (
-              <p id="email-error" className="text-red-600 dark:text-red-400 mt-1 text-sm font-medium">{errors.email.message}</p>
-            )}
-          </div>
-
-        </fieldset>
-
-        <div className="flex items-start mt-2">
+        <div>
+          <label htmlFor="email" className="field-label">Correo electrónico</label>
           <input
-            id="dataConsent"
-            type="checkbox"
-            {...register('dataConsent', { required: 'Debes aceptar la política de privacidad.' })}
-            className="mt-1 mr-2 w-6 h-6 min-w-6 shrink-0"
-            aria-invalid={errors.dataConsent ? "true" : "false"}
-            aria-describedby={errors.dataConsent ? "dataConsent-error" : undefined}
+            id="email"
+            type="email"
+            autoComplete="email"
+            inputMode="email"
+            autoCapitalize="none"
+            spellCheck={false}
+            maxLength={254}
+            readOnly={emailLocked}
+            {...register('email', {
+              validate: (value) => {
+                if (!value.trim()) return CHANNEL_MSG;
+                return EMAIL_PATTERN.test(value.trim()) || 'Escribe un correo válido, por ejemplo nombre@correo.com.';
+              },
+            })}
+            aria-required="true"
+            aria-invalid={invalid('email')}
+            aria-describedby={invalid('email') ? 'email-error email-help' : 'email-help'}
           />
-          <label htmlFor="dataConsent" className="text-sm select-none dark:text-gray-300">
-            He leído y acepto la{' '}
-            <Link
-              to="/privacidad"
-              className="text-blue-600 dark:text-blue-400 underline hover:text-blue-800 dark:hover:text-blue-300 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded"
-            >
-              política de privacidad y el uso de mis datos personales
-            </Link>.
-          </label>
+          {errors.email && <p id="email-error" className="field-error">{errors.email.message}</p>}
+          <p id="email-help" className="field-help">
+            {emailLocked
+              ? 'Es el correo de tu cuenta. Para cambiarlo, escríbenos a hola@teamworkz.co.'
+              : 'Aquí te enviaremos el código para entrar. No lo usamos para nada más.'}
+          </p>
         </div>
-        {errors.dataConsent && (
-          <p id="dataConsent-error" className="text-red-600 dark:text-red-400 text-xs font-bold mt-1">{errors.dataConsent.message}</p>
-        )}
 
-        <button
-          type="submit"
-          disabled={submitting}
-          aria-busy={submitting}
-          className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white py-3 mt-6 text-lg font-semibold rounded transition-colors focus:outline-none focus:ring-4 focus:ring-blue-300"
-        >
-          {submitting ? 'Enviando…' : 'Continuar al paso 2'}
+        <div>
+          <label htmlFor="dataConsent" className="flex cursor-pointer items-start gap-3">
+            <input
+              id="dataConsent"
+              type="checkbox"
+              className="mt-0.5"
+              {...register('dataConsent', { required: 'Marca la casilla para aceptar la política de privacidad.' })}
+              aria-required="true"
+              aria-invalid={invalid('dataConsent')}
+              aria-describedby={invalid('dataConsent') ? 'dataConsent-error dataConsent-help' : 'dataConsent-help'}
+            />
+            <span>He leído y acepto la política de privacidad y el uso de mis datos personales.</span>
+          </label>
+          {errors.dataConsent && <p id="dataConsent-error" className="field-error">{errors.dataConsent.message}</p>}
+          <p id="dataConsent-help" className="field-help">
+            <a href="/privacidad" target="_blank" rel="noopener noreferrer">
+              Leer la política de privacidad (se abre en otra pestaña)
+            </a>
+          </p>
+        </div>
+
+        <button type="submit" disabled={submitting} aria-busy={submitting} className="btn btn-primary w-full">
+          {submitting ? 'Guardando…' : 'Guardar y seguir al paso 2'}
         </button>
-        <p aria-live="polite" className="sr-only">{submitting ? 'Enviando tus datos…' : ''}</p>
+        <p role="status" className="sr-only">{submitting ? 'Guardando tus datos…' : ''}</p>
 
         {showDeleteData && (
-          <div className="text-center">
+          <div className="border-t border-gray-200 pt-4 text-center">
             <DeleteDeviceDataButton
               onDeleted={() => {
                 reset({ firstName: '', lastName: '', email: '', whatsapp: '', dataConsent: false });
@@ -763,6 +661,6 @@ const DatosPersonalesPage: React.FC = () => {
       </form>
     </div>
   );
-}
+};
 
 export default DatosPersonalesPage;

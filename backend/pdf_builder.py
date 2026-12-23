@@ -1,0 +1,510 @@
+# backend/pdf_builder.py
+"""
+Maquetación del informe en PDF con ReportLab (Python puro, sin navegador).
+
+Este módulo solo se importa al exportar: ReportLab es pesado y el resto
+de la API no lo necesita.
+
+Colores de marca: violeta #5137e4, marino #1c2340 y amarillo #f2d680.
+Todo el texto supera un contraste de 4,5:1 sobre su fondo.
+"""
+import os
+import re
+import unicodedata
+from datetime import datetime, timezone
+from io import BytesIO
+from typing import Any, Dict, List, Optional
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import cm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.platypus import (
+    CondPageBreak, Flowable, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
+)
+
+try:
+    from backend.deterministic_report import apply_evidence_bands, ats_band
+except ImportError:  # pragma: no cover
+    from deterministic_report import apply_evidence_bands, ats_band
+
+VIOLETA_HEX = "#5137e4"
+MARINO_HEX = "#1c2340"
+AMARILLO_HEX = "#f2d680"
+GRIS_HEX = "#555b73"          # marino aclarado; 6,6:1 sobre blanco
+
+VIOLETA = colors.HexColor(VIOLETA_HEX)
+MARINO = colors.HexColor(MARINO_HEX)
+AMARILLO = colors.HexColor(AMARILLO_HEX)
+GRIS = colors.HexColor(GRIS_HEX)
+FONDO = colors.HexColor("#f7f7fb")
+BORDE = colors.HexColor("#dcdde8")
+FONDO_VIOLETA = colors.HexColor("#f3f1fe")
+BORDE_VIOLETA = colors.HexColor("#cfc8f8")
+FONDO_AMARILLO = colors.HexColor("#fdf9e7")
+WHITE = colors.white
+
+CARD_PADDING = 10
+PAGE_WIDTH = A4[0] - 4 * cm
+
+_FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+_UNICODE_FONT = "DejaVuSans"
+_unicode_font_ready: Optional[bool] = None
+
+
+def _fits_standard_font(text: str) -> bool:
+    try:
+        text.encode("cp1252")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def _load_unicode_font() -> bool:
+    """Registra DejaVu Sans una vez. False si los archivos no están."""
+    global _unicode_font_ready
+    if _unicode_font_ready is None:
+        try:
+            from reportlab.pdfbase.ttfonts import TTFont
+
+            pdfmetrics.registerFont(TTFont(_UNICODE_FONT, os.path.join(_FONT_DIR, "DejaVuSans.ttf")))
+            pdfmetrics.registerFont(TTFont(_UNICODE_FONT + "-Bold", os.path.join(_FONT_DIR, "DejaVuSans-Bold.ttf")))
+            pdfmetrics.registerFontFamily(
+                _UNICODE_FONT, normal=_UNICODE_FONT, bold=_UNICODE_FONT + "-Bold",
+                italic=_UNICODE_FONT, boldItalic=_UNICODE_FONT + "-Bold",
+            )
+            _unicode_font_ready = True
+        except Exception:
+            _unicode_font_ready = False
+    return _unicode_font_ready
+
+
+def _all_strings(value: Any):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _all_strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _all_strings(item)
+
+
+class _Builder:
+    """Estado de una exportación: fuentes, estilos y limpieza de texto."""
+
+    def __init__(self, report: Dict[str, Any], candidate_name: str):
+        sample = "".join(_all_strings(report)) + candidate_name
+        # Helvetica (integrada en el PDF, sin peso) cubre el castellano.
+        # Solo si hay caracteres fuera de su repertorio (nombres en
+        # polaco, griego, cirílico…) se incrusta DejaVu Sans.
+        self.unicode = not _fits_standard_font(unicodedata.normalize("NFKC", sample)) and _load_unicode_font()
+        self.font = _UNICODE_FONT if self.unicode else "Helvetica"
+        self.bold = _UNICODE_FONT + "-Bold" if self.unicode else "Helvetica-Bold"
+        self.glyphs = pdfmetrics.getFont(self.font).face.charToGlyph if self.unicode else None
+        base = dict(fontName=self.font, textColor=MARINO, fontSize=10, leading=14)
+        self.styles = {
+            "Body": ParagraphStyle("Body", spaceAfter=6, **base),
+            "Cell": ParagraphStyle("Cell", **{**base, "leading": 13.5}),
+            "Bullet": ParagraphStyle("Bullet", leftIndent=14, bulletIndent=3, **{**base, "leading": 13.5}),
+            "Meta": ParagraphStyle("Meta", **{**base, "fontSize": 9, "leading": 12, "textColor": GRIS}),
+            "Center": ParagraphStyle("Center", alignment=1, **{**base, "fontSize": 9, "leading": 12}),
+            "SubSection": ParagraphStyle("SubSection", spaceBefore=8, spaceAfter=4,
+                                         **{**base, "fontName": self.bold, "fontSize": 11}),
+            "Section": ParagraphStyle("Section", **{**base, "fontName": self.bold, "fontSize": 13.5,
+                                                    "leading": 16, "textColor": VIOLETA}),
+            "CoverTitle": ParagraphStyle("CoverTitle", spaceAfter=2, **{**base, "fontName": self.bold,
+                                                                        "fontSize": 22, "leading": 26, "textColor": WHITE}),
+            "CoverName": ParagraphStyle("CoverName", spaceAfter=2, **{**base, "fontSize": 13, "leading": 16,
+                                                                      "textColor": WHITE}),
+            "CoverMeta": ParagraphStyle("CoverMeta", **{**base, "fontSize": 9, "leading": 12, "textColor": AMARILLO}),
+            "CoverSide": ParagraphStyle("CoverSide", alignment=1, **{**base, "fontSize": 8, "leading": 11,
+                                                                     "textColor": WHITE}),
+            "Final": ParagraphStyle("Final", **{**base, "fontSize": 11, "leading": 16, "textColor": WHITE}),
+            "FinalTitle": ParagraphStyle("FinalTitle", **{**base, "fontName": self.bold, "fontSize": 13.5,
+                                                          "leading": 16, "textColor": AMARILLO}),
+        }
+
+    def text(self, value: Any) -> str:
+        """Texto plano seguro: normalizado, con los caracteres que la
+        fuente no tiene sustituidos por «?» y escapado para ReportLab."""
+        raw = unicodedata.normalize("NFKC", "" if value is None else str(value))
+        raw = "".join(ch if ch in "\n\t" or unicodedata.category(ch)[0] != "C" else " " for ch in raw)
+        if self.glyphs is not None:
+            raw = "".join(ch if ch in "\n\t " or ord(ch) in self.glyphs else "?" for ch in raw)
+        else:
+            raw = raw.encode("cp1252", "replace").decode("cp1252")
+        return escape(raw)
+
+    def bold_text(self, value: Any) -> str:
+        return f'<font name="{self.bold}">{self.text(value)}</font>'
+
+    def markup(self, markup: str, style: str = "Cell") -> Paragraph:
+        """Párrafo a partir de marcado propio (ya escapado con `text`)."""
+        return Paragraph(markup, self.styles[style])
+
+    def p(self, value: Any, style: str = "Body") -> Paragraph:
+        """Párrafo de texto de terceros: nunca se interpreta como marcado."""
+        return Paragraph(self.text(value), self.styles[style])
+
+    def bullets(self, items: Any) -> List[Paragraph]:
+        return [
+            Paragraph(self.text(item), self.styles["Bullet"], bulletText="•")
+            for item in (items if isinstance(items, list) else []) if item
+        ]
+
+
+class _Bookmark(Flowable):
+    """Entrada del índice del PDF, para saltar de un apartado a otro."""
+
+    def __init__(self, title: str, key: str):
+        super().__init__()
+        self.title, self.key = title, key
+        self.width = self.height = 0
+
+    def draw(self):
+        self.canv.bookmarkPage(self.key)
+        self.canv.addOutlineEntry(self.title, self.key, level=0, closed=False)
+
+
+def _section(b: _Builder, story: list, title: str) -> None:
+    bar = Table(
+        [["", b.p(title, "Section")]],
+        colWidths=[0.14 * cm, None],
+        style=TableStyle([
+            ("BACKGROUND", (0, 0), (0, 0), AMARILLO),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (0, 0), 0),
+            ("RIGHTPADDING", (0, 0), (0, 0), 0),
+            ("LEFTPADDING", (1, 0), (1, 0), 8),
+            ("TOPPADDING", (0, 0), (-1, -1), 1),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+        ]),
+    )
+    # Un título nunca se queda solo al final de una página.
+    story.extend([CondPageBreak(3.2 * cm), Spacer(1, 10), _Bookmark(title, f"s{len(story)}"), bar, Spacer(1, 10)])
+
+
+def _card(story: list, rows: list, bg=FONDO, border=BORDE, lead: Optional[Flowable] = None) -> None:
+    """Tarjeta con fondo y borde. Cada párrafo es una fila, de modo que
+    una tarjeta larga pasa de página sin romperse ni desbordarse."""
+    rows = [row for row in rows if row is not None]
+    if not rows:
+        if lead is not None:
+            story.append(lead)
+        return
+    last = len(rows) - 1
+    table = Table(
+        [[row] for row in rows],
+        colWidths=[PAGE_WIDTH],
+        splitInRow=1,
+        style=TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), bg),
+            ("BOX", (0, 0), (-1, -1), 0.75, border),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), CARD_PADDING),
+            ("RIGHTPADDING", (0, 0), (-1, -1), CARD_PADDING),
+            ("TOPPADDING", (0, 0), (-1, -1), 2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ("TOPPADDING", (0, 0), (-1, 0), CARD_PADDING),
+            ("BOTTOMPADDING", (0, last), (-1, last), CARD_PADDING),
+        ]),
+    )
+    # La tarjeta va entera a la página siguiente si cabe (con su
+    # subtítulo, si lo lleva); si es más alta que una página, se parte.
+    story.extend([KeepTogether([lead, table] if lead is not None else [table]), Spacer(1, 8)])
+
+
+def _today() -> str:
+    """Fecha en la hora peninsular española."""
+    try:
+        from zoneinfo import ZoneInfo
+
+        now = datetime.now(ZoneInfo("Europe/Madrid"))
+    except Exception:
+        now = datetime.now(timezone.utc)
+    return now.strftime("%d/%m/%Y")
+
+
+def _cover(b: _Builder, candidate_name: str) -> Table:
+    left = [
+        b.p("EVALÚATE · TEAMWORKZ", "CoverMeta"),
+        Spacer(1, 4),
+        b.p("Informe de empleabilidad", "CoverTitle"),
+        b.p(candidate_name, "CoverName"),
+        Spacer(1, 4),
+        b.p(f"Generado el {_today()} · Informe automático, sin IA generativa", "CoverMeta"),
+    ]
+    # Sin nota global: la portada no promedia competencias distintas.
+    right = [
+        b.markup(f'<font size="14">{b.bold_text("Bandas de")}<br/>{b.bold_text("evidencia")}</font>', "CoverSide"),
+        Spacer(1, 6),
+        b.p("Por competencia, sin nota global", "CoverSide"),
+    ]
+    return Table(
+        [[left, right]],
+        colWidths=[12.5 * cm, 4.5 * cm],
+        style=TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), VIOLETA),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (0, 0), 16),
+            ("RIGHTPADDING", (0, 0), (0, 0), 8),
+            ("LEFTPADDING", (1, 0), (1, 0), 8),
+            ("RIGHTPADDING", (1, 0), (1, 0), 16),
+            ("TOPPADDING", (0, 0), (-1, -1), 18),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 18),
+            ("LINEAFTER", (0, 0), (0, 0), 1, colors.Color(1, 1, 1, alpha=0.3)),
+        ]),
+    )
+
+
+_PERSONAL_LABELS = {
+    "Nombre": "Nombre", "Ubicacion": "Ubicación", "Email": "Correo",
+    "Telefono": "Teléfono", "LinkedIn": "LinkedIn",
+}
+
+
+def _personal_table(b: _Builder, datos: Any) -> Optional[Table]:
+    pairs = [(k, v) for k, v in datos.items() if v] if isinstance(datos, dict) else []
+    if not pairs:
+        return None
+    rows = []
+    for i in range(0, len(pairs), 2):
+        row = [
+            b.markup(
+                f'<font size="7.5" color="{GRIS_HEX}">{b.bold_text(str(_PERSONAL_LABELS.get(k, k)).upper())}</font>'
+                f"<br/>{b.text(v)}"
+            )
+            for k, v in pairs[i:i + 2]
+        ]
+        rows.append(row + [""] * (2 - len(row)))
+    return Table(
+        rows,
+        colWidths=[PAGE_WIDTH / 2] * 2,
+        style=TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), FONDO),
+            ("BOX", (0, 0), (-1, -1), 0.5, BORDE),
+            ("INNERGRID", (0, 0), (-1, -1), 0.5, BORDE),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 10),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+            ("TOPPADDING", (0, 0), (-1, -1), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ]),
+    )
+
+
+def _stars(value: Any) -> int:
+    try:
+        return max(0, min(5, int(float(value or 0))))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+_CV_ASPECTS = [("formato", "Formato"), ("claridad", "Claridad"), ("coherencia", "Coherencia"),
+               ("info_clave", "Datos clave"), ("ortografia", "Ortografía")]
+
+
+def _cv_scores_table(b: _Builder, valoraciones: Dict[str, Any]) -> Table:
+    # La valoración va en texto («4 de 5»): se entiende sin ver el color
+    # y la lee bien un lector de pantalla.
+    header = [b.markup(f'<font color="#ffffff">{b.bold_text(label)}</font>', "Center") for _, label in _CV_ASPECTS]
+    values = [
+        b.markup(f'<font size="11">{b.bold_text(f"{_stars(valoraciones.get(key))} de 5")}</font>', "Center")
+        for key, _ in _CV_ASPECTS
+    ]
+    return Table(
+        [header, values],
+        colWidths=[PAGE_WIDTH / 5] * 5,
+        style=TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), VIOLETA),
+            ("BACKGROUND", (0, 1), (-1, 1), FONDO),
+            ("BOX", (0, 0), (-1, -1), 0.5, BORDE),
+            ("INNERGRID", (0, 0), (-1, -1), 0.5, BORDE),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ]),
+    )
+
+
+def _footer(canvas, doc):
+    canvas.saveState()
+    canvas.setStrokeColor(BORDE)
+    canvas.setLineWidth(0.5)
+    canvas.line(2 * cm, 1.5 * cm, A4[0] - 2 * cm, 1.5 * cm)
+    canvas.setFont("Helvetica", 8)
+    canvas.setFillColor(GRIS)
+    canvas.drawString(2 * cm, 1.1 * cm, "EvalúaTE · Teamworkz")
+    canvas.drawRightString(A4[0] - 2 * cm, 1.1 * cm, f"Página {doc.page}")
+    canvas.restoreState()
+
+
+def _dicts(value: Any) -> List[Dict[str, Any]]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _text_of(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ("" if value is None else str(value))
+
+
+def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona candidata") -> bytes:
+    # Informes ya guardados: solo bandas, sin «NN/100».
+    report = apply_evidence_bands(dict(report or {}))
+    candidate_name = " ".join(str(candidate_name or "").split())[:120] or "Persona candidata"
+    b = _Builder(report, candidate_name)
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=A4, topMargin=1.5 * cm, bottomMargin=2.2 * cm, leftMargin=2 * cm, rightMargin=2 * cm,
+        title=f"Informe de empleabilidad de {candidate_name}",
+        author="Teamworkz", subject="Informe de empleabilidad de EvalúaTE", creator="EvalúaTE", lang="es",
+    )
+    story: list = [_cover(b, candidate_name), Spacer(1, 16)]
+
+    personal = _personal_table(b, report.get("datos_personales"))
+    if personal:
+        story.extend([personal, Spacer(1, 12)])
+    if _text_of(report.get("interpretacion_global")):
+        story.append(b.p(report["interpretacion_global"]))
+    if _text_of(report.get("resumen_ejecutivo")):
+        _section(b, story, "Resumen")
+        story.append(b.p(report["resumen_ejecutivo"]))
+
+    # El CV es opcional: sin CV no hay apartado; si no se pudo leer, se dice.
+    cv = report.get("analisis_cv")
+    if isinstance(cv, dict) and cv:
+        _section(b, story, "Análisis del CV")
+        if _text_of(cv.get("resumen")):
+            story.append(b.p(cv["resumen"]))
+        without_text = bool(cv.get("sin_texto"))
+        valoraciones = cv.get("valoraciones")
+        if isinstance(valoraciones, dict) and valoraciones and not without_text:
+            story.extend([Spacer(1, 4), _cv_scores_table(b, valoraciones), Spacer(1, 10)])
+        blocks = (
+            (("Cómo solucionarlo", "aspectos_mejorar"),) if without_text else (
+                ("Experiencia", "experiencia"), ("Formación", "formacion"),
+                ("Idiomas", "idiomas"), ("Herramientas y programas", "software"),
+                ("Puntos fuertes", "puntos_fuertes"), ("Aspectos que mejorar", "aspectos_mejorar"),
+            )
+        )
+        for label, key in blocks:
+            items = b.bullets(cv.get(key))
+            if items:
+                story.append(b.p(label, "SubSection"))
+                story.extend(items)
+        if not without_text and cv.get("ats_compatibilidad") is not None:
+            band = cv.get("ats_banda") or ats_band(cv.get("ats_compatibilidad"))
+            story.append(b.markup(
+                f"{b.bold_text('Lectura por filtros automáticos (ATS):')} {b.text(band)}", "SubSection"))
+        if _text_of(cv.get("ats_explicacion")):
+            story.append(b.p(cv["ats_explicacion"]))
+
+    groups = _dicts(report.get("perfil_competencias"))
+    if groups:
+        _section(b, story, "Perfil de competencias")
+        for group in groups:
+            heading = b.p(group.get("categoria", ""), "SubSection")
+            for comp in _dicts(group.get("competencias")):
+                _card(story, [
+                    b.markup(f"{b.bold_text(comp.get('nombre', ''))} · {b.text(comp.get('nivel', ''))}"),
+                    b.p(comp["explicacion"], "Cell") if _text_of(comp.get("explicacion")) else None,
+                ], lead=heading)
+                heading = None
+
+    strengths = _dicts(report.get("fortalezas_principales"))
+    if strengths:
+        _section(b, story, "Fortalezas principales")
+        for item in strengths:
+            _card(story, [
+                b.markup(b.bold_text(item.get("nombre", ""))),
+                b.p(item["explicacion_practica"], "Cell") if _text_of(item.get("explicacion_practica")) else None,
+            ], bg=FONDO_VIOLETA, border=BORDE_VIOLETA)
+
+    improvements = _dicts(report.get("areas_mejora"))
+    if improvements:
+        _section(b, story, "Áreas de mejora")
+        for item in improvements:
+            _card(story, [
+                b.markup(b.bold_text(item.get("nombre", ""))),
+                b.p(item["porque_afecta"], "Cell") if _text_of(item.get("porque_afecta")) else None,
+                b.markup(b.bold_text(item["como_mejorar"])) if _text_of(item.get("como_mejorar")) else None,
+                *b.bullets(item.get("acciones_concretas")),
+            ], bg=FONDO_AMARILLO, border=AMARILLO)
+
+    results = _dicts(report.get("resultados_juegos"))
+    if results:
+        _section(b, story, "Resultados de las actividades")
+        for item in results:
+            _card(story, [b.markup(b.bold_text(item.get("juego", "")))] + [
+                b.markup(f"{b.bold_text(label)} {b.text(item[field])}")
+                for label, field in (("Qué se observa.", "que_mide"), ("Qué significa.", "interpretacion"),
+                                     ("Cómo contarlo en una entrevista.", "aplicacion_entrevista"))
+                if _text_of(item.get(field))
+            ])
+
+    def _list_section(title: str, key: str) -> None:
+        items = b.bullets(report.get(key))
+        if items:
+            _section(b, story, title)
+            story.extend(items)
+
+    _list_section("Entornos de trabajo que te encajan", "entornos_ideales")
+
+    roles = _dicts(report.get("roles_recomendados"))
+    if roles:
+        _section(b, story, "Puestos recomendados")
+        for role in roles:
+            details = " · ".join(_text_of(role.get(k)) for k in ("nivel", "modalidad") if _text_of(role.get(k)))
+            _card(story, [
+                b.markup(b.bold_text(role.get("titulo", ""))),
+                b.p(details, "Meta") if details else None,
+                b.p(role["por_que_encaja"], "Cell") if _text_of(role.get("por_que_encaja")) else None,
+                b.markup(f"Demanda laboral: {b.bold_text(str(role['demanda_laboral']).lower())}")
+                if _text_of(role.get("demanda_laboral")) else None,
+            ])
+
+    plan = report.get("plan_accion")
+    if isinstance(plan, dict) and plan:
+        _section(b, story, "Plan de acción")
+        for label, key in (("Próximos 30 días", "dias_30"), ("Próximos 60 días", "dias_60"),
+                           ("Próximos 90 días", "dias_90")):
+            items = b.bullets(plan.get(key))
+            if items:
+                _card(story, [b.markup(f'<font color="{VIOLETA_HEX}">{b.bold_text(label)}</font>')] + items,
+                      bg=FONDO_VIOLETA, border=BORDE_VIOLETA)
+
+    _list_section("Estrategia de búsqueda", "estrategia_busqueda")
+
+    tools = _dicts(report.get("herramientas_recomendadas"))
+    if tools:
+        _section(b, story, "Herramientas recomendadas")
+        for tool in tools:
+            story.append(b.markup(
+                f"{b.bold_text(tool.get('nombre', ''))}. {b.text(tool.get('para_que_sirve', ''))}", "Body"))
+
+    _list_section("Recomendaciones para ti", "recomendaciones_personalizadas")
+
+    resources = _dicts(report.get("recursos_adicionales"))
+    if resources:
+        _section(b, story, "Recursos")
+        for resource in resources:
+            story.append(b.markup(b.bold_text(resource.get("nombre", "")), "Cell"))
+            if _text_of(resource.get("descripcion")):
+                story.append(b.p(resource["descripcion"]))
+
+    if _text_of(report.get("mensaje_final")):
+        story.extend([CondPageBreak(5 * cm), Spacer(1, 10), _Bookmark("Mensaje final", "final")])
+        _card(story, [b.p("Mensaje final", "FinalTitle"), b.p(report["mensaje_final"], "Final")],
+              bg=VIOLETA, border=VIOLETA)
+
+    doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
+    return buffer.getvalue()
+
+
+def safe_filename_part(name: Any) -> str:
+    """Nombre apto para una cabecera HTTP: solo ASCII, sin comillas ni saltos."""
+    plain = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", plain).strip("_")[:60] or "informe"

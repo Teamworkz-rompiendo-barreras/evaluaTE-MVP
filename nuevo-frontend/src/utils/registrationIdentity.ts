@@ -10,6 +10,8 @@
  * snapshot legacy o contaminado que no coincide con su id.
  */
 
+import { contactsContradict, contactsMatch } from './session';
+
 export interface RegisterContactResultLike {
   user_id?: string | null;
   access_token?: string | null;
@@ -46,21 +48,9 @@ export function shouldKeepLocalStateOnResubmit(input: {
   whatsapp: string;
 }): boolean {
   if (!input.ownSession) return false;
-  const normalizeEmail = (value: string) => value.trim().toLowerCase();
-  const digits = (value: string) => {
-    const d = value.replace(/\D/g, '');
-    return d.startsWith('00') ? d.slice(2) : d;
-  };
-  const currentEmail = normalizeEmail(input.currentEmail ?? '');
-  const currentWhatsapp = digits(input.currentWhatsapp ?? '');
-  const email = normalizeEmail(input.email);
-  const whatsapp = digits(input.whatsapp);
-  if (currentEmail && email && currentEmail !== email) return false;
-  if (currentWhatsapp && whatsapp && currentWhatsapp !== whatsapp) return false;
-  return Boolean(
-    (currentEmail && email && currentEmail === email) ||
-    (currentWhatsapp && whatsapp && currentWhatsapp === whatsapp),
-  );
+  const current = { email: input.currentEmail ?? '', whatsapp: input.currentWhatsapp ?? '' };
+  const sent = { email: input.email, whatsapp: input.whatsapp };
+  return contactsMatch(current, sent) && !contactsContradict(current, sent);
 }
 
 /**

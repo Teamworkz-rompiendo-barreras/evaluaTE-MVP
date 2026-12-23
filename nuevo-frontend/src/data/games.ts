@@ -1,31 +1,31 @@
-import type { Game, GameProgress } from '../types/game.ts';
+import type { Game } from '../types/game.ts';
 
 // Las 10 competencias siguen la propuesta aprobada por Ester el
-// 2026-12-22: práctica propia sin puntuar + 5 escenas puntuables,
+// 2026-12-22: práctica propia sin puntuar + 5 situaciones puntuables,
 // 4 opciones defendibles, evidencia 0-2 por escena (máximo 10,
 // expresada internamente como score = evidence * 50 para no romper
 // el contrato de datos). Tono adulto y empleable, nunca infantil:
 // contextos laborales con plazo, canal y consecuencias explícitos,
-// sin emojis en las opciones y feedback neutro «Respuesta guardada».
+// sin emojis (el campo `icon` es el nombre de un icono de lucide).
 // En el informe solo se muestra la banda de evidencia (ver
 // utils/evidenceBands.ts), nunca un número sobre 100.
 export const games: Game[] = [
   {
     id: 'decision-making',
     title: 'Toma de decisiones',
-    subtitle: 'Día 1 · Elegir con plazo, consecuencias e información disponible',
+    subtitle: 'Elegir con plazo, consecuencias e información disponible',
     description: 'Situaciones laborales con plazos y prioridades que compiten. No hay tiempo límite y puedes pausar.',
     softSkill: 'Toma de decisiones',
-    day: 'Lunes',
+    day: '',
     scenario: 'Plazos, pedidos y prioridades en un puesto de apoyo administrativo y logístico.',
-    icon: '📞',
+    icon: 'Compass',
     color: '#F2D680',
     completed: false,
     logs: [],
     scenes: [
       {
         id: 'practica',
-        title: 'Práctica (no puntúa)',
+        title: 'Ejemplo de práctica (no cuenta)',
         description: 'Son las 10:00. Tienes 20 carpetas para preparar antes de las 12:00 y un correo que puede esperar a mañana.',
         type: 'choice',
         practice: true,
@@ -39,7 +39,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-1',
-        title: 'Escena 1 de 5',
+        title: 'Situación 1 de 5',
         description: 'Son las 11:30. La lista de pedidos debe estar hoy a las 13:00 y archivar facturas, mañana a las 10:00. Cada tarea lleva unos 45 minutos. Puedes escribir por el chat interno.',
         type: 'choice',
         options: [
@@ -52,7 +52,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-2',
-        title: 'Escena 2 de 5',
+        title: 'Situación 2 de 5',
         description: 'Las etiquetas de un envío deben imprimirse en 30 minutos. La impresora da un error que no conoces. Hay otra impresora libre al lado. No tienes autorización para abrir la averiada y existe un formulario para avisar a mantenimiento.',
         type: 'choice',
         options: [
@@ -65,7 +65,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-3',
-        title: 'Escena 3 de 5',
+        title: 'Situación 3 de 5',
         description: 'Estás revisando una hoja de cálculo que debe entregarse a las 16:00. A las 15:20 una compañera te pide por chat un dato antes de las 15:45. Buscarlo te lleva unos 5 minutos.',
         type: 'choice',
         options: [
@@ -78,7 +78,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-4',
-        title: 'Escena 4 de 5',
+        title: 'Situación 4 de 5',
         description: 'Hay que pedir cajas para esta semana: 20 cajas. El modelo A es más barato. El proveedor dice que el modelo B protege mejor, pero no hay datos de roturas. Es posible hacer un pedido de prueba.',
         type: 'choice',
         options: [
@@ -91,7 +91,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-5',
-        title: 'Escena 5 de 5',
+        title: 'Situación 5 de 5',
         description: 'Estás con un informe para esta tarde. Tu responsable te escribe por correo: hay una corrección de un cliente para hoy, de unos 20 minutos, y el informe puede ir mañana. No dice qué va primero.',
         type: 'choice',
         options: [
@@ -114,19 +114,19 @@ export const games: Game[] = [
   {
     id: 'analytical-thinking',
     title: 'Pensamiento analítico',
-    subtitle: 'Día 2 · Comparar datos, detectar discrepancias y pedir la información que falta',
+    subtitle: 'Comparar datos, detectar discrepancias y pedir la información que falta',
     description: 'Situaciones laborales con datos, inventarios y procesos. No hay tiempo límite y puedes pausar.',
     softSkill: 'Pensamiento analítico',
-    day: 'Martes',
+    day: '',
     scenario: 'Datos de inventario, devoluciones y procesos de trabajo.',
-    icon: '📊',
+    icon: 'Search',
     color: '#A6D1F2',
     completed: false,
     logs: [],
     scenes: [
       {
         id: 'practica',
-        title: 'Práctica (no puntúa)',
+        title: 'Ejemplo de práctica (no cuenta)',
         description: 'En una lista aparecen estos códigos, y cada código debería aparecer una sola vez: A12, A13, A12, A14.',
         type: 'choice',
         practice: true,
@@ -140,7 +140,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-1',
-        title: 'Escena 1 de 5',
+        title: 'Situación 1 de 5',
         description: 'El sistema indica 18 unidades y en la estantería hay 15. Ayer salieron 3 unidades sin registrar. Debes informar hoy por escrito.',
         type: 'choice',
         options: [
@@ -153,7 +153,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-2',
-        title: 'Escena 2 de 5',
+        title: 'Situación 2 de 5',
         description: 'Esta semana hubo 12 devoluciones: 5 por talla, 4 por llegar tarde y 3 por producto dañado. Tu responsable quiere saber la causa más frecuente.',
         type: 'choice',
         options: [
@@ -166,7 +166,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-3',
-        title: 'Escena 3 de 5',
+        title: 'Situación 3 de 5',
         description: 'Tu responsable te escribe: «Prepara los clientes importantes para mañana». Tienes una lista de 80 clientes con el importe de compra y la fecha del último pedido. No define qué es «importante».',
         type: 'choice',
         options: [
@@ -179,7 +179,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-4',
-        title: 'Escena 4 de 5',
+        title: 'Situación 4 de 5',
         description: 'Hay dos formas de preparar pedidos. La forma A lleva 40 minutos y produce 2 errores. La forma B lleva 55 minutos y no produce errores. Corregir cada error lleva 10 minutos. La entrega debe salir sin errores.',
         type: 'choice',
         options: [
@@ -192,7 +192,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-5',
-        title: 'Escena 5 de 5',
+        title: 'Situación 5 de 5',
         description: 'Esta semana hubo retrasos en las entregas el lunes, el miércoles y el viernes, y esos tres días llovió. El martes y el jueves no llovió y no hubo retrasos. Un conductor nuevo trabajó solo el lunes.',
         type: 'choice',
         options: [
@@ -215,19 +215,19 @@ export const games: Game[] = [
   {
     id: 'creativity',
     title: 'Creatividad',
-    subtitle: 'Día 3 · Alternativas útiles con tiempo, coste, seguridad y accesibilidad',
+    subtitle: 'Alternativas útiles con tiempo, coste, seguridad y accesibilidad',
     description: 'Situaciones laborales en las que la forma habitual no funciona o puede mejorarse. No hay tiempo límite y puedes pausar.',
     softSkill: 'Creatividad',
-    day: 'Miércoles',
+    day: '',
     scenario: 'Almacén, señalización, atención al público y rutinas de trabajo.',
-    icon: '💡',
+    icon: 'Lightbulb',
     color: '#F2B6A6',
     completed: false,
     logs: [],
     scenes: [
       {
         id: 'practica',
-        title: 'Práctica (no puntúa)',
+        title: 'Ejemplo de práctica (no cuenta)',
         description: 'En el almacén hay cajas de cartón limpias. Necesitas separar cables de pedidos sin comprar organizadores.',
         type: 'choice',
         practice: true,
@@ -241,7 +241,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-1',
-        title: 'Escena 1 de 5',
+        title: 'Situación 1 de 5',
         description: 'Hay que enviar 30 paquetes hoy. No quedan etiquetas grandes; hay etiquetas pequeñas y folios. La dirección debe leerse bien y no se puede escribir en las cajas, porque se reutilizan.',
         type: 'choice',
         options: [
@@ -254,7 +254,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-2',
-        title: 'Escena 2 de 5',
+        title: 'Situación 2 de 5',
         description: 'Las visitas se pierden porque dos pasillos se parecen. No se puede pintar. Sí se pueden imprimir carteles y enviar la propuesta por correo. Algunas visitas tienen baja visión.',
         type: 'choice',
         options: [
@@ -267,7 +267,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-3',
-        title: 'Escena 3 de 5',
+        title: 'Situación 3 de 5',
         description: 'El equipo quiere reducir errores en los pedidos y la reunión ha terminado sin solución. Hay un tablero digital que se puede usar sin coincidir en horario. La semana que viene se probará una opción.',
         type: 'choice',
         options: [
@@ -280,7 +280,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-4',
-        title: 'Escena 4 de 5',
+        title: 'Situación 4 de 5',
         description: 'La sala de espera de atención al público es ruidosa. Hay un presupuesto de 50 euros y no se pueden hacer obras. Unas personas necesitan silencio y otras necesitan saber cuándo les toca su turno.',
         type: 'choice',
         options: [
@@ -293,7 +293,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-5',
-        title: 'Escena 5 de 5',
+        title: 'Situación 5 de 5',
         description: 'Cada lunes preparas un informe con una plantilla que funciona. Copiar los datos lleva 1 hora. No se puede cambiar el programa, pero sí el orden de los pasos. El formato final debe ser el mismo.',
         type: 'choice',
         options: [
@@ -316,19 +316,19 @@ export const games: Game[] = [
   {
     id: 'social-influence',
     title: 'Influencia social',
-    subtitle: 'Día 4 · Proponer y acordar en el trabajo',
+    subtitle: 'Proponer y acordar en el trabajo',
     description: 'Situaciones laborales para presentar una propuesta, responder a una objeción y acordar un siguiente paso. No hay tiempo límite y puedes pausar.',
     softSkill: 'Influencia social',
-    day: 'Jueves',
+    day: '',
     scenario: 'Propuestas, desacuerdos de reparto y peticiones dentro del equipo.',
-    icon: '🤝',
+    icon: 'MessageCircle',
     color: '#F2E2A6',
     completed: false,
     logs: [],
     scenes: [
       {
         id: 'practica',
-        title: 'Práctica (no puntúa)',
+        title: 'Ejemplo de práctica (no cuenta)',
         description: 'Quieres cambiar tu pausa de las 11:00 a las 11:30. Una compañera cubre el teléfono en ese horario.',
         type: 'choice',
         practice: true,
@@ -342,7 +342,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-1',
-        title: 'Escena 1 de 5',
+        title: 'Situación 1 de 5',
         description: 'Una compañera dice que la lista de comprobación hace perder tiempo. La lista evita errores en pedidos grandes. Trabajáis en turnos distintos y podéis dejar notas en un documento compartido.',
         type: 'choice',
         options: [
@@ -355,7 +355,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-2',
-        title: 'Escena 2 de 5',
+        title: 'Situación 2 de 5',
         description: 'Hay un nuevo registro de devoluciones para 4 personas. Dos trabajan en otro turno. Puedes usar un documento y el correo. El registro empieza el lunes.',
         type: 'choice',
         options: [
@@ -368,7 +368,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-3',
-        title: 'Escena 3 de 5',
+        title: 'Situación 3 de 5',
         description: 'Hoy hay 40 paquetes. Un compañero quiere hacer 20 completos cada uno. Tú prefieres repartir por fases, cajas y etiquetas, porque revisar así reduce errores.',
         type: 'choice',
         options: [
@@ -381,7 +381,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-4',
-        title: 'Escena 4 de 5',
+        title: 'Situación 4 de 5',
         description: 'Necesitas que una compañera revise un documento. La revisión lleva 10 minutos y el documento sale a las 15:00. Ella atiende clientes hasta las 13:00. Puedes enviarle un mensaje directo.',
         type: 'choice',
         options: [
@@ -394,7 +394,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-5',
-        title: 'Escena 5 de 5',
+        title: 'Situación 5 de 5',
         description: 'Quieres reordenar un almacén pequeño en una tarde. Tu responsable teme que interrumpa el trabajo. Tienes datos de 3 días: buscar productos lleva 15 minutos por pedido. Puedes enviar la propuesta por correo.',
         type: 'choice',
         options: [
@@ -417,19 +417,19 @@ export const games: Game[] = [
   {
     id: 'curiosity-learning',
     title: 'Curiosidad y aprendizaje',
-    subtitle: 'Día 5 · Aprendizaje continuo en el puesto',
+    subtitle: 'Aprendizaje continuo en el puesto',
     description: 'Situaciones laborales para aprender una herramienta, resolver una duda o mejorar un proceso. No hay tiempo límite y puedes pausar.',
     softSkill: 'Curiosidad y aprendizaje',
-    day: 'Viernes',
+    day: '',
     scenario: 'Formación, herramientas nuevas y mejora de procesos en el puesto.',
-    icon: '📚',
+    icon: 'BookOpen',
     color: '#A6F2C2',
     completed: false,
     logs: [],
     scenes: [
       {
         id: 'practica',
-        title: 'Práctica (no puntúa)',
+        title: 'Ejemplo de práctica (no cuenta)',
         description: 'Escuchas el nombre de un atajo de hoja de cálculo que no conoces. No hay prisa por terminar la tarea.',
         type: 'choice',
         practice: true,
@@ -443,7 +443,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-1',
-        title: 'Escena 1 de 5',
+        title: 'Situación 1 de 5',
         description: 'Puedes elegir una formación: hojas de cálculo en vídeo subtitulado o atención telefónica presencial. Tu trabajo usa hojas de cálculo a diario. Tienes 2 horas libres y el programa se puede pedir por correo.',
         type: 'choice',
         options: [
@@ -456,7 +456,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-2',
-        title: 'Escena 2 de 5',
+        title: 'Situación 2 de 5',
         description: 'Mañana empieza un programa nuevo de pedidos. Hay un manual en texto, vídeos cortos y una compañera que lo conoce. Puedes hacer pedidos de prueba sin riesgo.',
         type: 'choice',
         options: [
@@ -469,7 +469,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-3',
-        title: 'Escena 3 de 5',
+        title: 'Situación 3 de 5',
         description: 'En una reunión rápida y ruidosa se menciona la palabra «trazabilidad». Afecta a tu trabajo la semana que viene. Puedes tomar notas y escribir por correo.',
         type: 'choice',
         options: [
@@ -482,7 +482,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-4',
-        title: 'Escena 4 de 5',
+        title: 'Situación 4 de 5',
         description: 'Tu responsable te dice: «Este informe debe ser más claro», sin señalar qué parte. La entrega es el viernes, puedes escribir por correo y tienes un informe anterior aprobado.',
         type: 'choice',
         options: [
@@ -495,7 +495,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-5',
-        title: 'Escena 5 de 5',
+        title: 'Situación 5 de 5',
         description: 'Tu método conocido cumple los plazos. Sospechas que otro orden de estanterías sería más rápido. No se puede cambiar todo el almacén. El viernes tienes 30 minutos.',
         type: 'choice',
         options: [
@@ -518,19 +518,19 @@ export const games: Game[] = [
   {
     id: 'resilience-flexibility',
     title: 'Resiliencia y flexibilidad',
-    subtitle: 'Día 6 · Recuperar una vía de trabajo viable tras un cambio, un error o más carga',
+    subtitle: 'Recuperar una vía de trabajo viable tras un cambio, un error o más carga',
     description: 'Situaciones laborales con cambios, errores y aumento de carga. No hay tiempo límite y puedes pausar.',
     softSkill: 'Resiliencia y flexibilidad',
-    day: 'Lunes',
+    day: '',
     scenario: 'Cambios y retos imprevistos en el trabajo.',
-    icon: '🔄',
+    icon: 'RefreshCw',
     color: '#F2A6D1',
     completed: false,
     logs: [],
     scenes: [
       {
         id: 'practica',
-        title: 'Práctica (no puntúa)',
+        title: 'Ejemplo de práctica (no cuenta)',
         description: 'La reunión de las 12:00 cambia de planta. Te avisan por chat 20 minutos antes.',
         type: 'choice',
         practice: true,
@@ -544,7 +544,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-1',
-        title: 'Escena 1 de 5',
+        title: 'Situación 1 de 5',
         description: 'Informe para mañana a las 10:00. Tu responsable escribe por correo: cambian dos apartados. El resto sirve.',
         type: 'choice',
         options: [
@@ -557,7 +557,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-2',
-        title: 'Escena 2 de 5',
+        title: 'Situación 2 de 5',
         description: 'Ayer copiaste mal tres códigos. Los pedidos salen hoy a las 16:00 y hay tiempo. Una compañera está en otra sala y podéis hablar por chat.',
         type: 'choice',
         options: [
@@ -570,7 +570,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-3',
-        title: 'Escena 3 de 5',
+        title: 'Situación 3 de 5',
         description: 'Te piden una hoja de cálculo nueva en 2 horas. Nunca has usado esa plantilla. Hay una guía escrita de 2 páginas y una compañera experta por videollamada.',
         type: 'choice',
         options: [
@@ -583,7 +583,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-4',
-        title: 'Escena 4 de 5',
+        title: 'Situación 4 de 5',
         description: 'La carga sube de 20 a 35 pedidos. Salen mañana. Tu responsable está en una reunión y podéis hablar por chat interno.',
         type: 'choice',
         options: [
@@ -596,7 +596,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-5',
-        title: 'Escena 5 de 5',
+        title: 'Situación 5 de 5',
         description: 'Tienes tres tareas. El orden ha cambiado tres veces esta mañana y no sabes la prioridad final. Tu responsable responde por correo. La entrega es a las 15:00.',
         type: 'choice',
         options: [
@@ -619,19 +619,19 @@ export const games: Game[] = [
   {
     id: 'self-awareness',
     title: 'Autoconciencia',
-    subtitle: 'Día 7 · Gestión del propio trabajo y la carga',
+    subtitle: 'Gestión del propio trabajo y la carga',
     description: 'Situaciones laborales sobre tu carga, tus límites y tus preferencias de trabajo. No hay tiempo límite y puedes pausar.',
     softSkill: 'Autoconciencia',
-    day: 'Martes',
+    day: '',
     scenario: 'Carga de trabajo, concentración y comunicación de límites y preferencias.',
-    icon: '🧠',
+    icon: 'User',
     color: '#A6C2F2',
     completed: false,
     logs: [],
     scenes: [
       {
         id: 'practica',
-        title: 'Práctica (no puntúa)',
+        title: 'Ejemplo de práctica (no cuenta)',
         description: 'Compartes sala con más personas y hay ruido. Necesitas revisar un documento durante 1 hora. Hay auriculares y una sala pequeña libre.',
         type: 'choice',
         practice: true,
@@ -645,7 +645,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-1',
-        title: 'Escena 1 de 5',
+        title: 'Situación 1 de 5',
         description: 'Tienes que terminar una tabla antes de las 13:00. Llevas 25 minutos sin avanzar en una fórmula. Una compañera experta está al lado y puedes enviarle una captura por chat.',
         type: 'choice',
         options: [
@@ -658,7 +658,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-2',
-        title: 'Escena 2 de 5',
+        title: 'Situación 2 de 5',
         description: 'Tu responsable dice delante del equipo: «Tu informe ha quedado muy claro». La reunión sigue en 1 minuto. Prefieres no responder en grupo y puedes escribir después.',
         type: 'choice',
         options: [
@@ -671,7 +671,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-3',
-        title: 'Escena 3 de 5',
+        title: 'Situación 3 de 5',
         description: 'Llevas dos horas respondiendo mensajes. Estás releyendo cada mensaje y te duele la cabeza. Tienes una entrega en 1 hora. Se aceptan pausas breves avisando por chat.',
         type: 'choice',
         options: [
@@ -684,7 +684,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-4',
-        title: 'Escena 4 de 5',
+        title: 'Situación 4 de 5',
         description: 'Llevas dos semanas clasificando documentos y notas que ahí te concentras mejor. Tu responsable está preparando los turnos y puedes escribirle por correo. También hay turnos de teléfono.',
         type: 'choice',
         options: [
@@ -697,7 +697,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-5',
-        title: 'Escena 5 de 5',
+        title: 'Situación 5 de 5',
         description: 'En una reunión de 4 personas dices una fecha incorrecta. La fecha afecta a una entrega. Puedes corregirla hablando o por el chat de la reunión.',
         type: 'choice',
         options: [
@@ -720,19 +720,19 @@ export const games: Game[] = [
   {
     id: 'empathy',
     title: 'Empatía',
-    subtitle: 'Día 8 · Comprensión y apoyo a otras personas en el trabajo',
+    subtitle: 'Comprensión y apoyo a otras personas en el trabajo',
     description: 'Situaciones laborales en las que otra persona puede necesitar apoyo, información o espacio. No hay tiempo límite y puedes pausar.',
     softSkill: 'Empatía',
-    day: 'Miércoles',
+    day: '',
     scenario: 'Apoyo a compañeras, compañeros y clientes en el trabajo.',
-    icon: '💞',
+    icon: 'Heart',
     color: '#F2A6A6',
     completed: false,
     logs: [],
     scenes: [
       {
         id: 'practica',
-        title: 'Práctica (no puntúa)',
+        title: 'Ejemplo de práctica (no cuenta)',
         description: 'Una compañera escribe por chat: «Necesito terminar sin interrupciones». Tu pregunta puede esperar a mañana.',
         type: 'choice',
         practice: true,
@@ -746,7 +746,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-1',
-        title: 'Escena 1 de 5',
+        title: 'Situación 1 de 5',
         description: 'En el descanso de 10 minutos, una compañera te dice que su madre está ingresada. No pide consejo. Podéis hablar ahora o por mensajes, y quizá necesite cambiar un turno.',
         type: 'choice',
         options: [
@@ -759,7 +759,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-2',
-        title: 'Escena 2 de 5',
+        title: 'Situación 2 de 5',
         description: 'Un compañero tiene 3 informes para hoy y dice que no le da tiempo. Tu tarea puede esperar 1 hora. Uno de los informes no lo conoces. Tu responsable puede cambiar las prioridades.',
         type: 'choice',
         options: [
@@ -772,7 +772,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-3',
-        title: 'Escena 3 de 5',
+        title: 'Situación 3 de 5',
         description: 'Una compañera ha enviado un archivo con datos antiguos y dice: «Qué desastre, siempre me equivoco». El archivo correcto se prepara en 5 minutos y el cliente aún no ha respondido.',
         type: 'choice',
         options: [
@@ -785,7 +785,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-4',
-        title: 'Escena 4 de 5',
+        title: 'Situación 4 de 5',
         description: 'Un compañero que suele participar hoy está callado con el teléfono. No ha dicho que le pase algo. Lleváis 3 meses trabajando juntos y puedes escribirle un mensaje.',
         type: 'choice',
         options: [
@@ -798,7 +798,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-5',
-        title: 'Escena 5 de 5',
+        title: 'Situación 5 de 5',
         description: 'Un cliente escribe por correo: su pedido llega 2 días tarde y era material para un evento. Puedes consultar el envío, pero no autorizar una devolución.',
         type: 'choice',
         options: [
@@ -821,19 +821,19 @@ export const games: Game[] = [
   {
     id: 'critical-thinking',
     title: 'Pensamiento crítico',
-    subtitle: 'Día 9 · Evaluar la evidencia y el coste de equivocarse',
+    subtitle: 'Evaluar la evidencia y el coste de equivocarse',
     description: 'Situaciones laborales con informes, propuestas y proveedores. No hay tiempo límite y puedes pausar.',
     softSkill: 'Pensamiento Crítico',
-    day: 'Jueves',
+    day: '',
     scenario: 'Informes opuestos, rumores de cambios y elección de proveedores.',
-    icon: '🧠',
+    icon: 'Scale',
     color: '#A6C8F2',
     completed: false,
     logs: [],
     scenes: [
       {
         id: 'practica',
-        title: 'Práctica (no puntúa)',
+        title: 'Ejemplo de práctica (no cuenta)',
         description: 'Un correo dice que la formación de mañana es a las 10:00. El calendario dice que es a las 10:30. Puedes responder al correo.',
         type: 'choice',
         practice: true,
@@ -847,7 +847,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-1',
-        title: 'Escena 1 de 5',
+        title: 'Situación 1 de 5',
         description: 'Dos informes recomiendan cosas opuestas sobre ampliar un servicio: uno dice que la demanda sube y otro que baja. La decisión se toma en una semana. Cada informe indica sus fuentes y fechas.',
         type: 'choice',
         options: [
@@ -860,7 +860,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-2',
-        title: 'Escena 2 de 5',
+        title: 'Situación 2 de 5',
         description: 'Una compañera propone atender pedidos por mensajes escritos en vez de por teléfono. Dice que así habrá menos errores. Se puede probar durante una semana y revisar el resultado el viernes.',
         type: 'choice',
         options: [
@@ -873,7 +873,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-3',
-        title: 'Escena 3 de 5',
+        title: 'Situación 3 de 5',
         description: 'Hoy tienes tres tareas y solo conoces el plazo de dos. Tu responsable estará disponible en 1 hora. Una tarea se puede deshacer si hace falta y otra es de un cliente externo.',
         type: 'choice',
         options: [
@@ -886,7 +886,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-4',
-        title: 'Escena 4 de 5',
+        title: 'Situación 4 de 5',
         description: 'Circula un rumor de que cambiarán los turnos el mes que viene. No hay aviso oficial. Tu responsable publica los cambios por correo. Una compañera está preocupada.',
         type: 'choice',
         options: [
@@ -899,8 +899,8 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-5',
-        title: 'Escena 5 de 5',
-        description: 'Hay que comprar material para 3 meses. Dos proveedores cumplen la calidad mínima. Uno es barato y entrega en 5 días. Otro es más caro y entrega en 1 día. El stock actual termina en 3 días.',
+        title: 'Situación 5 de 5',
+        description: 'Hay que comprar material para 3 meses. Dos proveedores cumplen la calidad mínima. Uno es barato y entrega en 5 días. Otro es más caro y entrega en 1 día. Las existencias actuales se acaban en 3 días.',
         type: 'choice',
         options: [
           { id: 'calcular-stock', text: 'Calculas si el stock cubre 5 días y eliges según ese cálculo.', score: 100, evidence: 2 },
@@ -922,19 +922,19 @@ export const games: Game[] = [
   {
     id: 'leadership',
     title: 'Liderazgo',
-    subtitle: 'Día 10 · Coordinar un equipo pequeño hacia un objetivo',
+    subtitle: 'Coordinar un equipo pequeño hacia un objetivo',
     description: 'Situaciones laborales de coordinación: objetivo, reparto, bloqueos y decisiones con plazo. No hay tiempo límite y puedes pausar.',
     softSkill: 'Liderazgo',
-    day: 'Viernes',
+    day: '',
     scenario: 'Coordinación de un equipo pequeño con plazos y bloqueos.',
-    icon: '🌟',
+    icon: 'Users',
     color: '#F2E2A6',
     completed: false,
     logs: [],
     scenes: [
       {
         id: 'practica',
-        title: 'Práctica (no puntúa)',
+        title: 'Ejemplo de práctica (no cuenta)',
         description: 'Coordinas a 3 personas para preparar 60 paquetes antes de las 18:00. Hay tres roles: direcciones, cajas y registro.',
         type: 'choice',
         practice: true,
@@ -948,7 +948,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-1',
-        title: 'Escena 1 de 5',
+        title: 'Situación 1 de 5',
         description: 'Coordinas a 4 personas para revisar 300 fichas antes del viernes. El equipo dice que no llega. No se conoce el ritmo por hora. Tu responsable puede reducir el alcance si se justifica.',
         type: 'choice',
         options: [
@@ -961,7 +961,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-2',
-        title: 'Escena 2 de 5',
+        title: 'Situación 2 de 5',
         description: 'Hay que entregar una presentación mañana con datos, gráficos y texto. Una compañera es rápida con los gráficos, otra conoce bien los datos y tú revisas con precisión.',
         type: 'choice',
         options: [
@@ -974,7 +974,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-3',
-        title: 'Escena 3 de 5',
+        title: 'Situación 3 de 5',
         description: 'Dos compañeros discuten por el turno de teléfono en el chat. Hay otras tareas con plazo hoy. Coordinas el equipo esta semana y el teléfono se atiende de 9:00 a 14:00.',
         type: 'choice',
         options: [
@@ -987,7 +987,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-4',
-        title: 'Escena 4 de 5',
+        title: 'Situación 4 de 5',
         description: 'El equipo ha terminado la primera mitad del trabajo un día antes. Queda la segunda mitad. Algunas personas prefieren no celebrarlo en grupo y hay un canal escrito del equipo.',
         type: 'choice',
         options: [
@@ -1000,7 +1000,7 @@ export const games: Game[] = [
       },
       {
         id: 'prueba-5',
-        title: 'Escena 5 de 5',
+        title: 'Situación 5 de 5',
         description: 'Hay dos fechas de entrega posibles para hoy: una da más tiempo y cuesta más; otra es barata y exige horas extra. El equipo tiene opiniones distintas. Tu responsable necesita la decisión en 30 minutos.',
         type: 'choice',
         options: [
@@ -1022,21 +1022,21 @@ export const games: Game[] = [
   }
 ];
 
-// Las 10 actividades: práctica + 5 escenas puntuables en cada una.
+// Las 10 actividades: práctica + 5 situaciones puntuables en cada una.
 
 export const getGameById = (id: string): Game | undefined => {
   return games.find(game => game.id === id);
 };
 
-export const getNextGame = (currentGameId: string): Game | undefined => {
-  const currentIndex = games.findIndex(game => game.id === currentGameId);
-  return games[currentIndex + 1];
+/**
+ * ¿Se puede abrir esta actividad? Las actividades van en orden: la
+ * primera está siempre abierta y cada una se abre al terminar la
+ * anterior. Una ya terminada se puede volver a abrir siempre.
+ */
+export const canOpenGame = (id: string, completedGames: readonly string[]): boolean => {
+  const index = games.findIndex(game => game.id === id);
+  if (index === -1) return false;
+  if (index === 0 || completedGames.includes(id)) return true;
+  const previous = games[index - 1];
+  return Boolean(previous && completedGames.includes(previous.id));
 };
-
-export const getGameProgress = (completedGames: string[]): GameProgress => {
-  return {
-    totalGames: games.length,
-    completedGames: completedGames.length,
-    currentGame: completedGames.length < games.length ? games[completedGames.length]?.id : undefined
-  };
-}; 

@@ -1,128 +1,114 @@
 import React from 'react';
-import { Game } from '../types/game';
+import {
+  ArrowRight,
+  BookOpen,
+  Check,
+  Compass,
+  Heart,
+  Lightbulb,
+  ListChecks,
+  Lock,
+  MessageCircle,
+  RefreshCw,
+  Scale,
+  Search,
+  User,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
+import type { Game } from '../types/game';
+
+export type GameCardStatus = 'done' | 'in-progress' | 'next' | 'locked';
 
 interface GameCardProps {
   game: Game;
-  isUnlocked: boolean;
-  isCurrent: boolean;
-  isCompleted: boolean;
-  onClick?: () => void;
-  accessibility: {
-    contrastLevel: 'normal' | 'high';
-    fontScale: number;
-    audioEnabled: boolean;
-    visualHelp: boolean;
-    timeExtensions: boolean;
-  };
+  /** Posición de la actividad, empezando en 1. */
+  number: number;
+  total: number;
+  status: GameCardStatus;
+  onOpen: () => void;
 }
 
-const GameCard: React.FC<GameCardProps> = ({
-  game,
-  isUnlocked,
-  isCurrent,
-  isCompleted,
-  onClick,
-  accessibility
-}) => {
-  const getCardClasses = () => {
-    let baseClasses = 'relative p-4 rounded-lg border-2 transition-all duration-300 cursor-pointer transition-colors';
+/** El campo `icon` de cada actividad es el nombre de un icono de lucide. */
+const ICONS: Record<string, LucideIcon> = {
+  Compass,
+  Search,
+  Lightbulb,
+  MessageCircle,
+  BookOpen,
+  RefreshCw,
+  User,
+  Heart,
+  Scale,
+  Users,
+};
 
-    if (isCompleted) {
-      baseClasses += ' bg-green-50 border-green-300 dark:bg-emerald-900/20 dark:border-emerald-600';
-    } else if (isUnlocked) {
-      baseClasses += ' bg-white border-gray-300 hover:border-blue-400 hover:shadow-lg dark:bg-slate-800 dark:border-slate-600';
-    } else if (isCurrent) {
-      baseClasses += ' bg-white border-gray-300 hover:border-blue-400 hover:shadow-lg dark:bg-slate-800 dark:border-slate-600';
-    } else {
-      baseClasses += ' bg-gray-100 border-gray-200 opacity-70 cursor-not-allowed dark:bg-slate-800/60 dark:border-slate-700';
-    }
+const STATUS_TEXT: Record<GameCardStatus, string> = {
+  done: 'Hecha',
+  'in-progress': 'En curso',
+  next: 'Siguiente',
+  locked: 'Bloqueada',
+};
 
-    if (accessibility.contrastLevel === 'high') {
-      baseClasses += ' border-black bg-white dark:bg-black dark:border-white';
-    }
+const STATUS_CLASSES: Record<GameCardStatus, string> = {
+  done: 'bg-green-100 text-green-800',
+  'in-progress': 'bg-brand-100 text-brand-800',
+  next: 'bg-brand-100 text-brand-800',
+  locked: 'bg-gray-200 text-gray-700',
+};
 
-    return baseClasses;
-  };
+const ACTION_TEXT: Record<Exclude<GameCardStatus, 'locked'>, string> = {
+  done: 'Ver mis respuestas',
+  'in-progress': 'Continuar',
+  next: 'Empezar',
+};
 
-  const getStatusIcon = () => {
-    if (isCompleted) {
-      return '✅';
-    } else if (isUnlocked || isCurrent) {
-      return '🎯';
-    } else {
-      return '🔒';
-    }
-  };
+/**
+ * Tarjeta de una actividad en el panel. No es un botón entero: lleva
+ * un único botón con texto propio, y la bloqueada explica cuándo se abre.
+ */
+const GameCard: React.FC<GameCardProps> = ({ game, number, total, status, onOpen }) => {
+  const Icon = ICONS[game.icon] ?? ListChecks;
+  const StatusIcon = status === 'done' ? Check : status === 'locked' ? Lock : null;
 
-  const getStatusText = () => {
-    if (isCompleted) {
-      return 'Completado';
-    } else if (isUnlocked || isCurrent) {
-      return 'Disponible';
-    } else {
-      return 'Bloqueado';
-    }
-  };
-
-  const handleClick = () => {
-    if (onClick && (isUnlocked || isCurrent)) {
-      onClick();
-    }
-  };
-
-  const available = isUnlocked || isCurrent;
   return (
-    <button
-      type="button"
-      className={`game-card ${getCardClasses()} w-full text-left min-h-[44px] focus:outline-none focus:ring-4 focus:ring-blue-300`}
-      style={{ fontSize: `${accessibility.fontScale}%` }}
-      onClick={handleClick}
-      disabled={!available}
-      aria-label={`${game.title}. ${game.subtitle}. ${getStatusText()}${isCompleted ? '. Ver respuestas' : ''}`}
-    >
-      {/* Estado del juego */}
-      <div className="absolute top-2 right-2">
-        <span className="text-lg" aria-hidden="true">{getStatusIcon()}</span>
-      </div>
-
-      {/* Icono del juego */}
-      <div className="text-center mb-3">
-        <div 
-          className="text-4xl mb-2"
-          style={{ color: isCompleted ? '#10B981' : game.color }}
-        >
-          {game.icon}
-        </div>
-      </div>
-
-      {/* Información del juego */}
-      <div className="text-center">
-        <h3 className="font-semibold text-sm mb-1 line-clamp-2 text-gray-900 dark:text-gray-100">
-          {game.title}
-        </h3>
-        <p className="text-xs text-gray-600 dark:text-gray-300 mb-2">
-          {game.subtitle}
-        </p>
-        <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-          {game.day}
-        </p>
-        <span className="text-xs px-2 py-1 rounded-full bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-100">
-          {getStatusText()}
+    <div className="flex h-full flex-col rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+      <div className="flex items-start gap-3">
+        <span className="mt-1 shrink-0 text-brand-700">
+          <Icon aria-hidden="true" size={28} />
         </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-gray-600">
+            Actividad {number} de {total}
+          </p>
+          <h3 className="text-gray-900">{game.title}</h3>
+          <p className="mt-1 text-sm text-gray-600">{game.subtitle}</p>
+        </div>
       </div>
 
-      {/* Indicador de progreso si está completado */}
-      {isCompleted && (
-        <div className="mt-3">
-          <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1 transition-colors">
-            <div className="bg-green-500 dark:bg-green-400 h-1 rounded-full" style={{ width: '100%' }} />
-          </div>
-          <span className="mt-3 inline-block rounded-lg border border-green-600 dark:border-green-400 text-green-800 dark:text-green-200 text-sm font-semibold px-4 py-2">
-            Ver respuestas
-          </span>
-        </div>
-      )}
-    </button>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <span
+          className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm font-semibold ${STATUS_CLASSES[status]}`}
+        >
+          {StatusIcon && <StatusIcon aria-hidden="true" size={16} />}
+          {STATUS_TEXT[status]}
+        </span>
+
+        {status === 'locked' ? (
+          <p className="text-sm text-gray-600">Se abre al terminar la anterior</p>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpen}
+            className={status === 'done' ? 'btn-link' : 'btn btn-secondary'}
+          >
+            {ACTION_TEXT[status]}
+            <span className="sr-only">: {game.title}</span>
+            {status !== 'done' && <ArrowRight aria-hidden="true" size={18} />}
+          </button>
+        )}
+      </div>
+    </div>
   );
 };
 

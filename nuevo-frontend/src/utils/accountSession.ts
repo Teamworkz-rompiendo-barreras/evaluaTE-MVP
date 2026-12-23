@@ -34,6 +34,9 @@ export interface KnownAccount {
   whatsapp: string | null;
   firstName: string | null;
   lastName: string | null;
+  /** Cuenta antigua solo-WhatsApp: debe añadir su correo. */
+  needsEmailMigration?: boolean;
+  hasRecoveryCode?: boolean;
 }
 
 export const ACCOUNT_STORAGE_KEY = 'evaluate-account';
@@ -45,6 +48,10 @@ export function serializeKnownAccount(account: KnownAccount): string {
     whatsapp: account.whatsapp ?? null,
     firstName: account.firstName ?? null,
     lastName: account.lastName ?? null,
+    // Sin estos dos avisos, al recargar se perdía «añade tu correo»
+    // y volvía a ofrecerse un código de recuperación ya creado.
+    ...(typeof account.needsEmailMigration === 'boolean' ? { needsEmailMigration: account.needsEmailMigration } : {}),
+    ...(typeof account.hasRecoveryCode === 'boolean' ? { hasRecoveryCode: account.hasRecoveryCode } : {}),
   });
 }
 
@@ -60,6 +67,8 @@ export function parseKnownAccount(raw: string | null | undefined): KnownAccount 
       whatsapp: str(parsed['whatsapp']),
       firstName: str(parsed['firstName']),
       lastName: str(parsed['lastName']),
+      ...(typeof parsed['needsEmailMigration'] === 'boolean' ? { needsEmailMigration: parsed['needsEmailMigration'] } : {}),
+      ...(typeof parsed['hasRecoveryCode'] === 'boolean' ? { hasRecoveryCode: parsed['hasRecoveryCode'] } : {}),
     };
   } catch {
     return null;

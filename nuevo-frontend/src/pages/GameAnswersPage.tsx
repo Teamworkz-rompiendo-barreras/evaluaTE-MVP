@@ -1,130 +1,101 @@
 // src/pages/GameAnswersPage.tsx
 import React from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router-dom';
+import { Check } from 'lucide-react';
 import { useAppSelector } from '../app/hooks';
 import { getGameById } from '../data/games';
+import { seededShuffle } from '../utils/shuffle';
 import { usePageTitle } from '../hooks/usePageTitle';
 
 /**
- * Modo lectura de una actividad completada (feedback 2026-12-22):
- * ver las escenas y la respuesta elegida en cada una, sin poder
- * cambiarla ni reiniciar la actividad por accidente. No hay
- * radios ni botones de guardado: solo texto y vuelta al menú.
+ * Respuestas de una actividad, solo para leerlas: cada situación con
+ * sus opciones (en el mismo orden en que se vieron) y la elegida marcada.
  */
 const GameAnswersPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const game = id ? getGameById(id) : undefined;
   const logs = useAppSelector((state) => (id ? state.game.gameLogs[id] : undefined)) ?? [];
   const isCompleted = useAppSelector((state) =>
     id ? state.game.completedGames.includes(id) : false,
   );
-  usePageTitle(game ? `Tus respuestas · ${game.title} · EvaluaTE` : 'Tus respuestas · EvaluaTE');
+  const sessionId = useAppSelector((state) => state.personal.sessionId) ?? '';
+  usePageTitle(game ? `Tus respuestas · ${game.title} · EvalúaTE` : 'Tus respuestas · EvalúaTE');
 
   if (!game) {
-    return (
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 py-8">
-        <div className="container mx-auto px-4 max-w-4xl text-center">
-          <h1 className="text-2xl font-bold mb-4 dark:text-gray-100">Actividad no encontrada</h1>
-          <button
-            type="button"
-            onClick={() => navigate('/games')}
-            className="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
-          >
-            Volver al menú de actividades
-          </button>
-        </div>
-      </div>
-    );
+    return <Navigate to="/games" replace />;
   }
 
   const scenes = game.scenes.filter((s) => s.id !== 'game-complete');
+  const scoredTotal = scenes.filter((s) => !s.practice).length;
   let scoredNumber = 0;
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 py-8 transition-colors">
-      <div className="container mx-auto px-4 max-w-4xl">
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold dark:text-gray-100" style={{ color: game.color }}>
-            {game.title}
-          </h1>
-          <p className="text-lg text-gray-600 dark:text-gray-300">{game.subtitle}</p>
-          <p role="status" className="mt-3 font-semibold text-gray-700 dark:text-gray-200">
-            {isCompleted
-              ? 'Actividad terminada. Estas son tus respuestas guardadas, en modo lectura.'
-              : 'Estas son tus respuestas guardadas hasta ahora, en modo lectura.'}
-          </p>
-        </div>
+    <div className="mx-auto w-full max-w-3xl px-4 py-8">
+      <h1 className="mb-2 text-gray-900">Tus respuestas · {game.title}</h1>
+      <p className="mb-8 text-gray-700">
+        {isCompleted
+          ? 'Has terminado esta actividad. Estas son tus respuestas guardadas. Desde aquí no se pueden cambiar.'
+          : 'Estas son tus respuestas guardadas hasta ahora. Desde aquí no se pueden cambiar.'}
+      </p>
 
-        <div className="space-y-6">
-          {scenes.map((scene) => {
-            const log = logs.find((l) => l.sceneId === scene.id);
-            const chosen = scene.options?.find((o) => o.id === log?.selectedOptionId);
-            if (!scene.practice) scoredNumber += 1;
-            const heading = scene.practice
-              ? 'Ejemplo de práctica (no puntúa)'
-              : `Escena ${scoredNumber} de ${scenes.filter((s) => !s.practice).length}`;
-            return (
-              <section
-                key={scene.id}
-                aria-labelledby={`answers-${scene.id}`}
-                className="bg-white dark:bg-slate-800 rounded-lg shadow p-6 transition-colors"
-              >
-                <h2 id={`answers-${scene.id}`} className="text-lg font-bold mb-2 dark:text-gray-100">
-                  {heading}
-                </h2>
-                <p className="text-gray-700 dark:text-gray-200 mb-4">{scene.description}</p>
-                <p className="font-semibold mb-2 dark:text-gray-100">¿Qué harías?</p>
-                {chosen ? (
-                  <ul className="space-y-2">
-                    {(scene.options ?? []).map((option) => {
-                      const isChosen = option.id === chosen.id;
-                      return (
-                        <li
-                          key={option.id}
-                          aria-current={isChosen ? 'true' : undefined}
-                          className={`rounded-lg border-2 p-4 ${
-                            isChosen
-                              ? 'border-blue-600 bg-blue-50 dark:bg-slate-700 dark:border-blue-400'
-                              : 'border-gray-200 dark:border-gray-600'
-                          }`}
-                        >
-                          <span className="dark:text-gray-100">{option.text}</span>
-                          {isChosen && (
-                            <span className="ml-3 inline-block rounded-full bg-blue-700 text-white text-sm font-semibold px-3 py-1">
-                              Tu respuesta
-                            </span>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : (
-                  <p className="text-gray-600 dark:text-gray-300">Sin respuesta guardada en esta escena.</p>
-                )}
-              </section>
-            );
-          })}
-        </div>
+      <div className="space-y-6">
+        {scenes.map((scene) => {
+          const log = logs.find((l) => l.sceneId === scene.id);
+          const chosenId = log?.selectedOptionId;
+          const options = seededShuffle(scene.options ?? [], `${sessionId}${game.id}${scene.id}`);
+          const hasAnswer = options.some((o) => o.id === chosenId);
+          if (!scene.practice) scoredNumber += 1;
+          const heading = scene.practice
+            ? 'Ejemplo de práctica (no cuenta)'
+            : `Situación ${scoredNumber} de ${scoredTotal}`;
+          return (
+            <section key={scene.id} aria-labelledby={`respuestas-${scene.id}`} className="card">
+              <h2 id={`respuestas-${scene.id}`} className="mb-2 text-gray-900">
+                {heading}
+              </h2>
+              <p className="mb-4 text-gray-700">{scene.description}</p>
+              <p className="mb-2 font-bold text-gray-900">¿Qué harías?</p>
+              {hasAnswer ? (
+                <ul className="list-none space-y-2 p-0">
+                  {options.map((option) => {
+                    const isChosen = option.id === chosenId;
+                    return (
+                      <li
+                        key={option.id}
+                        className={`rounded-lg border-2 p-4 ${
+                          isChosen
+                            ? 'border-brand-600 bg-brand-50 dark:border-brand-300'
+                            : 'border-gray-200 bg-white'
+                        }`}
+                      >
+                        {isChosen && (
+                          <span className="mb-2 inline-flex items-center gap-1 rounded-full bg-brand-100 px-3 py-1 text-sm font-semibold text-brand-800">
+                            <Check aria-hidden="true" size={16} />
+                            Tu respuesta
+                          </span>
+                        )}
+                        <span className="block text-gray-900">{option.text}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="text-gray-700">No hay respuesta guardada en esta situación.</p>
+              )}
+            </section>
+          );
+        })}
+      </div>
 
-        <div className="mt-8 flex flex-wrap justify-center gap-3">
-          {!isCompleted && (
-            <button
-              type="button"
-              onClick={() => navigate(`/games/${game.id}`)}
-              className="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 min-h-[44px]"
-            >
-              Seguir con la actividad
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => navigate('/games')}
-            className="border border-gray-300 dark:border-gray-500 font-semibold py-3 px-8 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300 dark:text-gray-100 min-h-[44px]"
-          >
-            Volver al menú de actividades
-          </button>
-        </div>
+      <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+        {!isCompleted && (
+          <Link to={`/games/${game.id}`} className="btn btn-primary">
+            Seguir con la actividad
+          </Link>
+        )}
+        <Link to="/games" className={isCompleted ? 'btn btn-primary' : 'btn btn-secondary'}>
+          Volver a mis actividades
+        </Link>
       </div>
     </div>
   );

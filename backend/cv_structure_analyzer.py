@@ -1,433 +1,271 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-
+# backend/cv_structure_analyzer.py
 """
-cv_structure_analyzer.py
+Lectura del CV en PDF y valoración de su estructura con reglas fijas.
 
-Analizador determinista y ligero de la estructura del CV usado para el
-apartado "Análisis del CV (1–5)" del informe. No depende del LLM y es
-robusto ante entradas parciales.
-
-Funciones principales:
-- analyze_cv_structure(path): Extrae texto de un PDF con PyMuPDF y calcula
-  métricas objetivas → puntuaciones 0–100 → estrellas 1–5.
-- compute_review_from_text_sections(text, sections): Igual que el anterior
-  pero usando texto y secciones ya extraídas (ideal para integrarse con
-  /api/pdf/analyze-cv).
-- review_to_ui_diagnostico(review): Mapea el resultado al formato
-  esperado por el frontend en `diagnostico_cv`.
-
-Las puntuaciones siguen 5 dimensiones: formato, claridad, coherencia,
-información clave y ortografía.
+Extrae el texto con pypdf (Python puro) y valora cinco aspectos de 1 a
+5: formato, claridad, coherencia de fechas, información clave y
+ortografía. Solo afirma lo que puede comprobar: si el PDF no tiene
+texto (escaneado o protegido) lo dice y no valora nada.
 """
-
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+import io
 import re
+import unicodedata
+from typing import Any, Dict, List, Optional
 
-# Dependencias opcionales; el módulo funciona sin PyMuPDF
-try:
-    import fitz  # type: ignore
-except Exception:  # pragma: no cover
-    fitz = None  # type: ignore
+# Topes para que un PDF enorme o malicioso no agote la función.
+MAX_PAGES = 15
+MAX_TEXT_CHARS = 60_000
 
-# PyMuPDF (fitz) no está instalado en el runtime serverless de Vercel (pesa
-# demasiado para el límite de tamaño de la función). pypdf es puro Python,
-# ligero, y es el extractor real usado en producción.
-try:
-    from pypdf import PdfReader  # type: ignore
-except Exception:  # pragma: no cover
-    PdfReader = None  # type: ignore
-
-try:
-    from spellchecker import SpellChecker  # type: ignore
-except Exception:  # pragma: no cover
-    SpellChecker = None  # type: ignore
-
-try:
-    from dateparser import parse as parse_date  # type: ignore
-except Exception:  # pragma: no cover
-    parse_date = None  # type: ignore
-
-
-# Correcciones automáticas simples (typos frecuentes)
-AUTO_FIXES = {
-    "indesing": "InDesign",
-    "teamwokz": "Teamworkz",
-}
-
-
-def _auto_corrections(text: str) -> list[str]:
-    t = (text or "").lower()
-    found = []
-    for wrong, right in AUTO_FIXES.items():
-        if wrong in t:
-            found.append(f'“{wrong}” → “{right}”')
-    return found
-
-
-def stars_from_score(score_0_100: float) -> int:
-    """Convierte 0–100 a estrellas 1–5."""
-    try:
-        s = float(score_0_100)
-    except Exception:
-        s = 0.0
-    if s < 20:
-        return 1
-    if s < 40:
-        return 2
-    if s < 60:
-        return 3
-    if s < 80:
-        return 4
-    return 5
-
-
+# Encabezados de sección, sobre texto en minúsculas y sin acentos.
 SECTION_PATTERNS = {
-    "experience": r"(?:experiencia|work\s+experience|professional\s+experience|trayectoria|empleo)s?",
-    "education": r"(?:educaci[oó]n|education|formaci[oó]n)s?",
-    "profile": r"(?:perfil|profile|resumen|summary)",
-    "skills": r"(?:habilidades|skills|competencias|aptitudes)",
-    "languages": r"(?:idiomas|languages)",
-    "certs": r"(?:certificaciones?|certifications?)",
-    "contact": r"(?:contacto|contact|datos\s+de\s+contacto)",
+    "experience": r"experiencias?(?: laboral| profesional)?|trayectoria(?: laboral| profesional)?|historial laboral|(?:work |professional )?experience|empleos?",
+    "education": r"educacion|formacion(?: academica| reglada| complementaria)?|estudios|education|titulacion(?:es)?",
+    "profile": r"perfil(?: profesional| personal)?|sobre mi|resumen(?: profesional)?|profile|summary|objetivo(?: profesional)?|presentacion",
+    "skills": r"habilidades|skills|competencias|aptitudes|conocimientos|informatica|herramientas",
+    "languages": r"idiomas?|languages",
+    "certs": r"certificaciones|certificados|certifications|cursos",
+    "contact": r"datos de contacto|datos personales|contacto|contact",
+    "other": r"otros datos|informacion adicional|aficiones|intereses|referencias|voluntariado|proyectos|publicaciones|logros|hobbies",
+}
+_SECTION_RES = {key: re.compile(rf"(?:{pat})\b") for key, pat in SECTION_PATTERNS.items()}
+# Tras la palabra del encabezado, estas indican una frase («Formación a
+# nuevos empleados», «Experiencia en ventas»), no un título de sección.
+_PHRASE_WORDS = {"a", "al", "con", "como", "de", "del", "en", "para", "por", "sobre"}
+CORE_SECTIONS = ("contact", "profile", "experience", "education", "languages", "skills")
+
+_BULLET_CHARS = " \t•·▪●■►◦*–—-"
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_PHONE_RE = re.compile(r"\+?\d[\d\s().-]{7,}\d")
+_LINKEDIN_RE = re.compile(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9_\-/%]+", re.IGNORECASE)
+_WORD_RE = re.compile(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+")
+_YEAR_RE = re.compile(r"(?<!\d)(?:19[5-9]\d|20[0-4]\d)(?!\d)")
+_PRESENT_RE = re.compile(r"\b(?:actualidad|actualmente|presente|hoy|present|current|now)\b", re.IGNORECASE)
+
+# Erratas frecuentes que sí se pueden afirmar con seguridad. Citarlas
+# («'Exel' en vez de 'Excel'») ayuda más que un aviso genérico.
+TYPO_FIXES = {
+    "indesing": "InDesign", "ilustrator": "Illustrator",
+    "fotoshop": "Photoshop", "photosop": "Photoshop", "power point": "PowerPoint",
+    "exel": "Excel", "excell": "Excel", "wordpres": "WordPress",
+    "javascrip": "JavaScript", "java script": "JavaScript",
+    "curriculun": "currículum", "experencia": "experiencia", "esperiencia": "experiencia",
+    "abilidades": "habilidades", "conosimientos": "conocimientos",
 }
 
 
-DATE_TOKEN_RE = re.compile(
-    r"(?:(\d{4})|(?:\b(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b\.?\s*\d{4}))",
-    re.IGNORECASE,
-)
+def _plain(text: str) -> str:
+    """Minúsculas y sin acentos, para comparar."""
+    nfkd = unicodedata.normalize("NFKD", (text or "").lower())
+    return "".join(c for c in nfkd if not unicodedata.combining(c))
 
 
-def _avg_words_per_sentence(text: str) -> float:
-    if not text:
-        return 0.0
-    # Cortes sencillos de frase
-    sentences = re.split(r"[\.!?]+\s+", text)
-    sentences = [s for s in sentences if s.strip()]
-    # Python re no soporta \p{L}; usar rango de letras latinas comunes
-    words = re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+", text)
-    if not sentences:
-        return float(len(words))
-    return float(len(words)) / float(len(sentences))
+def extract_text(pdf_bytes: Optional[bytes]) -> str:
+    """Texto del PDF, o cadena vacía si no se puede leer.
 
-
-def _bullet_count(text: str) -> int:
-    return len(re.findall(r"(?m)^\s*[-•·]", text))
-
-
-def _detect_language_basic(text: str) -> str:
-    t = (text or "").lower()
-    score_es = sum(1 for w in [" el ", " la ", " de ", " y ", " que "] if w in t)
-    score_en = sum(1 for w in [" the ", " and ", " of ", " in ", " to "] if w in t)
-    score_pt = sum(1 for w in [" de ", " e ", " que ", " para ", " com "] if w in t)
-    if max(score_es, score_en, score_pt) == score_en:
-        return "en"
-    if max(score_es, score_en, score_pt) == score_pt:
-        return "pt"
-    return "es"
-
-
-def _parse_any_date(txt: str) -> Optional[int]:
-    """Devuelve año aproximado o None."""
-    # Try dateparser if available
-    if parse_date is not None:
-        try:
-            d = parse_date(txt, languages=["es", "en", "pt"])  # type: ignore[arg-type]
-            if d:
-                return d.year
-        except Exception:
-            pass
-    # Fallback: busca un año
-    m = re.search(r"\b(19|20)\d{2}\b", txt)
-    return int(m.group(0)) if m else None
-
-
-def _coherence_score_from_experience_lines(lines: List[str]) -> Tuple[float, str]:
-    years: List[int] = []
-    for ln in lines or []:
-        years.extend([y for y in (_parse_any_date(m.group(0)) for m in DATE_TOKEN_RE.finditer(ln)) if y is not None])
-    # Simplificación: comprobamos orden no creciente
-    ordered_pairs = 0
-    for i in range(1, len(years)):
-        if years[i - 1] >= years[i]:
-            ordered_pairs += 1
-    denom = max(1, len(years) - 1)
-    ratio = ordered_pairs / denom
-    score = round(60 * ratio + min(40.0, len(set(years)) * 4.0), 1)
-    return max(0.0, min(100.0, score)), f"Fechas coherentes en {ordered_pairs}/{denom} transiciones; años distintos: {len(set(years))}."
-
-
-def _coverage_score(sections: Dict[str, Any], text: str) -> Tuple[float, str]:
-    keys = ["contact", "profile", "experience", "education", "languages", "skills"]
-    present = [k for k in keys if sections.get(k)]
-    coverage = 100.0 * (len(present) / float(len(keys)))
-    # Chequeo simple de contacto
-    email = bool(re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", text or ""))
-    phone = bool(re.search(r"\+?\d[\d\s().-]{7,}", text or ""))
-    bonus = 5.0 * sum([email, phone])
-    score = max(0.0, min(100.0, round(coverage * 0.9 + bonus, 1)))
-    expl = f"Cobertura de secciones {len(present)}/{len(keys)}; contacto: email={email}, teléfono={phone}."
-    return score, expl
-
-
-def _spelling_score(text: str, lang: str) -> Tuple[float, str]:
-    if not text:
-        return 100.0, ""
-    if SpellChecker is None:
-        return 100.0, "No se han detectado errores ortográficos relevantes."
-    try:
-        lang_code = lang if lang in ("es", "en", "pt") else "es"
-        sp = SpellChecker(language=lang_code)
-        tokens = [t.lower() for t in re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,}", text)]
-        if not tokens:
-            return 100.0, ""
-        miss = sp.unknown(tokens[:5000])
-        rate = (len(miss) / float(max(1, len(set(tokens))))) * 1000.0
-        score = max(0.0, min(100.0, round(100.0 - min(60.0, rate * 0.6), 1)))
-        if rate <= 0:
-            return score, "No se han detectado errores ortográficos relevantes."
-        return score, f"Errores estimados: {rate:.1f} por 1.000 palabras únicas."
-    except Exception:
-        return 100.0, "No se han detectado errores ortográficos relevantes."
-
-
-def compute_review_from_text_sections(text: str, sections: Dict[str, Any]) -> Dict[str, Any]:
-    """Calcula las 5 métricas a partir de texto y secciones ya extraídas."""
-    text = (text or "").strip()
-    sections = sections or {}
-    # 1) Formato: encabezados presentes + bullets + densidad
-    headers = sum(1 for k in ("experience", "education", "profile", "skills", "languages", "contact") if sections.get(k))
-    bullets = _bullet_count(text)
-    # Python re no soporta \p{L}; usar rango de letras latinas comunes
-    words = len(re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+", text))
-    pages_est = max(1.0, len(text) / 2000.0)
-    density = words / pages_est
-    font_diversity_proxy = 100.0  # sin layout real, no penalizamos por fuentes
-    header_score = min(100.0, headers * 15.0)  # hasta ~90
-    bullet_bonus = min(20.0, bullets * 0.2)
-    density_score = 100.0 - max(0.0, (density - 600.0) * 0.02)  # densidad ideal ~600 palabras/página
-    formato = max(0.0, min(100.0, round(0.35 * font_diversity_proxy + 0.35 * header_score + 0.10 * bullet_bonus + 0.20 * density_score, 1)))
-
-    # 2) Claridad: longitud media de frase y ratio de viñetas
-    avg_len = _avg_words_per_sentence(text)
-    bullet_ratio = (bullets / float(max(1, len(re.split(r"[\.!?]+", text)))))
-    claridad = max(0.0, min(100.0, round(100.0 - max(0.0, (avg_len - 22.0) * 3.0) + min(20.0, bullet_ratio * 20.0), 1)))
-
-    # 3) Coherencia: orden temporal aproximado en experiencia
-    exp_lines: List[str] = []
-    raw_exp = sections.get("experience")
-    if isinstance(raw_exp, list):
-        exp_lines = [str(x) for x in raw_exp]
-    elif isinstance(raw_exp, str):
-        exp_lines = raw_exp.splitlines()
-    coherencia, coher_expl = _coherence_score_from_experience_lines(exp_lines)
-
-    # 4) Información clave: cobertura de secciones + contacto básico
-    info, info_expl = _coverage_score(sections, text)
-
-    # 5) Ortografía
-    lang = _detect_language_basic(text)
-    spell, spell_expl = _spelling_score(text, lang)
-
-    out = {
-        "name": "CVStructureReview",
-        "schema": {
-            "type": "object"
-        },  # decorativo para compatibilidad con response_format opcional
-        "strict": True,
-        "file_name": "",
-        "language": lang,
-        "scores": {
-            "format": {"score": formato, "stars": stars_from_score(formato), "explanation": f"Encabezados: {headers}; viñetas: {bullets}; densidad ~{int(density)} palabras/página."},
-            "clarity": {"score": claridad, "stars": stars_from_score(claridad), "explanation": f"Longitud media de frase: {avg_len:.1f}; ratio viñetas/frases: {bullet_ratio:.2f}."},
-            "coherence": {"score": coherencia, "stars": stars_from_score(coherencia), "explanation": coher_expl},
-            "key_information": {"score": info, "stars": stars_from_score(info), "explanation": info_expl},
-            "spelling": {"score": spell, "stars": stars_from_score(spell), "explanation": spell_expl},
-        },
-    }
-    corrections = _auto_corrections(text)
-    out["corrections"] = corrections
-    return out
-
-
-def _neutral_review(lang: str = "es") -> Dict[str, Any]:
-    """Resultado neutro (3 estrellas) cuando no se pudo extraer texto del PDF."""
-    return {
-        "name": "CVStructureReview",
-        "schema": {"type": "object"},
-        "strict": True,
-        "file_name": "",
-        "language": lang,
-        "scores": {
-            "format": {"score": 60.0, "stars": 3, "explanation": "No se pudo extraer texto; puntuación por defecto."},
-            "clarity": {"score": 60.0, "stars": 3, "explanation": "No se pudo extraer texto; puntuación por defecto."},
-            "coherence": {"score": 60.0, "stars": 3, "explanation": "No se pudo extraer texto; puntuación por defecto."},
-            "key_information": {"score": 60.0, "stars": 3, "explanation": "No se pudo extraer texto; puntuación por defecto."},
-            "spelling": {"score": 60.0, "stars": 3, "explanation": "No se pudo extraer texto; puntuación por defecto."},
-        },
-        "corrections": [],
-    }
-
-
-def sections_from_text(text: str) -> Dict[str, Any]:
-    """Detecta bloques de sección (experiencia, educación, ...) en texto plano
-    ya extraído. Separado de la extracción del PDF para poder reutilizarse
-    con cualquier backend de extracción (PyMuPDF, pypdf, ...).
-
-    El patrón se ancla al INICIO de línea (`^\\s*{pat}`) en vez de buscarlo en
-    cualquier parte del texto: un CV real dice a menudo "Perfil con
-    experiencia en ventas..." en el resumen, mucho antes del encabezado real
-    "EXPERIENCIA" -- sin anclar, ese uso de la palabra dentro de una frase se
-    confundía con el encabezado de sección y arrastraba contenido de otras
-    secciones."""
-    sections: Dict[str, Any] = {}
-    for key, pat in SECTION_PATTERNS.items():
-        header_re = re.compile(rf"^\s*{pat}\b", re.IGNORECASE | re.MULTILINE)
-        m = header_re.search(text)
-        if not m:
-            continue
-        rest = text[m.end():]
-        end_m = re.search(r"\n\s*\n", rest)
-        sections[key] = m.group(0) + (rest[:end_m.start()] if end_m else rest)
-    return sections
-
-
-def _extract_text_and_sections(doc) -> Tuple[str, Dict[str, Any]]:
-    parts: List[str] = []
-    for p in doc:
-        try:
-            parts.append(p.get_text() or "")
-        except Exception:
-            continue
-    text = "\n".join(parts)
-    return text, sections_from_text(text)
-
-
-def _extract_text_pypdf(pdf_bytes: bytes) -> str:
-    """Extractor de texto puro-Python (sin dependencias binarias pesadas),
-    el único disponible en el runtime serverless de Vercel."""
-    if PdfReader is None:
+    NFKC deshace ligaduras («ﬁ» → «fi») que muchos PDF llevan dentro.
+    """
+    if not pdf_bytes:
         return ""
     try:
-        import io
+        from pypdf import PdfReader
+
         reader = PdfReader(io.BytesIO(pdf_bytes))
-        return "\n".join((page.extract_text() or "") for page in reader.pages)
+        parts: List[str] = []
+        size = 0
+        for index, page in enumerate(reader.pages):
+            if index >= MAX_PAGES or size >= MAX_TEXT_CHARS:
+                break
+            chunk = page.extract_text() or ""
+            parts.append(chunk)
+            size += len(chunk)
+        text = unicodedata.normalize("NFKC", "\n".join(parts))[:MAX_TEXT_CHARS]
     except Exception:
         return ""
+    return text if text.strip() else ""
 
 
-def analyze_cv_structure(path: str, lang_hint: str = "auto") -> Dict[str, Any]:
-    """Analiza un fichero PDF. Si no se puede extraer texto (ni con PyMuPDF
-    ni con pypdf), devuelve un resultado neutro para no romper el flujo."""
-    with open(path, "rb") as f:
-        pdf_bytes = f.read()
+def section_key(line: str) -> Optional[str]:
+    """Clave de sección si la línea entera es un encabezado; None si es contenido."""
+    clean = (line or "").strip(_BULLET_CHARS + ":|").strip()
+    if not clean or len(clean) > 45 or clean.endswith(".") or any(ch.isdigit() for ch in clean):
+        return None
+    words = clean.split()
+    if len(words) > 5:
+        return None
+    normalized = _plain(clean)
+    for key, pattern in _SECTION_RES.items():
+        match = pattern.match(normalized)
+        if not match:
+            continue
+        rest = normalized[match.end():].split()
+        if clean.isupper():
+            return key
+        if len(words) <= 3 and not (rest and rest[0] in _PHRASE_WORDS):
+            return key
+    return None
 
-    result = analyze_cv_structure_from_bytes(pdf_bytes, lang_hint=lang_hint)
-    review = result["review"]
-    review["file_name"] = path.split("/")[-1]
-    return review
 
+def sections_from_text(text: str) -> Dict[str, List[str]]:
+    """Líneas de cada sección detectada, sin su encabezado.
 
-# Patrones para extracción básica de datos de contacto sin IA
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-LINKEDIN_RE = re.compile(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9_\-/%]+", re.IGNORECASE)
-PHONE_RE = re.compile(r"(?:\+\d{1,3}[\s.-]?)?\(?\d{2,3}\)?[\s.-]?\d{3}[\s.-]?\d{2,3}[\s.-]?\d{0,3}")
-
-
-def extract_contact_info(text: str) -> Dict[str, str]:
-    """Extrae nombre/email/teléfono/linkedin del texto plano del CV mediante
-    heurísticas simples (sin IA), para la vista previa de subida."""
-    text = text or ""
-
-    email_m = EMAIL_RE.search(text)
-    linkedin_m = LINKEDIN_RE.search(text)
-
-    phone = ""
-    for m in PHONE_RE.finditer(text):
-        digits = re.sub(r"\D", "", m.group(0))
-        if 9 <= len(digits) <= 12:
-            phone = m.group(0).strip()
-            break
-
-    name = ""
-    for line in text.splitlines():
-        line = line.strip()
+    Una sección llega hasta el siguiente encabezado; las líneas en
+    blanco no la cortan. Si un encabezado se repite, cuenta el primero.
+    """
+    sections: Dict[str, List[str]] = {}
+    current: Optional[List[str]] = None
+    for raw in (text or "").splitlines():
+        line = raw.strip()
         if not line:
             continue
-        if "@" in line or any(c.isdigit() for c in line):
+        key = section_key(line)
+        if key:
+            if key in sections:
+                current = []  # repetido: su contenido no se mezcla
+            else:
+                current = sections.setdefault(key, [])
             continue
-        words = line.split()
-        if 1 < len(words) <= 5 and all(w[0].isupper() for w in words if w):
-            name = line
-        break
-
-    return {
-        "nombre": name,
-        "email": email_m.group(0) if email_m else "",
-        "telefono": phone,
-        "linkedin": linkedin_m.group(0) if linkedin_m else "",
-    }
+        if current is not None:
+            current.append(line.strip(_BULLET_CHARS).strip())
+    return {key: [ln for ln in lines if ln] for key, lines in sections.items()}
 
 
-def analyze_cv_structure_from_bytes(pdf_bytes: bytes, lang_hint: str = "auto") -> Dict[str, Any]:
-    """Igual que analyze_cv_structure pero a partir de bytes en memoria.
-    Devuelve también el texto extraído y las secciones detectadas, para que
-    el llamador pueda extraer datos de contacto sin IA.
+def detect_typos(text: str) -> List[str]:
+    lower = (text or "").lower()
+    found = []
+    for wrong, right in TYPO_FIXES.items():
+        if re.search(rf"\b{re.escape(wrong)}\b", lower):
+            found.append(f"«{wrong}» en vez de «{right}»")
+    return found[:3]
 
-    Intenta PyMuPDF primero (mejor fidelidad si está instalado, p.ej. en
-    local); si no está disponible usa pypdf (puro Python, el que sí viaja
-    al deploy serverless de Vercel)."""
-    text: str = ""
-    sections: Dict[str, Any] = {}
-    if fitz is not None:
-        try:
-            doc = fitz.open(stream=pdf_bytes, filetype="pdf")  # type: ignore[arg-type]
-            text, sections = _extract_text_and_sections(doc)
-            doc.close()
-        except Exception:
-            text = ""
 
+def find_linkedin(text: str) -> str:
+    match = _LINKEDIN_RE.search(text or "")
+    return match.group(0) if match else ""
+
+
+def stars_from_score(score: float) -> int:
+    """Convierte 0–100 en 1–5."""
+    return 1 if score < 20 else 2 if score < 40 else 3 if score < 60 else 4 if score < 80 else 5
+
+
+def _clamp(value: float) -> float:
+    return max(0.0, min(100.0, round(value, 1)))
+
+
+def _reading_units(text: str) -> List[str]:
+    """Frases o viñetas tal como se leen.
+
+    El PDF parte los párrafos en líneas: una línea que empieza en
+    minúscula tras otra sin cierre de frase es su continuación.
+    """
+    units: List[str] = []
+    buffer = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        continues = bool(buffer) and line[:1].islower() and buffer[-1:] not in ".!?:;"
+        if continues:
+            buffer += " " + line
+        else:
+            if buffer:
+                units.append(buffer)
+            buffer = line.strip(_BULLET_CHARS)
+    if buffer:
+        units.append(buffer)
+    sentences: List[str] = []
+    for unit in units:
+        sentences.extend(s for s in re.split(r"(?<=[.!?;])\s+", unit) if s.strip())
+    return sentences
+
+
+def _format_score(text: str, sections: Dict[str, List[str]]) -> float:
+    headers = sum(1 for key in CORE_SECTIONS if key in sections)
+    bullets = len(re.findall(r"(?m)^\s*[-•·▪●■►◦*]", text))
+    words = len(_WORD_RE.findall(text))
+    density = words / max(1.0, len(text) / 2000.0)  # palabras por página aproximada
+    header_score = min(100.0, headers * 20.0)
+    bullet_score = min(100.0, bullets * 10.0)
+    density_score = 100.0 - max(0.0, (density - 600.0) * 0.02)
+    return _clamp(0.25 * 100 + 0.45 * header_score + 0.10 * bullet_score + 0.20 * density_score)
+
+
+def _clarity_score(text: str) -> float:
+    lengths = [len(_WORD_RE.findall(unit)) for unit in _reading_units(text)]
+    lengths = [n for n in lengths if n]
+    if not lengths:
+        return 60.0
+    average = sum(lengths) / len(lengths)
+    long_ratio = sum(1 for n in lengths if n > 30) / len(lengths)
+    return _clamp(100.0 - max(0.0, (average - 18.0) * 3.0) - 50.0 * long_ratio)
+
+
+def _coherence(sections: Dict[str, List[str]]) -> Dict[str, Any]:
+    """Orden de las fechas de la experiencia.
+
+    Cada línea con años es un puesto: inicio (primer año) y fin (último
+    año o «actualidad»). Es coherente si ningún puesto acaba antes de
+    empezar y los inicios van siempre hacia atrás o siempre hacia
+    delante. Sin fechas no se puede valorar el orden y se dice así.
+    """
+    if "experience" not in sections:
+        return {"stars": 2, "reason": "sin_seccion"}
+    entries = []
+    for line in sections["experience"]:
+        years = [int(y) for y in _YEAR_RE.findall(line)]
+        if not years:
+            continue
+        end = 9999 if _PRESENT_RE.search(line) else years[-1]
+        entries.append((years[0], end))
+    if not entries:
+        return {"stars": 2, "reason": "sin_fechas"}
+    inverted = sum(1 for start, end in entries if end < start)
+    starts = [start for start, _ in entries]
+    rising = sum(1 for a, b in zip(starts, starts[1:]) if b > a)
+    falling = sum(1 for a, b in zip(starts, starts[1:]) if b < a)
+    violations = inverted + min(rising, falling)
+    if not violations:
+        return {"stars": 5 if len(entries) > 1 else 4, "reason": "ok"}
+    ratio = violations / float(2 * len(entries) - 1)
+    return {"stars": stars_from_score(max(20.0, 75.0 - 100.0 * ratio)), "reason": "saltos"}
+
+
+def _key_info_score(text: str, sections: Dict[str, List[str]]) -> float:
+    has_email = bool(_EMAIL_RE.search(text))
+    has_phone = bool(_PHONE_RE.search(text))
+    present = sum(1 for key in CORE_SECTIONS if key in sections or (key == "contact" and (has_email or has_phone)))
+    return _clamp(90.0 * present / len(CORE_SECTIONS) + 5.0 * (has_email + has_phone))
+
+
+def analyze_cv(pdf_bytes: Optional[bytes]) -> Dict[str, Any]:
+    """Texto, secciones y valoraciones del CV.
+
+    Si no hay texto extraíble devuelve `{"text": ""}` sin valoraciones:
+    quien llama debe decirlo, no inventar un diagnóstico.
+    """
+    text = extract_text(pdf_bytes)
     if not text:
-        text = _extract_text_pypdf(pdf_bytes)
-        if text:
-            sections = sections_from_text(text)
-
-    if not text:
-        lang = "es" if lang_hint == "auto" else lang_hint
-        return {"review": _neutral_review(lang), "text": "", "sections": {}}
-
-    review = compute_review_from_text_sections(text, sections)
-    return {"review": review, "text": text, "sections": sections}
-
-
-def review_to_ui_diagnostico(review: Dict[str, Any]) -> Dict[str, Any]:
-    """Convierte el resultado del analizador al dict esperado por la UI."""
-    scores = (review or {}).get("scores", {}) or {}
-    fmt = scores.get("format", {}) or {}
-    cla = scores.get("clarity", {}) or {}
-    coh = scores.get("coherence", {}) or {}
-    key = scores.get("key_information", {}) or {}
-    spe = scores.get("spelling", {}) or {}
-    corr = (review or {}).get("corrections") or []
+        return {"text": "", "sections": {}}
+    sections = sections_from_text(text)
+    typos = detect_typos(text)
+    formato = _format_score(text, sections)
+    info_clave = _key_info_score(text, sections)
+    coherence = _coherence(sections)
     return {
-        "structure_score": int(fmt.get("stars") or 3),
-        "coherence_score": int(coh.get("stars") or 3),
-        "key_info_score": int(key.get("stars") or 3),
-        "clarity_score": int(cla.get("stars") or 3),
-        "spelling_style_score": int(spe.get("stars") or 3),
-        "evidence": {
-            "structure": str(fmt.get("explanation") or ""),
-            "coherence": str(coh.get("explanation") or ""),
-            "key_info": str(key.get("explanation") or ""),
-            "clarity": str(cla.get("explanation") or ""),
-            "style": str(spe.get("explanation") or ""),
+        "text": text,
+        "sections": sections,
+        "typos": typos,
+        "coherence_reason": coherence["reason"],
+        "has_email": bool(_EMAIL_RE.search(text)),
+        "scores": {"formato": formato, "info_clave": info_clave},
+        "stars": {
+            "formato": stars_from_score(formato),
+            "claridad": stars_from_score(_clarity_score(text)),
+            "coherencia": coherence["stars"],
+            "info_clave": stars_from_score(info_clave),
+            # Solo se comprueban erratas conocidas: sin ninguna, 4 y no 5.
+            "ortografia": 4 if not typos else 3 if len(typos) == 1 else 2,
         },
-        "corrections": [str(c) for c in corr],
-        "reordering_suggestions": [],
     }
-
-
