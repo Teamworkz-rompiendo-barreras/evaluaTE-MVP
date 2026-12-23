@@ -124,6 +124,13 @@ interface AuthState {
    * ese `version` para que el guardado siguiente no choque con un 409.
    */
   noteServerVersion: (version: number) => void;
+  /**
+   * Texto mientras se sale recargando la página (cerrar sesión, borrar
+   * datos) o null. Mientras tanto no se pinta ninguna pantalla: lo que
+   * se escribiera se perdería al recargar.
+   */
+  leaving: string | null;
+  beginLeaving: (label: string) => void;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -242,6 +249,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [legacy, setLegacy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [expired, setExpired] = useState(false);
+  const [leaving, setLeaving] = useState<string | null>(null);
+  // Al volver atrás, el navegador puede restaurar la página tal como
+  // quedó al salir: sin esto se quedaría en el aviso de espera.
+  useEffect(() => {
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) setLeaving(null); };
+    window.addEventListener('pageshow', restore);
+    return () => window.removeEventListener('pageshow', restore);
+  }, []);
   const [recoveryNeeded, setRecoveryNeeded] = useState(false);
   const [syncPending, setSyncPending] = useState(false);
   const [identityVerified, setIdentityVerified] = useState(false);
@@ -1128,6 +1143,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         return false;
       }
     }
+    setLeaving('Cerrando sesión…');
     // El servidor invalida los tokens de la cuenta: uno copiado de
     // este dispositivo deja de valer. Antes se espera a la subida en
     // vuelo (con `force` no se ha esperado arriba), para que el token
@@ -1205,6 +1221,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     signOut,
     invalidateSyncToken,
     noteServerVersion,
+    leaving,
+    beginLeaving: setLeaving,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
