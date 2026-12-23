@@ -432,7 +432,7 @@ export default function ResultadosPage() {
               </p>
             )}
             <p className="mt-2 text-sm text-gray-600">
-              Si usas lector de pantalla, lee el informe en esta página: el PDF puede no estar preparado para él.
+              Si usas lector de pantalla, lee el informe en esta página: el PDF todavía no se ha probado con ninguno.
             </p>
 
             <div className="mt-6 border-t border-gray-200 pt-4">
