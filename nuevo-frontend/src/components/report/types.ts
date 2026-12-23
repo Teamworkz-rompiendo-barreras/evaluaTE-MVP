@@ -89,6 +89,7 @@ export interface AdvancedReport {
   estrategia_busqueda?: string[];
   herramientas_recomendadas?: ReportHerramienta[];
   resultados_juegos?: ReportJuego[];
+  en_pocas_palabras?: Array<{ titulo?: string; frases?: string[] }>;
   recomendaciones_personalizadas?: string[];
   recursos_adicionales?: ReportRecurso[];
   mensaje_final?: string;

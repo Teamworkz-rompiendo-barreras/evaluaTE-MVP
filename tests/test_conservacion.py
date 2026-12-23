@@ -53,3 +53,16 @@ def test_una_cuenta_de_menos_de_dos_anos_no_se_toca():
     account_id = _account(engine, "casi@example.com", 729)
     assert acc.purge_inactive_accounts(engine) == 0
     assert _count(engine, "accounts", "id", account_id) == 1
+
+
+def test_el_informe_lleva_un_resumen_en_lectura_facil():
+    from backend.deterministic_report import generate_deterministic_report
+
+    games = {"softSkills": [{"skill": "Empatía", "score": 90}, {"skill": "Liderazgo", "score": 20}]}
+    report = generate_deterministic_report(None, games, {"areas": ["Almacén"]}, 55, "Ana")
+    blocks = {b["titulo"]: b["frases"] for b in report["en_pocas_palabras"]}
+    assert blocks["Lo que se te da bien"] == ["Empatía. Entender y ayudar a otras personas."]
+    assert blocks["Lo que puedes practicar"] == ["Liderazgo. Organizar a un grupo."]
+    assert "Busca 2 ofertas de trabajo de almacén." in blocks["Qué puedes hacer esta semana"]
+    # Frases cortas: ninguna pasa de 15 palabras.
+    assert all(len(line.split()) <= 15 for lines in blocks.values() for line in lines)

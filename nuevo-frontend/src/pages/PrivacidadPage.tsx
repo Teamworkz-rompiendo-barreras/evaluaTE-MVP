@@ -23,6 +23,17 @@ export default function PrivacidadPage() {
       <p className="mb-8 text-gray-700">Última actualización: 23 de diciembre de 2026</p>
 
       <div className="space-y-8">
+        <Section id="facil" title="Lo importante, en pocas palabras">
+          <ul className={LIST}>
+            <li>Guardamos lo que nos das para hacer tu evaluación y tu informe.</li>
+            <li>No vendemos tus datos.</li>
+            <li>Contar si tienes una discapacidad es voluntario.</li>
+            <li>Puedes borrar tus datos con el botón «Borrar todos mis datos».</li>
+            <li>Si no entras en 2 años, borramos tu cuenta.</li>
+            <li>Si tienes dudas, escribe a {MAIL}.</li>
+          </ul>
+        </Section>
+
         <Section id="responsable" title="1. Quién es el responsable">
           <p>
             <strong>Teamworkz - Rompiendo Barreras</strong><br />

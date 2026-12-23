@@ -845,6 +845,53 @@ def _competency_actions(key: str, nombre: str) -> List[str]:
     return list((content.get("bajo") or {}).get("acciones") or _generic_competency_content(nombre, "bajo")["acciones"])
 
 
+# Resumen en lectura fácil: frases cortas, una idea por frase y palabras
+# corrientes. Sale de las mismas bandas que el resto del informe.
+_EASY_SKILL = {
+    "toma de decisiones": "Elegir qué hacer.",
+    "pensamiento analitico": "Mirar los datos con orden.",
+    "creatividad": "Buscar otra forma de hacer las cosas.",
+    "pensamiento critico": "Comprobar si algo es verdad.",
+    "influencia social": "Proponer ideas y llegar a acuerdos.",
+    "empatia": "Entender y ayudar a otras personas.",
+    "liderazgo": "Organizar a un grupo.",
+    "curiosidad y aprendizaje": "Aprender cosas nuevas.",
+    "resiliencia y flexibilidad": "Seguir adelante cuando algo cambia.",
+    "autoconciencia": "Saber lo que necesitas.",
+}
+
+
+def _easy_line(skill: Dict[str, Any]) -> str:
+    text = _EASY_SKILL.get(_normalize_key(skill["nombre"]))
+    return f"{skill['nombre']}. {text}" if text else f"{skill['nombre']}."
+
+
+def _easy_read(perfil: List[Dict[str, Any]], areas: List[str]) -> List[Dict[str, Any]]:
+    skills = [c for group in perfil for c in group.get("competencias", [])]
+    if not skills:
+        return []
+    ranked = sorted(skills, key=lambda c: c["puntuacion"], reverse=True)
+    strong = [c for c in ranked if _tier_key(c["puntuacion"]) == "alto"][:3]
+    practise = [c for c in reversed(ranked) if _tier_key(c["puntuacion"]) != "alto"][:2]
+    blocks = [{
+        "titulo": "Lo que se te da bien" if strong else "Donde mejor lo haces ahora",
+        "frases": [_easy_line(c) for c in (strong or ranked[:1])],
+    }]
+    if practise:
+        blocks.append({"titulo": "Lo que puedes practicar", "frases": [_easy_line(c) for c in practise]})
+    search = f"Busca 2 ofertas de trabajo de {areas[0].lower()}." if areas else "Busca 2 ofertas de trabajo que te gusten."
+    blocks.append({"titulo": "Qué puedes hacer esta semana", "frases": [
+        "Lee tu currículum y corrige lo que falte.",
+        search,
+        "Pide ayuda a una persona de confianza o a Teamworkz.",
+    ]})
+    blocks.append({"titulo": "Recuerda", "frases": [
+        "Este informe no es un examen.",
+        "No dice lo que puedes o no puedes hacer.",
+    ]})
+    return blocks
+
+
 def _build_competencias(soft_skills: List[Dict[str, Any]], experiencia_lines: List[str] | None = None) -> Dict[str, Any]:
     competencias = []
     for s in soft_skills:
@@ -1340,6 +1387,10 @@ def generate_deterministic_report(
         "areas_mejora": competencias_info["areas_mejora"],
         "resultados_juegos": competencias_info["resultados_juegos"],
         **accion,
+        "en_pocas_palabras": _easy_read(
+            competencias_info["perfil_competencias"],
+            [a.strip() for a in ((prefs_data or {}).get("areas") or []) if isinstance(a, str) and a.strip()],
+        ),
         "generado_sin_ia": True,
     }
     # Mismo acabado que un informe guardado: solo bandas.
