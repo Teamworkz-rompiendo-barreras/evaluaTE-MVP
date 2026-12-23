@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
+from conftest import finish_registration
+from backend.auth import account_token
 from backend import accounts as acc
 from backend import auth_login
 from backend.main import app
@@ -39,11 +41,11 @@ def headers(token):
 
 
 def register(email=EMAIL, token=None):
-    return client.post(
+    return finish_registration(client, client.post(
         "/api/register/contact",
         headers=headers(token) if token else {},
         json={"firstName": "Ana", "lastName": "Prueba", "email": email, "dataConsent": True},
-    )
+    ), email)
 
 
 def login_with_email_code(sent, email=EMAIL):
@@ -54,10 +56,13 @@ def login_with_email_code(sent, email=EMAIL):
 
 
 def test_quien_registra_un_correo_ajeno_pierde_el_acceso_cuando_entra_su_duena(fresh_db):
-    # Alguien registra el correo de otra persona y se queda la sesión
-    # y el código de recuperación.
-    intruso = register().json()
-    assert intruso["access_token"] and intruso["recovery_code"]
+    # Una sesión y un código dados antes de que nadie probara el correo
+    # (así los entregaban las versiones anteriores del registro).
+    engine = acc.get_engine()
+    account, _ = acc.create_or_link_account(engine, "Ana", "Prueba", EMAIL, data_consent=True)
+    old_recovery = acc.issue_recovery_code(engine, account["id"])
+    intruso = {"access_token": account_token(acc.find_account_by_id(engine, account["id"])),
+               "recovery_code": old_recovery}
     assert client.get("/api/auth/me", headers=headers(intruso["access_token"])).status_code == 200
 
     # La dueña del correo entra con el código que le llega al correo.
@@ -80,9 +85,13 @@ def test_quien_registra_un_correo_ajeno_pierde_el_acceso_cuando_entra_su_duena(f
     assert with_old_code.status_code == 401
 
     # Y reenviar el registro con la sesión caducada no da una nueva.
-    again = register(token=intruso["access_token"]).json()
-    assert again["status"] == "cuenta_existente"
-    assert again["access_token"] is None
+    with acc.get_engine().begin() as conn:
+        conn.execute(text("DELETE FROM login_codes"))
+    again = client.post("/api/register/contact", headers=headers(intruso["access_token"]), json={
+        "firstName": "Ana", "lastName": "Prueba", "email": EMAIL, "dataConsent": True,
+    }).json()
+    assert again["status"] == "codigo_enviado"
+    assert "access_token" not in again
 
     # La dueña sigue dentro y su código nuevo funciona.
     assert client.get("/api/auth/me", headers=headers(duena["access_token"])).status_code == 200

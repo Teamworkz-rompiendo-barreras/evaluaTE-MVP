@@ -57,6 +57,8 @@ async function register(page, email) {
   await page.fill('#email', email);
   await page.check('#dataConsent');
   await page.locator('button[type=submit]').click();
+  await page.fill('#codigo', await page.getByTestId('dev-code').innerText());
+  await page.getByRole('button', { name: 'Comprobar el código' }).click();
   await expect(page.getByText(/EVR-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}/)).toBeVisible();
   // Recién registrada, la persona solo ve su código: ni «sesión anterior» ni «ya tienes cuenta».
   await page.waitForTimeout(1500);

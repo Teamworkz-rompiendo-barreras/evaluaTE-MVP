@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
+from conftest import finish_registration
 from backend import accounts as acc
 from backend import auth_login
 from backend.main import app
@@ -38,6 +39,7 @@ def register(email="ana@correo.com", whatsapp=""):
         "firstName": "Ana", "lastName": "Prueba", "email": email,
         "whatsapp": whatsapp, "dataConsent": True,
     })
+    resp = finish_registration(client, resp, email)
     assert resp.status_code == 200, resp.text
     return resp.json()
 
@@ -93,9 +95,8 @@ def test_registro_contacto_existente_no_emite_sesion():
     })
     assert again.status_code == 200, again.text
     body = again.json()
-    assert body["existing"] is True
-    assert body["access_token"] is None
-    assert body["account"] is None
+    assert body["status"] == "codigo_enviado"
+    assert "access_token" not in body and "account" not in body
     # El intento no ha cambiado el nombre de la cuenta.
     me = client.get("/api/auth/me", headers=auth_headers(ana["access_token"]))
     assert me.json()["account"]["firstName"] == "Ana"
@@ -324,7 +325,7 @@ def test_registro_emite_codigo_recuperacion_y_no_guarda_telefono():
         "dataConsent": True,
     })
     assert again.status_code == 200
-    assert again.json()["recovery_code"] is None
+    assert "recovery_code" not in again.json()
 
 
 def test_acceso_con_codigo_recuperacion_rota_el_codigo():
@@ -403,8 +404,8 @@ def test_migracion_no_roba_correo_de_otra_cuenta():
         "firstName": "Ana", "lastName": "Prueba", "email": "otra@correo.com",
         "dataConsent": True,
     })
-    assert resp.json()["existing"] is True
-    assert resp.json()["access_token"] is None
+    assert resp.json()["status"] == "codigo_enviado"
+    assert "access_token" not in resp.json()
 
 
 def test_sin_smtp_en_produccion_503(monkeypatch):

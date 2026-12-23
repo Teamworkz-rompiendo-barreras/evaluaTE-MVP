@@ -17,7 +17,7 @@ import smtplib
 import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid, parseaddr
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Request
 
@@ -251,6 +251,27 @@ def request_code(request: Request, body: Dict[str, Any] = Depends(json_object)):
     return response
 
 
+def send_registration_code(engine, account, email: str, ip: str) -> Optional[str]:
+    """Envía el código con el que se termina el registro.
+
+    Hace lo mismo con una cuenta nueva que con una que ya existía, para
+    que la respuesta no diga cuál es el caso. Si el correo no sale, lo
+    dice: la persona se quedaría esperando. Devuelve el código solo en
+    desarrollo.
+    """
+    try:
+        code = acc.create_login_code(engine, account["id"], acc.contact_key_for(email), "email", ip)
+    except acc.RateLimitError as rl:
+        raise field_errors(429, {"contact": _rate_limit_message(rl.retry_after)})
+    if smtp_configured():
+        try:
+            send_login_code_email(account["email"], code)
+        except Exception as exc:
+            logger.error("Fallo al enviar el código por correo: %s", type(exc).__name__)
+            raise ApiError(503, "No hemos podido enviarte el correo. Inténtalo de nuevo en unos minutos.")
+    return code if acc.is_development() else None
+
+
 def _seen(engine, account_id: str) -> None:
     """Anota la entrada para la conservación de datos; un fallo no impide entrar."""
     try:
@@ -284,7 +305,12 @@ def verify_code(body: Dict[str, Any] = Depends(json_object)):
     new_recovery_code = None
     _seen(engine, account["id"])
     if acc.mark_email_verified(engine, account["id"]):
-        new_recovery_code = acc.issue_recovery_code(engine, account["id"])
+        # Si el código de recuperación falla, se entra igual: la web puede
+        # pedir otro después con POST /api/auth/recovery-code.
+        try:
+            new_recovery_code = acc.issue_recovery_code(engine, account["id"])
+        except Exception as exc:
+            logger.error("No se pudo emitir el código de recuperación: %s", type(exc).__name__)
         account = acc.find_account_by_id(engine, account["id"]) or account
     response: Dict[str, Any] = {
         "access_token": account_token(account),
