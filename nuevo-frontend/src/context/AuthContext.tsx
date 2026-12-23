@@ -347,6 +347,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             keepalive: body.length < 60_000,
           });
           if (resp.status === 401) setExpired(true);
+          // Hay que consumir el cuerpo aunque no se use: una
+          // respuesta sin leer retiene su conexión, y tras unas
+          // cuantas subidas el navegador agota las conexiones por
+          // origen y las siguientes peticiones quedan en cola sin
+          // llegar al servidor (recorrido completo colgado en la
+          // sexta actividad, PR #192).
+          await resp.text().catch(() => '');
           return resp.ok;
         } catch {
           return false;
