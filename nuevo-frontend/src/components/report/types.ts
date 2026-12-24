@@ -37,6 +37,10 @@ export interface ReportCvAnalysis {
     info_clave?: number;
     ortografia?: number;
   };
+  experiencia?: string[];
+  formacion?: string[];
+  idiomas?: string[];
+  software?: string[];
   puntos_fuertes?: string[];
   aspectos_mejorar?: string[];
   ats_compatibilidad?: number;

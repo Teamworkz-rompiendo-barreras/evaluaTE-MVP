@@ -25,7 +25,7 @@ from pypdf.generic import (
 )
 from reportlab import rl_config
 from reportlab.pdfgen.canvas import Canvas
-from reportlab.platypus import KeepTogether, Paragraph, Table
+from reportlab.platypus import Flowable, KeepTogether, Paragraph, Table
 
 LANG = "es-ES"
 
@@ -161,6 +161,27 @@ def _with_space(line, kind: int):
     return result
 
 
+class TaggedFigure(Flowable):
+    """Gráfico con texto alternativo: el lector de pantalla lee `alt`."""
+
+    _tree = _node = None
+
+    def __init__(self, width: float, height: float, paint, alt: str):
+        super().__init__()
+        self.width, self.height, self.paint, self.alt = width, height, paint, alt
+
+    def wrap(self, available_width, available_height):
+        return self.width, self.height
+
+    def draw(self):
+        if self._node is None:
+            return self.paint(self.canv)
+        with _marked(self.canv, self._tree, self._node):
+            self.canv.saveState()
+            self.paint(self.canv)
+            self.canv.restoreState()
+
+
 # ── Árbol a partir de la maquetación ─────────────────────────────────
 
 def _flowables(cell) -> list:
@@ -200,6 +221,10 @@ def build_tree(story: list) -> Tree:
                 walk(item._content, parent)
             elif isinstance(item, Table):
                 table(item, parent)
+            elif isinstance(item, TaggedFigure):
+                item._tree = tree
+                item._node = parent.add("Figure")
+                item._node.alt = item.alt
 
     def table(item: Table, parent: Node) -> None:
         kind = getattr(item, "tag_kind", None)
@@ -275,6 +300,8 @@ def write_structure(pdf: bytes, tree: Tree, title: str, author: str, subject: st
         if not kids:  # nada dibujado: no dejar elementos vacíos
             return None
         obj[NameObject("/K")] = kids
+        if getattr(node, "alt", None):
+            obj[NameObject("/Alt")] = TextStringObject(node.alt)
         if node.attributes:
             obj[NameObject("/A")] = _dictionary(**{
                 key: NameObject(f"/{value}") for key, value in node.attributes.items()})

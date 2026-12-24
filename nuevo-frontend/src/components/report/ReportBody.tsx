@@ -1,4 +1,5 @@
 import { BreakableText } from '../BreakableText';
+import SkillsRadar from './SkillsRadar';
 import { Fragment, type ReactNode } from 'react';
 import { FileUp } from 'lucide-react';
 import { GAME_NAME_MAP } from '../../config/gameNames';
@@ -51,12 +52,12 @@ function Stars({ value }: { value: unknown }) {
   if (raw < 1) return <span className="text-base text-gray-700">Sin valorar</span>;
   const n = Math.min(5, raw);
   return (
-    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+    <span className="inline-flex flex-wrap items-center gap-x-2">
       <span aria-hidden="true" className="text-xl leading-none">
         <span className="text-brand-700">{'★'.repeat(n)}</span>
         <span className="text-gray-600">{'☆'.repeat(5 - n)}</span>
       </span>
-      <span className="text-base font-semibold text-gray-900">{n} de 5</span>
+      <span className="whitespace-nowrap text-base font-semibold text-gray-900">{n} de 5</span>
     </span>
   );
 }
@@ -267,6 +268,13 @@ export default function ReportBody({ report, candidateName, email, generatedAt, 
           El nivel observado resume tus respuestas en las 5 situaciones de cada actividad. Describe esas respuestas,
           no a ti como persona.
         </p>
+        <SkillsRadar
+          skills={list(report.perfil_competencias).flatMap((grupo) =>
+            list(grupo?.competencias)
+              .filter((comp) => isEvidenceSkill(toText(comp?.nombre)))
+              .map((comp) => ({ name: toText(comp?.nombre), score: toNumber(comp?.puntuacion) })),
+          )}
+        />
         <div className="space-y-6">
           {list(report.perfil_competencias).map((grupo, gIdx) => {
             const categoria = toText(grupo?.categoria);
@@ -413,6 +421,26 @@ export default function ReportBody({ report, candidateName, email, generatedAt, 
                 </p>
               )}
             </div>
+
+            {(
+              [
+                ['Experiencia', cv.experiencia],
+                ['Formación', cv.formacion],
+                ['Idiomas', cv.idiomas],
+                ['Herramientas y programas', cv.software],
+              ] as const
+            ).map(([label, items]) =>
+              list(items).length > 0 ? (
+                <div key={label}>
+                  <h3 className="mb-2 text-gray-900">{label}</h3>
+                  <ul className="list-disc space-y-1 pl-6 text-base text-gray-800">
+                    {list(items).map((item, idx) => (
+                      <li key={idx}>{toText(item)}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null,
+            )}
 
             {cvStrong.length > 0 && (
               <div>

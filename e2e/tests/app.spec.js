@@ -210,6 +210,9 @@ test('recorrido completo: registro, 10 actividades, CV, informe y PDF', async ({
     throw error;
   });
   await page.waitForTimeout(1000);
+  // El radar de competencias se ve y dice lo mismo con palabras.
+  await expect(page.getByRole('img', { name: /Gráfico de radar/ })).toBeVisible();
+  await expect(page.locator('#competencias figure li')).toHaveCount(10);
 
   const text = await page.locator('body').innerText();
   for (const leftover of ['undefined', 'NaN', '[object', '/100']) {
