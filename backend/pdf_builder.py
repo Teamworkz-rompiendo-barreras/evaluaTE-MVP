@@ -16,6 +16,7 @@ import re
 import unicodedata
 from datetime import datetime, timezone
 from io import BytesIO
+import math
 from typing import Any, Dict, List, Optional
 from xml.sax.saxutils import escape
 
@@ -31,12 +32,12 @@ from reportlab.platypus import (
 try:
     from backend.deterministic_report import apply_evidence_bands, ats_band
     from backend.pdf_tags import (
-        TaggedCanvas, TaggedParagraph, build_tree, open_artifact, pagination_artifact, write_structure,
+        TaggedFigure, TaggedCanvas, TaggedParagraph, build_tree, open_artifact, pagination_artifact, write_structure,
     )
 except ImportError:  # pragma: no cover
     from deterministic_report import apply_evidence_bands, ats_band
     from pdf_tags import (
-        TaggedCanvas, TaggedParagraph, build_tree, open_artifact, pagination_artifact, write_structure,
+        TaggedFigure, TaggedCanvas, TaggedParagraph, build_tree, open_artifact, pagination_artifact, write_structure,
     )
 
 VIOLETA_HEX = "#5137e4"
@@ -397,6 +398,62 @@ def _text_of(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ("" if value is None else str(value))
 
 
+_RADAR_LEVELS = {"Evidencia inicial": 1, "Evidencia funcional": 2, "Evidencia sólida": 3}
+
+
+def _radar(b: _Builder, competencies: List[Dict[str, Any]]) -> List[Any]:
+    """Radar de tres niveles, sin números sobre 100, con su lista."""
+    items = [(str(c.get("nombre") or ""), str(c.get("nivel") or "")) for c in competencies]
+    items = [(name, band) for name, band in items if name and band in _RADAR_LEVELS]
+    if len(items) < 3:
+        return []
+    size, radius = 250.0, 96.0
+    center = size / 2
+
+    def point(index: int, r: float):
+        angle = math.pi / 2 - 2 * math.pi * index / len(items)
+        return center + r * math.cos(angle), center + r * math.sin(angle)
+
+    def outline(canvas, radii, fill=0):
+        path = canvas.beginPath()
+        for index, r in enumerate(radii):
+            (path.moveTo if index == 0 else path.lineTo)(*point(index, r))
+        path.close()
+        canvas.drawPath(path, stroke=1, fill=fill)
+
+    def paint(canvas):
+        canvas.setStrokeColor(GRIS)
+        canvas.setLineWidth(0.6)
+        for level in (1, 2, 3):
+            outline(canvas, [radius * level / 3] * len(items))
+        for index in range(len(items)):
+            canvas.line(center, center, *point(index, radius))
+        reach = [radius * _RADAR_LEVELS[band] / 3 for _, band in items]
+        canvas.setStrokeColor(VIOLETA)
+        canvas.setLineWidth(2)
+        canvas.setFillColor(VIOLETA)
+        canvas.setFillAlpha(0.18)
+        outline(canvas, reach, fill=1)
+        canvas.setFillAlpha(1)
+        for index, r in enumerate(reach):
+            canvas.circle(*point(index, r), 3, stroke=0, fill=1)
+        canvas.setFillColor(MARINO)
+        canvas.setFont(b.font, 11)
+        for index in range(len(items)):
+            x, y = point(index, radius + 15)
+            canvas.drawCentredString(x, y - 4, str(index + 1))
+
+    lines = [f"{number}. {name}: {band}" for number, (name, band) in enumerate(items, 1)]
+    alt = "Gráfico de radar de tus competencias. " + ". ".join(lines) + "."
+    figure = TaggedFigure(size, size, paint, alt)
+    figure.hAlign = "CENTER"
+    return [
+        KeepTogether([figure, b.p("El anillo pequeño es evidencia inicial, el mediano funcional y el grande sólida.", "Cell"),
+                      *[b.p(line, "Cell") for line in lines]]),
+        Spacer(1, 10),
+    ]
+
+
 def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona candidata") -> bytes:
     # Informes ya guardados: solo bandas, sin «NN/100».
     report = apply_evidence_bands(dict(report or {}))
@@ -458,7 +515,9 @@ def build_report_pdf(report: Dict[str, Any], candidate_name: str = "Persona cand
 
     groups = _dicts(report.get("perfil_competencias"))
     if groups:
+        story.append(CondPageBreak(15 * cm))  # título y gráfico, en la misma página
         _section(b, story, "Perfil de competencias")
+        story.extend(_radar(b, [comp for group in groups for comp in _dicts(group.get("competencias"))]))
         for group in groups:
             heading = b.p(group.get("categoria", ""), "SubSection")
             level = "H4" if _text_of(group.get("categoria")) else "H3"
