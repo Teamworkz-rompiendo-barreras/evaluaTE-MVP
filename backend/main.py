@@ -206,6 +206,36 @@ def submit_feedback(account: Dict[str, Any] = Depends(get_current_account),
     return {"status": "registrado", "id": record_id}
 
 
+# Quién puede leer las valoraciones: el equipo, con su correo probado.
+TEAM_DOMAIN = "@teamworkz.co"
+
+
+@app.get("/api/informe-ia/comentarios")
+def read_feedback(account: Dict[str, Any] = Depends(get_current_account)):
+    """Valoraciones del informe, sin nombre ni correo de quien las escribió.
+
+    Solo para cuentas @teamworkz.co que hayan demostrado con un código
+    que el correo es suyo; el correo de una cuenta no se puede cambiar.
+    """
+    email = str(account.get("email") or "").strip().lower()
+    if not account.get("email_verified_at") or not email.endswith(TEAM_DOMAIN):
+        raise ApiError(403, "Esta página es solo para el equipo de Teamworkz.")
+    try:
+        with _engine_or_503().connect() as conn:
+            rows = conn.execute(text(
+                "SELECT rating, comment, timestamp FROM feedback_ia ORDER BY timestamp DESC LIMIT 1000"
+            )).mappings().all()
+    except ApiError:
+        raise
+    except Exception as exc:
+        logger.error("No se pudieron leer las valoraciones: %s", type(exc).__name__)
+        raise ApiError(500, "No hemos podido leer las valoraciones. Inténtalo de nuevo en unos minutos.")
+    return {"comentarios": [
+        {"fecha": row["timestamp"] or "", "valoracion": row["rating"] or "", "comentario": row["comment"] or ""}
+        for row in rows
+    ]}
+
+
 def _json_form_object(raw: str) -> Dict[str, Any]:
     """Campo de formulario con JSON. Un valor que no es un objeto cuenta
     como vacío; uno que no se puede leer ni guardar es un 422."""

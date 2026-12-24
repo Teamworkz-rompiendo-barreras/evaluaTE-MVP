@@ -58,6 +58,7 @@ export default function PrivacidadPage() {
             <li><strong>Tu currículum (CV) en PDF</strong>, si decides subirlo, para analizarlo y darte recomendaciones. Se guarda en tu cuenta y en este navegador hasta que lo borres.</li>
             <li><strong>Preferencias de trabajo</strong>: tipo de puesto, modalidad y disponibilidad que nos indiques.</li>
             <li><strong>Discapacidad, neurodivergencia y adaptaciones que necesitas</strong>, solo si decides contárnoslo. Son datos de salud y los tratamos únicamente con tu consentimiento expreso, que puedes retirar cuando quieras.</li>
+            <li><strong>Valoración del informe</strong>, si la envías. La lee el equipo de Teamworkz sin tu nombre ni tu correo.</li>
             <li><strong>Datos técnicos.</strong> Tu dirección IP, que guardamos junto a cada código de acceso que pides para limitar los intentos.</li>
           </ul>
         </Section>

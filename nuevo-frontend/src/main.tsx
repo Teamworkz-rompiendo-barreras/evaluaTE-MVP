@@ -52,6 +52,7 @@ const UploadCVPage = lazyPage(() => import('./pages/UploadCVPage'));
 const ResultadosPage = lazyPage(() => import('./pages/ResultadosPage'));
 const PrivacidadPage = lazyPage(() => import('./pages/PrivacidadPage'));
 const AccesibilidadPage = lazyPage(() => import('./pages/AccesibilidadPage'));
+const ComentariosPage = lazyPage(() => import('./pages/ComentariosPage'));
 const NotFoundPage = lazyPage(() => import('./pages/NotFoundPage'));
 
 const rootElement = document.getElementById('root');
@@ -91,6 +92,7 @@ ReactDOM.createRoot(rootElement).render(
                     <Route path="/upload-cv" element={<ProtectedRoute step="uploadCV"><UploadCVPage /></ProtectedRoute>} />
                     <Route path="/resultados" element={<ProtectedRoute step="resultados"><ResultadosPage /></ProtectedRoute>} />
 
+                    <Route path="/comentarios" element={<ComentariosPage />} />
                     <Route path="*" element={<NotFoundPage />} />
                   </Routes>
                 </React.Suspense>
