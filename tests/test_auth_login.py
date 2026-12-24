@@ -778,3 +778,25 @@ def test_ev40_respuestas_api_sin_cache():
     assert api_rules and any(
         h["key"].lower() == "cache-control" and h["value"] == "no-store"
         for h in api_rules[0]["headers"])
+
+
+def test_valoraciones_solo_para_el_equipo_con_correo_probado(fresh_db):
+    persona = register("persona@correo.com")
+    enviado = client.post("/api/informe-ia/feedback", json={"rating": "Sí", "comment": "Me ha servido"},
+                          headers=auth_headers(persona["access_token"]))
+    assert enviado.status_code == 200, enviado.text
+    url = "/api/informe-ia/comentarios"
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers=auth_headers(persona["access_token"])).status_code == 403
+    parecido = register("otra@noteamworkz.co")
+    assert client.get(url, headers=auth_headers(parecido["access_token"])).status_code == 403
+
+    equipo = register("ester@teamworkz.co")
+    ok = client.get(url, headers=auth_headers(equipo["access_token"]))
+    assert ok.status_code == 200, ok.text
+    assert [set(c) for c in ok.json()["comentarios"]] == [{"fecha", "valoracion", "comentario"}]
+    assert "persona@correo.com" not in ok.text
+
+    with acc.get_engine().begin() as conn:
+        conn.execute(text("UPDATE accounts SET email_verified_at = NULL WHERE email = 'ester@teamworkz.co'"))
+    assert client.get(url, headers=auth_headers(equipo["access_token"])).status_code == 403

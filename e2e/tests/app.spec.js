@@ -468,3 +468,16 @@ test('sesión que ya no vale: lleva al acceso y no deja peticiones abiertas', as
   await page.waitForLoadState('networkidle', { timeout: 15_000 });
   await expect(page.getByText(/Tu sesión ha caducado/)).toBeVisible();
 });
+
+test('valoraciones: solo el equipo las ve, y la página es accesible', async ({ page }) => {
+  await rejectCookies(page);
+  await page.goto('/comentarios', { waitUntil: 'networkidle' });
+  await expect(page.getByRole('link', { name: 'Entrar' })).toBeVisible();
+  expect(await audit(page, 'valoraciones sin sesión')).toEqual([]);
+  await register(page, `equipo${Date.now()}@teamworkz.co`);
+  await confirmRecoveryCode(page);
+  await page.goto('/comentarios', { waitUntil: 'networkidle' });
+  await expect(page.getByRole('heading', { name: 'Valoraciones del informe' })).toBeVisible();
+  await expect(page.getByText(/valoraci(ón|ones), de la más nueva|Todavía no hay ninguna/)).toBeVisible();
+  expect(await audit(page, 'valoraciones del equipo')).toEqual([]);
+});
