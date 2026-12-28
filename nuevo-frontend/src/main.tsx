@@ -11,6 +11,7 @@ import CookieConsent from './components/CookieConsent';
 import ErrorBoundary from './components/ErrorBoundary';
 import ProtectedRoute from './components/ProtectedRoute';
 import LandingPage from './pages/LandingPage';
+import { applySystemTheme } from './utils/theme';
 
 // Tipografías de teamworkz.co servidas desde la propia web (sin Google
 // Fonts, que recibiría la IP de cada visitante).
@@ -19,6 +20,10 @@ import '@fontsource/atkinson-hyperlegible/700.css';
 import '@fontsource/epilogue/700.css';
 import '@fontsource/epilogue/800.css';
 import './index.css';
+
+// Antes de pintar la aplicación: claro si el sistema está en claro,
+// oscuro solo si el sistema pide oscuro.
+applySystemTheme();
 
 const CHUNK_RELOAD_KEY = 'lazy-chunk-refresh';
 
