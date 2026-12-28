@@ -303,6 +303,29 @@ test('estructura común: saltar al contenido, una región principal, un h1 y foc
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
   await noOverflow(page, 'portada a 320 px y letra al 200 %');
   await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  // Claro por defecto: con el sistema en claro no hay clase dark y el
+  // fondo calculado es el claro, aunque quedara guardado un oscuro
+  // forzado de cuando había botón y el script inicial servido fuera
+  // una copia antigua en caché que aún lo aplicara.
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.evaluate(() => {
+    localStorage.setItem('prefers-dark', '1');
+    localStorage.setItem('ui-zoom', '200');
+  });
+  await page.route('**/theme-init.js*', (route) => route.fulfill({
+    contentType: 'text/javascript',
+    body: "if (localStorage.getItem('prefers-dark') === '1') document.documentElement.classList.add('dark');",
+  }));
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.unroute('**/theme-init.js*');
+  await expect(page.locator('html')).not.toHaveClass(/dark/);
+  expect(await page.evaluate(() => [
+    matchMedia('(prefers-color-scheme: dark)').matches,
+    getComputedStyle(document.body).backgroundColor,
+    getComputedStyle(document.documentElement).colorScheme,
+    localStorage.getItem('prefers-dark'),
+    localStorage.getItem('ui-zoom'),
+  ])).toEqual([false, 'rgb(244, 243, 255)', 'light', null, null]);
   // El tema sigue al sistema operativo y las preferencias antiguas
   // guardadas (tema o tamaño forzados) se borran y no mandan.
   await page.evaluate(() => {
@@ -313,8 +336,14 @@ test('estructura común: saltar al contenido, una región principal, un h1 y foc
   await page.reload({ waitUntil: 'networkidle' });
   await expect(page.locator('html')).toHaveClass(/dark/);
   expect(await page.evaluate(() => [localStorage.getItem('prefers-dark'), localStorage.getItem('ui-zoom'), document.documentElement.style.fontSize])).toEqual([null, null, '']);
+  expect(await page.evaluate(() => [
+    matchMedia('(prefers-color-scheme: dark)').matches,
+    getComputedStyle(document.body).backgroundColor,
+    getComputedStyle(document.documentElement).colorScheme,
+  ])).toEqual([true, 'rgb(15, 23, 42)', 'dark']);
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(page.locator('html')).not.toHaveClass(/dark/);
+  expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(244, 243, 255)');
   // El enlace del aviso de cookies lleva a su apartado de la política.
   await page.goto('/privacidad#cookies', { waitUntil: 'networkidle' });
   await expect(page.locator('#cookies')).toBeFocused();
