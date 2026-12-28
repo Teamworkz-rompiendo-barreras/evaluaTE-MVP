@@ -141,8 +141,8 @@ export default function PrivacidadPage() {
           <p>
             Usamos solo el almacenamiento técnico de tu navegador necesario para que la aplicación
             funcione. Tu sesión, tu progreso, tu CV y tu informe se guardan en este dispositivo
-            para que puedas parar y volver. También se guardan ahí tus ajustes de tamaño de texto,
-            modo oscuro y lectura en voz alta.
+            para que puedas parar y volver. No guardamos ajustes de tamaño de texto, modo oscuro
+            ni lectura en voz alta: eso lo ponen tu navegador y tu sistema operativo.
           </p>
           <p>
             No usamos cookies de seguimiento ni de publicidad, y las tipografías se sirven desde

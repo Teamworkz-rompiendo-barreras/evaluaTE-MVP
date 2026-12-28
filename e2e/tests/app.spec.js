@@ -34,14 +34,15 @@ function watch(page, baseURL) {
 async function audit(page, label) {
   const found = [];
   for (const dark of [false, true]) {
-    await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+    // El tema sigue al sistema: se emula el ajuste del sistema operativo.
+    await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
     await page.waitForTimeout(400); // los colores cambian con transición
     const { violations } = await new AxeBuilder({ page }).withTags(WCAG).analyze();
     for (const v of violations) {
       found.push(`${label}${dark ? ' (oscuro)' : ''}: ${v.id} x${v.nodes.length} · ${v.nodes.slice(0, 2).map((n) => `${n.target.join(' ')} → ${(n.any[0]?.message || n.failureSummary || '').slice(0, 140)}`).join(' || ')}`);
     }
   }
-  await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  await page.emulateMedia({ colorScheme: 'light' });
   return found;
 }
 
@@ -147,8 +148,11 @@ test('recorrido completo: registro, 10 actividades, CV, informe y PDF', async ({
   await fillPreferences(page);
   a11y.push(...await audit(page, 'menú de actividades'));
 
-  // Lectura en voz alta: aparecen los botones de escuchar.
-  await page.getByRole('button', { name: 'Lectura en voz alta' }).click();
+  // Sin ayudas propias que choquen con las de cada persona: ni lupa,
+  // ni lectura en voz alta, ni botón de modo oscuro.
+  for (const name of [/tamaño del texto/i, 'Lectura en voz alta', 'Modo oscuro']) {
+    await expect(page.getByRole('button', { name })).toHaveCount(0);
+  }
 
   const games = Object.keys(KEY);
   await page.goto(`/games/${games[0]}`, { waitUntil: 'networkidle' });
@@ -160,8 +164,7 @@ test('recorrido completo: registro, 10 actividades, CV, informe y PDF', async ({
     await expect(save).toBeVisible();
 
     if (g === 0) {
-      await expect(page.getByRole('button', { name: /Escuchar la situación/ })).toBeVisible();
-      expect(await page.getByRole('button', { name: /Escuchar la opción/ }).count()).toBeGreaterThan(1);
+      await expect(page.getByRole('button', { name: /Escuchar/ })).toHaveCount(0);
       a11y.push(...await audit(page, 'escena'));
       // Solo teclado: elegir con Espacio y guardar con Enter.
       const radios = page.locator('input[type=radio]');
@@ -293,22 +296,25 @@ test('estructura común: saltar al contenido, una región principal, un h1 y foc
     await page.goto(path, { waitUntil: 'networkidle' });
     await noOverflow(page, `${path} a 320 px`);
   }
-  // A 320 px y con la letra al doble, el panel de tamaño cabe entero
-  // en pantalla y Escape devuelve el foco a su botón.
+  // A 320 px y con la letra al doble (zoom o tamaño de letra del
+  // navegador, sin control propio) tampoco hay desborde.
   await page.goto('/', { waitUntil: 'networkidle' });
-  const zoomButton = page.getByRole('button', { name: /tamaño del texto/i });
-  await zoomButton.click();
-  const bigger = page.getByRole('button', { name: 'Texto más grande' });
-  for (let i = 0; i < 10; i += 1) await bigger.click();
-  await expect(page.locator('#panel-tamano-texto')).toContainText('200');
-  for (const name of ['Texto más pequeño', 'Texto más grande']) {
-    const box = await page.getByRole('button', { name }).boundingBox();
-    expect(box.x, ` dentro por la izquierda`).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width, ` dentro por la derecha`).toBeLessThanOrEqual(320);
-  }
-  await noOverflow(page, 'portada a 320 px y 200 %');
-  await page.keyboard.press('Escape');
-  await expect(zoomButton).toBeFocused();
+  await expect(page.getByRole('button', { name: /tamaño del texto/i })).toHaveCount(0);
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  await noOverflow(page, 'portada a 320 px y letra al 200 %');
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  // El tema sigue al sistema operativo y las preferencias antiguas
+  // guardadas (tema o tamaño forzados) se borran y no mandan.
+  await page.evaluate(() => {
+    localStorage.setItem('prefers-dark', '0');
+    localStorage.setItem('ui-zoom', '200');
+  });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.reload({ waitUntil: 'networkidle' });
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  expect(await page.evaluate(() => [localStorage.getItem('prefers-dark'), localStorage.getItem('ui-zoom'), document.documentElement.style.fontSize])).toEqual([null, null, '']);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(page.locator('html')).not.toHaveClass(/dark/);
   // El enlace del aviso de cookies lleva a su apartado de la política.
   await page.goto('/privacidad#cookies', { waitUntil: 'networkidle' });
   await expect(page.locator('#cookies')).toBeFocused();

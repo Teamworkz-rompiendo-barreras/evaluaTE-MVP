@@ -1,7 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Volume2 } from 'lucide-react';
 import type { GameOption, GameScene } from '../../types/game';
-import { speak } from '../../utils/speech';
 import { seededShuffle } from '../../utils/shuffle';
 
 interface ChoiceSceneProps {
@@ -10,8 +8,6 @@ interface ChoiceSceneProps {
   seed: string;
   /** Opción que la persona ya había elegido (al volver para cambiarla). */
   initialOptionId?: string;
-  /** Muestra los botones «Escuchar» (lectura en voz alta activada). */
-  audioEnabled: boolean;
   onComplete: (selectedOptionId: string) => void;
 }
 
@@ -24,7 +20,6 @@ const ChoiceScene: React.FC<ChoiceSceneProps> = ({
   scene,
   seed,
   initialOptionId,
-  audioEnabled,
   onComplete,
 }) => {
   // El orden se baraja (en los datos la opción con más evidencia suele
@@ -86,16 +81,6 @@ const ChoiceScene: React.FC<ChoiceSceneProps> = ({
                   />
                   <span className="text-base text-gray-900 sm:text-lg">{option.text}</span>
                 </label>
-                {audioEnabled && (
-                  <button
-                    type="button"
-                    onClick={() => speak(option.text)}
-                    className="btn-link shrink-0 self-center"
-                    aria-label={`Escuchar la opción: ${option.text}`}
-                  >
-                    <Volume2 aria-hidden="true" size={22} />
-                  </button>
-                )}
               </div>
             );
           })}
