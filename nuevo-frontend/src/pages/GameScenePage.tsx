@@ -40,7 +40,6 @@ const GameScenePage: React.FC = () => {
   const hasCvStep = useAppSelector(
     (state) => isCvStepResolved(state.personal),
   );
-  const audioEnabled = useAppSelector((state) => state.accessibility.audioAssistiveMode);
   const { saveStatus, saveNow } = useAuth();
 
   const routeGame = id ? getGameById(id) : undefined;
@@ -225,7 +224,6 @@ const GameScenePage: React.FC = () => {
           headingRef={headingRef}
           seed={`${sessionId}${currentGame.id}${currentScene.id}`}
           initialOptionId={initialOptionId}
-          audioEnabled={audioEnabled}
           onSceneComplete={handleSceneComplete}
         />
       ) : null}

@@ -1,8 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { Volume2 } from 'lucide-react';
+import React, { useState } from 'react';
 import type { GameLog, GameScene as GameSceneType } from '../types/game';
 import ChoiceScene from './scenes/ChoiceScene';
-import { speak, stopSpeaking } from '../utils/speech';
 
 interface GameSceneProps {
   scene: GameSceneType;
@@ -12,7 +10,6 @@ interface GameSceneProps {
   headingRef: React.RefObject<HTMLHeadingElement>;
   seed: string;
   initialOptionId?: string;
-  audioEnabled: boolean;
   onSceneComplete: (log: GameLog) => void;
 }
 
@@ -23,13 +20,9 @@ const GameScene: React.FC<GameSceneProps> = ({
   headingRef,
   seed,
   initialOptionId,
-  audioEnabled,
   onSceneComplete,
 }) => {
   const [startTime] = useState(() => Date.now());
-
-  // Al cambiar de situación o salir se corta la lectura en voz alta.
-  useEffect(() => stopSpeaking, [scene.id]);
 
   const handleComplete = (selectedOptionId: string) => {
     onSceneComplete({
@@ -49,16 +42,6 @@ const GameScene: React.FC<GameSceneProps> = ({
       </h2>
 
       <p className="mb-2 text-lg text-gray-900">{scene.description}</p>
-      {audioEnabled && (
-        <button
-          type="button"
-          onClick={() => speak(`${heading}. ${scene.description}`)}
-          className="btn-link"
-        >
-          <Volume2 aria-hidden="true" size={20} />
-          Escuchar la situación
-        </button>
-      )}
 
       <div className="mt-5">
         {scene.type === 'choice' ? (
@@ -66,7 +49,6 @@ const GameScene: React.FC<GameSceneProps> = ({
             scene={scene}
             seed={seed}
             initialOptionId={initialOptionId}
-            audioEnabled={audioEnabled}
             onComplete={handleComplete}
           />
         ) : (

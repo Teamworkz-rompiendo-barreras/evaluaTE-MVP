@@ -11,7 +11,7 @@ export default function AccesibilidadPage() {
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8">
       <h1 className="mb-2">Accesibilidad</h1>
-      <p className="mb-8 text-gray-700">Última revisión: 23 de diciembre de 2026</p>
+      <p className="mb-8 text-gray-700">Última revisión: 28 de diciembre de 2026</p>
 
       <div className="space-y-8">
         <section aria-labelledby="acc-compromiso" className="space-y-3">
@@ -30,9 +30,8 @@ export default function AccesibilidadPage() {
           <h2 id="acc-ayudas">Ayudas que tienes disponibles</h2>
           <ul className="list-disc space-y-2 pl-6">
             <li>No hay reloj. Puedes parar y volver cuando quieras.</li>
-            <li>Arriba, en todas las pantallas, el botón «Aa» cambia el tamaño del texto.</li>
-            <li>A su lado, el botón de la luna activa el modo oscuro. Cuando está activo, el botón muestra un sol.</li>
-            <li>El botón del altavoz activa la lectura en voz alta: lee cada pantalla al llegar y puedes volver a oírla o pararla. En las actividades también puedes escuchar cada opción por separado.</li>
+            <li>La aplicación no trae lupa, lectura en voz alta ni botón de modo oscuro propios, para no chocar con tus herramientas. Usa el zoom de tu navegador, tu lector de pantalla o tu lupa habitual: la página se adapta.</li>
+            <li>El modo claro u oscuro sigue automáticamente el ajuste de tu sistema operativo. Si lo cambias allí, la aplicación cambia con él, sin tocar nada aquí.</li>
             <li>Todo se puede usar solo con el teclado. El primer enlace de cada pantalla salta al contenido.</li>
             <li>Puedes cambiar tu respuesta antes de guardarla.</li>
             <li>La aplicación respeta el ajuste de «reducir movimiento» de tu dispositivo.</li>
@@ -55,7 +54,6 @@ export default function AccesibilidadPage() {
             <li>El informe en PDF lleva etiquetas para lectores de pantalla, y pasa la comprobación automática PDF/UA (veraPDF), pero todavía no se ha probado con un lector de pantalla. Si el PDF te da problemas, usa el informe que ves en la página.</li>
             <li>Todavía no hemos hecho una revisión completa con lectores de pantalla ni con personas usuarias.</li>
             <li>El informe y la política de privacidad empiezan con un resumen escrito en frases cortas. Ni ese resumen ni las actividades han pasado una validación de lectura fácil.</li>
-            <li>La lectura en voz alta usa la voz de tu dispositivo. En algunos dispositivos no está disponible.</li>
           </ul>
         </section>
 

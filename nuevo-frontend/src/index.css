@@ -5,8 +5,9 @@
 /* Base. Va en la capa `base` para que las utilidades de Tailwind
    siempre puedan con ella (antes la pisaban reglas sueltas). */
 @layer base {
-  /* El tamaño de letra sale de `html`: el control «Aa» lo cambia en
-     porcentaje y todo lo demás va en rem. */
+  /* El tamaño de letra sale de `html` y todo lo demás va en rem:
+     el zoom y el tamaño de letra del navegador o del sistema
+     escalan la página entera. */
   html {
     font-size: 100%;
     -webkit-text-size-adjust: 100%;
@@ -365,9 +366,8 @@
   .reveal-on .reveal { opacity: 1; transform: none; }
 }
 
-/* Los controles nativos siguen al tema de la web, no al del sistema:
-   con el sistema en oscuro y la web en claro, el navegador pintaba los
-   campos autocompletados en gris con letra blanca. */
+/* Los controles nativos siguen al tema, que sigue al sistema
+   operativo (ver theme-init.js). */
 :root { color-scheme: light; }
 :root.dark { color-scheme: dark; }
 

@@ -5,7 +5,6 @@ import { persistStore, persistReducer } from 'redux-persist';
 import type { PersistConfig } from 'redux-persist';
 import storage from 'redux-persist/lib/storage';
 
-import accessibilityReducer from './accessibilitySlice';
 import personalReducer, { normalizePersonalState } from '../features/personal/personalSlice';
 import type { PersonalState } from '../features/personal/personalSlice';
 import progressReducer from '../features/progress/progressSlice';
@@ -19,7 +18,6 @@ import { registerPersistor } from '../utils/evaluationReset';
 const rootReducer = combineReducers({
   personal: personalReducer,
   progress: progressReducer,
-  accessibility: accessibilityReducer,
   game: gameReducer,
   syncBase: syncBaseReducer,
 });
@@ -34,8 +32,7 @@ const rootReducer = combineReducers({
 // (flujo de «sesión anterior» en dispositivo compartido, sin
 // prerrelleno), y con el token caducado también: lo que la persona
 // hizo y no llegó a subir se sube al volver a entrar, y solo si
-// entra la misma cuenta (ver persistedStateFate). La accesibilidad
-// no es dato de la evaluación y siempre se conserva.
+// entra la misma cuenta (ver persistedStateFate).
 function hasPersistedEvaluationData(inbound: Record<string, unknown>): boolean {
   const personal = (inbound['personal'] ?? {}) as Record<string, unknown>;
   const game = (inbound['game'] ?? {}) as Record<string, unknown>;
@@ -77,11 +74,8 @@ function identityStateReconciler(
   if (inbound['game'] && typeof inbound['game'] === 'object') {
     merged['game'] = gameReducer(undefined, hydrateGameState(inbound['game'] as never));
   }
-  if (inbound['accessibility'] && typeof inbound['accessibility'] === 'object') {
-    merged['accessibility'] = {
-      audioAssistiveMode: (inbound['accessibility'] as { audioAssistiveMode?: unknown }).audioAssistiveMode === true,
-    };
-  }
+  // La antigua lectura en voz alta ya no existe: su ajuste guardado se descarta.
+  delete merged['accessibility'];
   // La base de sincronización solo vale con la forma esperada.
   merged['syncBase'] = parseSyncBase(inbound['syncBase']);
   const personal = (inbound['personal'] ?? {}) as Record<string, unknown>;
@@ -104,7 +98,7 @@ function identityStateReconciler(
 const persistConfig: PersistConfig<AppRootState> = {
   key: 'root',
   storage,
-  whitelist: ['personal', 'progress', 'accessibility', 'game', 'syncBase'],
+  whitelist: ['personal', 'progress', 'game', 'syncBase'],
   version: 1,
   stateReconciler: identityStateReconciler,
 };
